@@ -158,7 +158,7 @@ class RecitationRangeTest(BaseTestCase):
             self.assertNotIn("public", cache_control)
             self.assertNotIn("s-maxage", cache_control)
 
-    def test_get_range_where_from_exceeds_to_should_return_422(self):
+    def test_get_range_where_from_exceeds_to_should_return_400(self):
         # Arrange
         self.authenticate_client(self.app)
 
@@ -166,10 +166,10 @@ class RecitationRangeTest(BaseTestCase):
         response = self.client.get(self._url(query="from=3&to=1"))
 
         # Assert
-        self.assertEqual(422, response.status_code, response.content)
+        self.assertEqual(400, response.status_code, response.content)
         self.assertEqual("validation_error", response.json()["error_name"])
 
-    def test_get_range_where_to_exceeds_surah_ayah_count_should_return_422(self):
+    def test_get_range_where_to_exceeds_surah_ayah_count_should_return_400(self):
         # Arrange: surah 1 has 7 ayahs; to=8 is outside the surah.
         self.authenticate_client(self.app)
 
@@ -177,10 +177,10 @@ class RecitationRangeTest(BaseTestCase):
         response = self.client.get(self._url(query="from=1&to=8"))
 
         # Assert
-        self.assertEqual(422, response.status_code, response.content)
+        self.assertEqual(400, response.status_code, response.content)
         self.assertEqual("validation_error", response.json()["error_name"])
 
-    def test_get_range_where_timing_gap_should_return_422(self):
+    def test_get_range_where_timing_gap_should_return_400(self):
         # Arrange: delete the middle timing so 1-3 has a gap.
         RecitationAyahTiming.objects.filter(track=self.track, ayah_key="1:2").delete()
         self.authenticate_client(self.app)
@@ -189,7 +189,7 @@ class RecitationRangeTest(BaseTestCase):
         response = self.client.get(self._url(query="from=1&to=3"))
 
         # Assert
-        self.assertEqual(422, response.status_code, response.content)
+        self.assertEqual(400, response.status_code, response.content)
         self.assertEqual("validation_error", response.json()["error_name"])
 
     def test_get_range_where_asset_missing_should_return_404(self):
