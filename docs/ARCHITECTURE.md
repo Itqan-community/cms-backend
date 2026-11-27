@@ -1039,6 +1039,11 @@ flowchart LR
   `api_calls` and `usage` count the call, including responses Django served from its cache;
   unscoped totals (admin "all", an app's calls) count it once per asset. Failed calls stay one
   event with no asset.
+- **One event per request, whatever served it:** every request is counted from the edge log, so a
+  call answered from Cloudflare's cache, from Django's response cache, from the database or with a
+  `304` revalidation is the same `api_call` with the same `endpoint` (e.g. the track list is always
+  `/recitations/{asset_id}/` on its asset). The old per-handler `track_usage` events, which named
+  the track list `recitation_track` on a cache hit and `recitation` on a miss, are gone.
 
 ### Usage reports: API
 
