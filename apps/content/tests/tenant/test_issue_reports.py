@@ -58,6 +58,19 @@ class IssueReportTenantApiTests(BaseTestCase):
         self.assertEqual("Tenant API Report", data["description"])
         self.assertEqual(self.asset.id, data["asset_id"])
 
+    def test_create_issue_report_tenant_where_asset_belongs_to_other_publisher_should_return_404(self):
+        # Arrange: a publisher's site reports on its own assets only
+        self.authenticate_user(self.user, domain=self.domain)
+        payload = {"asset_id": self.asset2.id, "description": "Wrong site", "context": {"surah": 1, "ayah": 1}}
+
+        # Act
+        response = self.client.post("/tenant/issue-reports/", payload, format="json")
+
+        # Assert
+        self.assertEqual(404, response.status_code, response.content)
+        self.assertEqual("asset_not_found", response.json()["error_name"])
+        self.assertFalse(ContentIssueReport.objects.exists())
+
     def test_create_issue_report_tenant_where_context_given_should_validate_and_return_it(self):
         # Arrange
         self.authenticate_user(self.user, domain=self.domain)
