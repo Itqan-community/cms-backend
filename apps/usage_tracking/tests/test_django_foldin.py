@@ -15,8 +15,12 @@ class TestFoldIn(BaseTestCase):
         self.user = User.objects.create_user(email="viewer@example.com", name="Viewer")
         self.asset = baker.make(Asset, category=CategoryChoice.MUSHAF)
 
-    def _event(self, kind: str, delivery: str | None = None, ip: str = "203.0.113.7") -> UsageEvent:
+    def _event(
+        self, kind: str, delivery: str | None = None, ip: str = "203.0.113.7", country: str | None = None
+    ) -> UsageEvent:
         metadata = {"delivery": delivery} if delivery else {}
+        if country is not None:
+            metadata["country"] = country
         return UsageEvent.objects.create(
             developer_user=self.user,
             usage_kind=kind,
@@ -62,6 +66,23 @@ class TestFoldIn(BaseTestCase):
         assert f"django:download:{cdn.pk}" not in kinds
         assert result.events == 2
         assert TrafficHourly.objects.exists()
+
+    def test_fold_in_where_event_has_a_country_should_keep_it(self):
+        # Arrange
+        view = self._event("view", country="eg")
+        download = self._event("file_download", "presigned", country="SA")
+        older = self._event("view")  # recorded before events carried a country
+
+        # Act
+        fold_in_django_events()
+
+        # Assert
+        countries = dict(TrafficEvent.objects.values_list("ray_id", "country"))
+        assert countries == {
+            f"django:view:{view.pk}": "EG",
+            f"django:download:{download.pk}": "SA",
+            f"django:view:{older.pk}": "XX",
+        }
 
     def test_fold_in_where_backlog_exceeds_batch_should_copy_everything(self):
         # Arrange

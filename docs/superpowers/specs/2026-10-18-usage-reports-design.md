@@ -445,6 +445,8 @@ tracking beyond the hashed identities above, revenue reporting, and email/schedu
    `app_id | end_user_id`. Stored ids are unchanged, so per-app counts don't move. Reports over
    kept events are right at once; `TrafficMonthlyUniques` is fixed by the nightly rebuild of the
    current and previous month (older months keep their old count).
+2. **Django events keep the country.** Gallery views and downloads store `CF-IPCountry` in
+   `UsageEvent.metadata.country`, and the fold-in copies it (older events stay `XX`).
 
 ## 21. Recitation reports (brainstormed 2026-10-22)
 
