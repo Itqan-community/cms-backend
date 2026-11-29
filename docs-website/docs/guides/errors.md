@@ -52,7 +52,7 @@ Every non-2xx response from the Fanar API uses the same envelope. Build your err
 
 `extra` depends on what failed, so check its type before reading it:
 
-- **A parameter or body field is invalid**: an array of field-level error objects, one per invalid field:
+- **A parameter or body field fails the request schema** (wrong type, missing, out of its allowed range): an array of field-level error objects, one per invalid field:
 
 ```json
 {
@@ -64,7 +64,7 @@ Every non-2xx response from the Fanar API uses the same envelope. Build your err
 }
 ```
 
-- **The values don't make sense together**: `null`. Each value is valid on its own, and `message` says what is wrong:
+- **The schema accepts the values but the service rejects them**: `null`. This covers values that don't make sense together and a single value the service checks itself (for example a surah outside 1–114). `message` says what is wrong:
 
 ```json
 {
