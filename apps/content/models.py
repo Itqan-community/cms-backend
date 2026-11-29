@@ -1841,6 +1841,11 @@ class ContentIssueReport(BaseModel):
         return self.asset.category if self.asset else None
 
     @property
+    def asset_template(self) -> str | None:
+        """The asset's row template (text assets), which narrows the shape of ``context``."""
+        return self.asset.template if self.asset else None
+
+    @property
     def context_label(self) -> str:
         """The context in words, e.g. "Al-Baqarah 2:255" or "Page 12"; empty when there is none."""
         from apps.content.services.issue_context import format_issue_context
