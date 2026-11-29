@@ -583,23 +583,10 @@ LOGOUT_REDIRECT_URL = "/accounts/login"
 # Always installed: holds the asset download statistics and usage report tables.
 LOCAL_APPS.append("apps.usage_tracking")
 
-# Cloudflare analytics access, shared by the asset download sync and the usage reports.
-CF_ZONE_ID = config("CF_ZONE_ID", default="")
+# Cloudflare API token: the fallback for USAGE_ANALYTICS_API_TOKEN below.
 CF_API_TOKEN = config("CF_API_TOKEN", default="")
-CF_R2_CUSTOM_DOMAIN = config("CF_R2_CUSTOM_DOMAIN", default="")
-
-# Asset download statistics from Cloudflare edge analytics (reuses CF_ZONE_ID,
-# CF_API_TOKEN and CF_R2_CUSTOM_DOMAIN). All optional.
-ENABLE_ASSET_DOWNLOAD_SYNC = config("ENABLE_ASSET_DOWNLOAD_SYNC", default=False, cast=bool)
-ASSET_DOWNLOAD_SYNC_LAG_MINUTES = config("ASSET_DOWNLOAD_SYNC_LAG_MINUTES", default=15, cast=int)
-ASSET_DOWNLOAD_SYNC_REFRESH_HOURS = config("ASSET_DOWNLOAD_SYNC_REFRESH_HOURS", default=2, cast=int)
-ASSET_DOWNLOAD_SYNC_MAX_SLICES_PER_RUN = config("ASSET_DOWNLOAD_SYNC_MAX_SLICES_PER_RUN", default=24, cast=int)
-ASSET_DOWNLOAD_SYNC_STALE_HOURS = config("ASSET_DOWNLOAD_SYNC_STALE_HOURS", default=6, cast=int)
+# Requests for the same file from the same listener within this gap count as one play/download.
 ASSET_DOWNLOAD_PLAY_WINDOW_MINUTES = config("ASSET_DOWNLOAD_PLAY_WINDOW_MINUTES", default=5, cast=int)
-# Unset/empty keeps raw download events forever; rollups are never trimmed.
-ASSET_DOWNLOAD_EVENT_RETENTION_DAYS = config(
-    "ASSET_DOWNLOAD_EVENT_RETENTION_DAYS", default="", cast=lambda value: int(value) if value else None
-)
 
 # Usage reports: Cloudflare Logpush import (every edge request) and R2 read reconciliation.
 # All optional; both jobs are off until enabled.
