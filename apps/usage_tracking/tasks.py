@@ -6,24 +6,12 @@ import logging
 
 from celery import shared_task
 
-from apps.usage_tracking.services.asset_download_sync import sync_asset_downloads
 from apps.usage_tracking.services.django_foldin import fold_in_django_events
 from apps.usage_tracking.services.logpush_import import import_logpush
 from apps.usage_tracking.services.r2_reconciliation import reconcile_r2_reads
 from apps.usage_tracking.services.traffic_maintenance import run_usage_maintenance
 
 logger = logging.getLogger(__name__)
-
-
-@shared_task(acks_late=True, soft_time_limit=900, time_limit=960, ignore_result=True)
-def sync_asset_downloads_task() -> None:
-    """Import asset download data from Cloudflare (see `asset_download_sync`).
-
-    No autoretry: failures are recorded on the sync state and the next hourly run
-    resumes from the watermark. Re-delivery is safe because each hour is replaced.
-    """
-    result = sync_asset_downloads()
-    logger.info("sync_asset_downloads_task: synced %d hour(s); error=%r", result.hours_synced, result.error)
 
 
 @shared_task(acks_late=True, soft_time_limit=1500, time_limit=1560, ignore_result=True)
