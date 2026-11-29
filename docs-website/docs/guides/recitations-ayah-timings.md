@@ -45,7 +45,8 @@ curl {{API_BASE}}/recitations/
       "qualities": [
         { "name": "Default", "slug": "default", "is_default": true },
         { "name": "With echo", "slug": "with-echo", "is_default": false }
-      ]
+      ],
+      "timing_level": "ayah"
     }
   ]
 }
@@ -54,6 +55,8 @@ curl {{API_BASE}}/recitations/
 `surahs_count` tells you how many surah tracks are available for this recitation, counted from its default quality.
 
 `qualities` lists the audio variants this recitation is published in, default first. Use a quality's `slug` as the `?quality=` value when fetching tracks — see [Qualities (Audio Variants)](#qualities-audio-variants). Most recitations return a single default quality.
+
+`timing_level` is the finest timing the recitation has: `ayah`, `word` or `sentence`, or `null` when it has no timings. Only `ayah` is returned today; `word` and `sentence` are reserved for finer timings.
 
 See [Related Object Embeds](/docs/guides/related-resources) for how the embedded `publisher`, `reciter`, `riwayah`, and `qiraah` objects work.
 
