@@ -1161,7 +1161,7 @@ tracks (missing surahs are a separate gap). The recitation list sums every quali
 untimed variant makes the recitation partial; the quality list shows each variant on its own.
 
 **Timing level.** The portal recitation list and detail, the gallery asset list and detail,
-and the `/packages/` catalog return `timing_level`: the finest timing a recitation has
+the developer API's `GET /recitations/` list, and the `/packages/` catalog return `timing_level`: the finest timing a recitation has
 (`ayah`, `word` or `sentence`; `null` without timings), from `apps/content/timing_level.py`.
 Timings are stored per ayah only, so today it is `ayah` when the recitation has any
 `RecitationAyahTiming` row, else `null`; `word` and `sentence` are reserved for finer timings.

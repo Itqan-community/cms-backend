@@ -38,13 +38,16 @@ curl {{API_BASE}}/recitations/
       "reciter": { "id": 12, "name": "مشاري راشد العفاسي" },
       "riwayah": { "id": 1, "name": "حفص" },
       "qiraah": { "id": 2, "name": "عاصم", "bio": "أحد القراء السبعة المعتمدين." },
-      "surahs_count": 114
+      "surahs_count": 114,
+      "timing_level": "ayah"
     }
   ]
 }
 ```
 
 `surahs_count` يُخبرك بعدد مسارات السور المتاحة لهذه التلاوة. راجع [تضمين الكائنات المرتبطة](/docs/guides/related-resources) لفهم كيفية عمل كائنات `publisher` و`reciter` و`riwayah` و`qiraah` المدمجة.
+
+`timing_level` هو أدق مستوى توقيت في التلاوة: `ayah` أو `word` أو `sentence`، أو `null` إن لم تكن لها توقيتات. لا يُعاد اليوم إلا `ayah`، أما `word` و`sentence` فمحجوزان لتوقيتات أدق.
 
 ## جلب مسارات السور وتوقيتات الآيات
 
