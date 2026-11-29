@@ -674,7 +674,7 @@ class AssetContentService:
         spec = unit_spec_for(asset)
         language = draft.asset_language.language if draft.asset_language_id else asset.language
         head = asset.get_latest_version(language)
-        old_map = self.repo.reconstruct_entries(head) if head is not None else {}
+        old_map = self.repo.reconstruct_entries_or_file(head) if head is not None else {}
         new_map = {cell: text for cell, text in self.repo._entries_map(draft).items() if text != ""}
         return self.repo.diff_maps(spec, old_map, new_map, column_keys=draft.resolved_column_keys)
 

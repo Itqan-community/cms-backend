@@ -1005,8 +1005,9 @@ class ReconstructAndRestoreTest(AssetContentBaseTest):
         self.assertNotEqual(legacy.id, latest.id)
         self.assertEqual("from file", latest.entries.get(ayah_id=self.ayahs[0].id).text)
         self.assertEqual("second", latest.entries.get(ayah_id=self.ayahs[1].id).text)
-        # The restore records a delta like any other commit (all added here).
-        self.assertTrue(latest.changes.exists())
+        # The legacy version is also the head, and the delta is taken against the
+        # head's own file, so restoring identical content records no changes.
+        self.assertFalse(latest.changes.exists())
 
     def test_restore_file_only_version_after_one_with_entries_should_restore_its_own_file(self):
         # Arrange: v1.0 keeps full entries; the later v1.1 is file-only with different
