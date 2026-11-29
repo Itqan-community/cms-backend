@@ -42,8 +42,8 @@ class IssueReportCreateIn(Schema):
         None,
         description=(
             "Where in the asset the issue is. Required by category: {surah, ayah} for recitation and text, "
-            "{page} for mushaf, {page?, glyph?} with at least one for font; other categories take none "
-            "(omit or null)"
+            "{surah, ayah, word?} for word-based text (word: position in the ayah), {page} for page-based text "
+            "and mushaf, {page?, glyph?} with at least one for font; other categories take none (omit or null)"
         ),
     )
 
