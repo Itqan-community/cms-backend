@@ -6,9 +6,10 @@ the draft / entries / publish / discard flow lives in a single place.
 
 from typing import Literal
 
+from django.contrib.postgres.expressions import ArraySubquery
 from django.db.models import F, IntegerField, OuterRef, Subquery
 from django.db.models.fields.json import KT
-from django.db.models.functions import Cast
+from django.db.models.functions import Cast, Coalesce
 from django.http import HttpResponse, HttpResponseRedirect
 from django.utils.http import content_disposition_header
 from django.utils.translation import gettext_lazy as _
@@ -602,43 +603,58 @@ class GridIssueOut(Schema):
 
 
 class GridIssueGroupOut(Schema):
-    """The open issues reported on one ayah, and the grid row they land on."""
+    """The open issues reported at one location, and the grid rows they land on."""
 
-    surah: int
-    ayah: int
-    unit_id: int | None = Field(
+    surah: int | None = Field(description="Set for every template but page")
+    ayah: int | None = Field(description="Set for every template but page")
+    word: int | None = Field(description="The word's position in the ayah, when the report names one (word templates)")
+    page: int | None = Field(description="The asset's own page (page template)")
+    unit_ids: list[int] = Field(
         description=(
-            "The row the issues land on: the ayah's id (ayah template), the surah (surah template), the ayah's "
-            "first word (word template) or its page in the standard 604-page mushaf (page template). Null for "
-            "group templates, whose rows are matched by range, and for a page outside the asset's layout"
+            "The rows the issues land on, by the asset's own row keys: the surah (surah template), the ayah's id "
+            "(ayah template), the named word or, when the report names none, every word of the ayah (word "
+            "template), the asset's page (page template). Empty for group templates, whose rows are matched by "
+            "range on surah / ayah / word, and for a page outside the asset's layout"
         )
     )
     issues: list[GridIssueOut]
 
 
 OPEN_ISSUE_STATUSES = (ContentIssueReport.StatusChoice.PENDING, ContentIssueReport.StatusChoice.UNDER_REVIEW)
+# Past any ayah's last word: bounds "every word of the ayah" when a report names no word.
+_LAST_WORD = 32767
 
 
-def _issue_unit_annotation(asset: Asset) -> Subquery | F | None:
-    """The expression for the grid row an ayah-level issue lands on, by the asset's template.
+def _issue_units_annotation(asset: Asset) -> Subquery | ArraySubquery | F | None:
+    """The expression for the grid row(s) an issue lands on, by the asset's template.
 
-    Refers to the ``surah`` / ``ayah`` annotations of ``list_grid_issues``, so the row is found in the
-    same query as the issues.
+    Refers to the ``surah`` / ``ayah`` / ``word`` annotations of ``list_grid_issues``, so the rows are
+    found in the same query as the issues. Page assets need none: the report names the asset's page.
     """
-    the_ayah = Ayah.objects.filter(surah_id=OuterRef("surah"), number_in_surah=OuterRef("ayah"))
     if asset.template == AssetTemplateChoice.SURAH:
         return F("surah")
     if asset.template == AssetTemplateChoice.AYAH:
+        the_ayah = Ayah.objects.filter(surah_id=OuterRef("surah"), number_in_surah=OuterRef("ayah"))
         return Subquery(the_ayah.values("id")[:1])
     if asset.template == AssetTemplateChoice.WORD:
-        # Word-level assets: an ayah-level issue lands on the ayah's first word.
-        first_word = Word.objects.filter(
-            surah_id=OuterRef("surah"), ayah__number_in_surah=OuterRef("ayah"), position_in_ayah=1
+        # The named word, or every word of the ayah when the report names none.
+        words = Word.objects.filter(
+            surah_id=OuterRef("surah"),
+            ayah__number_in_surah=OuterRef("ayah"),
+            position_in_ayah__gte=Coalesce(OuterRef("word"), 1, output_field=IntegerField()),
+            position_in_ayah__lte=Coalesce(OuterRef("word"), _LAST_WORD, output_field=IntegerField()),
         )
-        return Subquery(first_word.values("id")[:1])
-    if asset.template == AssetTemplateChoice.PAGE:
-        return Subquery(the_ayah.values("page")[:1])
+        return ArraySubquery(words.order_by("id").values("id"))
     return None
+
+
+def _units(asset: Asset, report: ContentIssueReport, page_count: int | None) -> list[int]:
+    if asset.template == AssetTemplateChoice.PAGE:
+        return [report.page] if page_count is not None and 1 <= report.page <= page_count else []
+    units = getattr(report, "units", None)
+    if units is None:
+        return []
+    return list(units) if isinstance(units, list) else [units]
 
 
 @router.get(
@@ -650,45 +666,44 @@ def _issue_unit_annotation(asset: Asset) -> Subquery | F | None:
     },
 )
 def list_grid_issues(request: Request, category: str, slug: str):
-    """The asset's open (pending / under review) issue reports, grouped by surah:ayah, for the editor grid.
+    """The asset's open (pending / under review) issue reports, grouped by location, for the editor grid.
 
-    Issues apply to the asset, not to one language. Reports without a surah + ayah (filed before
-    locations were required) are left out: they have no row.
+    Each location is the one the report names, in the asset's own rows: surah:ayah (and word, for word
+    templates), or the asset's page (page template). Issues apply to the asset, not to one language.
+    Reports without such a location (filed before locations were required, or an ayah-only report on a
+    page asset, which no page of the asset can be told from) are left out: they have no row.
     """
     resolved = _resolve(category, request, access="read")
     asset = AssetContentService()._get_asset_or_404(slug, resolved, publisher_q=request.publisher_q())
-    reports = (
-        ContentIssueReport.objects.filter(
-            asset=asset,
-            status__in=OPEN_ISSUE_STATUSES,
-            context__surah__isnull=False,
-            context__ayah__isnull=False,
-        )
-        .annotate(
+    reports = ContentIssueReport.objects.filter(asset=asset, status__in=OPEN_ISSUE_STATUSES)
+    if asset.template == AssetTemplateChoice.PAGE:
+        reports = reports.filter(context__page__isnull=False).annotate(page=Cast(KT("context__page"), IntegerField()))
+        ordering = ["page"]
+    else:
+        reports = reports.filter(context__surah__isnull=False, context__ayah__isnull=False).annotate(
             surah=Cast(KT("context__surah"), IntegerField()),
             ayah=Cast(KT("context__ayah"), IntegerField()),
+            word=Cast(KT("context__word"), IntegerField()),
         )
-        .order_by("surah", "ayah", "created_at", "id")
-        .only("id", "description", "status", "created_at")
-    )
-    unit = _issue_unit_annotation(asset)
-    if unit is not None:
-        reports = reports.annotate(unit_id=unit)
+        ordering = ["surah", "ayah", F("word").asc(nulls_first=True)]
+    reports = reports.order_by(*ordering, "created_at", "id").only("id", "description", "status", "created_at")
+    units = _issue_units_annotation(asset)
+    if units is not None:
+        reports = reports.annotate(units=units)
     page_count = asset.mushaf_layout.page_count if asset.template == AssetTemplateChoice.PAGE else None
 
-    groups: dict[tuple[int, int], dict] = {}
+    groups: dict[tuple, dict] = {}
     for report in reports:
-        group = groups.get((report.surah, report.ayah))
+        location = {
+            "surah": getattr(report, "surah", None),
+            "ayah": getattr(report, "ayah", None),
+            "word": getattr(report, "word", None),
+            "page": getattr(report, "page", None),
+        }
+        key = tuple(location.values())
+        group = groups.get(key)
         if group is None:
-            unit_id = getattr(report, "unit_id", None)
-            if page_count is not None and unit_id is not None and unit_id > page_count:
-                unit_id = None
-            group = groups[(report.surah, report.ayah)] = {
-                "surah": report.surah,
-                "ayah": report.ayah,
-                "unit_id": unit_id,
-                "issues": [],
-            }
+            group = groups[key] = {**location, "unit_ids": _units(asset, report, page_count), "issues": []}
         group["issues"].append(report)
     return list(groups.values())
 
