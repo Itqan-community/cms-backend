@@ -4,7 +4,9 @@ import json
 from unittest.mock import MagicMock, patch
 
 from botocore.exceptions import ReadTimeoutError
+from django.db import connection
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 from model_bakery import baker
 import pytest
 
@@ -131,6 +133,75 @@ class TestBuildEvents(BaseTestCase):
         # Assert
         assert (known.app_id, known.channel) == (app.id, TrafficChannel.APP_IDENTIFIED)
         assert (unknown.app_id, unknown.channel) == (None, TrafficChannel.APP_UNIDENTIFIED)
+
+
+def _ayah_line(ray: str, slugs: str, **overrides) -> bytes:
+    return _line(
+        ray,
+        ClientRequestURI=f"/ayahs/2:255/?assets={slugs}",
+        ClientRequestUserAgent="python-requests/2.32",
+        EdgeResponseBytes=1001,
+        **overrides,
+    )
+
+
+@override_settings(USAGE_IDENTITY_KEY="identity")
+class TestBuildAyahTextEvents(BaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.tafsir = baker.make(Asset, category=CategoryChoice.MUSHAF, slug="tafsir-a")
+        self.translation = baker.make(Asset, category=CategoryChoice.MUSHAF, slug="tr-b")
+
+    def test_build_events_where_ayah_text_call_succeeds_should_record_one_api_call_per_asset(self):
+        # Act
+        events = build_events([parse_line(_ayah_line("a1", "tafsir-a,tr-b,gone"))])
+
+        # Assert
+        assert [(e.ray_id, e.kind, e.asset_id) for e in events] == [
+            ("a1", TrafficKind.API_CALL, self.tafsir.id),
+            ("a1:1", TrafficKind.API_CALL, self.translation.id),
+            ("a1:2", TrafficKind.API_CALL, None),
+        ]
+        assert [e.bytes for e in events] == [335, 333, 333]
+        assert len({(e.listener_id, e.channel, e.endpoint, e.country) for e in events}) == 1
+
+    def test_build_events_where_ayah_text_call_fails_should_record_one_event_without_asset(self):
+        # Act
+        events = build_events([parse_line(_ayah_line("a2", "tafsir-a,tr-b", EdgeResponseStatus=403))])
+
+        # Assert
+        assert [(e.ray_id, e.asset_id, e.bytes) for e in events] == [("a2", None, 1001)]
+
+    def test_build_events_where_ayah_text_call_has_api_key_should_attribute_app_to_each_asset(self):
+        # Arrange
+        from apps.usage_tracking.services.usage_apps import app_for_key
+        from apps.users.models import APIKey, User
+
+        user = User.objects.create_user(email="dev-ayah@example.com", name="Dev")
+        api_key, _ = APIKey.objects.create_key(name="Ayah App", user=user)
+        app = app_for_key(api_key)
+
+        # Act
+        events = build_events(
+            [parse_line(_ayah_line("a3", "tafsir-a,tr-b", ResponseHeaders={"x-itqan-app": app.slug}))]
+        )
+
+        # Assert
+        assert {(e.app_id, e.channel) for e in events} == {(app.id, TrafficChannel.APP_IDENTIFIED)}
+
+    def test_build_events_where_many_ayah_text_calls_should_resolve_slugs_in_constant_queries(self):
+        # Arrange
+        one = [parse_line(_ayah_line("q1", "tafsir-a"))]
+        many = [parse_line(_ayah_line(f"q{i}", "tafsir-a,tr-b,x,y")) for i in range(2, 30)]
+
+        # Act
+        with CaptureQueriesContext(connection) as single:
+            build_events(one)
+        with CaptureQueriesContext(connection) as batch:
+            build_events(many)
+
+        # Assert
+        assert len(batch) == len(single)
 
 
 @override_settings(**_SETTINGS)
@@ -328,3 +399,21 @@ class TestImportLogpush(BaseTestCase):
 
         # Assert
         assert (result.files_imported, result.error) == (1, "")
+
+    def test_import_logpush_where_ayah_text_call_imported_should_count_one_api_call_per_asset(self):
+        # Arrange
+        tafsir = baker.make(Asset, category=CategoryChoice.MUSHAF, slug="tafsir-a")
+        translation = baker.make(Asset, category=CategoryChoice.MUSHAF, slug="tr-b")
+        files = {f"{PREFIX}20261018/a.log.gz": gzip.compress(_ayah_line("a1", "tafsir-a,tr-b"))}
+
+        # Act
+        with self._patch_client(files):
+            result = import_logpush(NOW)
+
+        # Assert
+        assert (result.files_imported, result.events, result.error) == (1, 2, "")
+        hour = datetime(2026, 10, 18, 10, tzinfo=UTC)
+        rows = TrafficHourly.objects.filter(hour=hour, kind=TrafficKind.API_CALL)
+        assert sorted(rows.values_list("asset_id", "sessions", "bytes")) == sorted(
+            [(tafsir.id, 1, 501), (translation.id, 1, 500)]
+        )
