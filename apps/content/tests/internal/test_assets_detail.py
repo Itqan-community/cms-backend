@@ -245,7 +245,7 @@ class DetailAssetTest(BaseTestCase):
 
         # Act
         self.authenticate_user(user)
-        response = self.client.get(f"/cms-api/assets/{asset.id}/", format="json")
+        response = self.client.get(f"/cms-api/assets/{asset.id}/", format="json", headers={"CF-IPCountry": "EG"})
 
         # Assert
         self.assertEqual(200, response.status_code, response.content)
@@ -263,7 +263,7 @@ class DetailAssetTest(BaseTestCase):
         self.assertEqual(usage_event.usage_kind, UsageEvent.UsageKindChoice.VIEW)
         self.assertEqual(usage_event.asset_id, asset.id)
         self.assertEqual(usage_event.effective_license, asset.license)
-        self.assertIsInstance(usage_event.metadata, dict)
+        self.assertEqual({"country": "EG"}, usage_event.metadata)
 
     def test_detail_assets_where_anonymous_user_should_not_create_usage_event(self):
         # Arrange - Clear authentication for anonymous user

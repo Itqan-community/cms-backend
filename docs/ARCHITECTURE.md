@@ -1032,7 +1032,8 @@ flowchart LR
   1,000 traffic rows at a time, saving the cursor after each batch (an hour is rebuilt once per
   run, however many batches touch it), and a run stops after a 10-minute budget (soft limit 15),
   saving the rows whose hours it finished, so a large backlog is worked off over several runs. Django events
-  record the client IP from `X-Forwarded-For` (Caddy forwards `CF-Connecting-IP`).
+  record the client IP from `X-Forwarded-For` (Caddy forwards `CF-Connecting-IP`) and the country from
+  `CF-IPCountry` (`metadata.country`; events recorded before it was kept fold in as `XX`).
 - **File URLs:** consumer-facing links to open-access files use the storage custom domain
   (`public_media_url`), so the edge caches and counts them; this covers the `itqan` CLI's package
   downloads (`/packages/resolve/…`, `/packages/download/…`). Restricted assets keep presigned
