@@ -432,7 +432,7 @@ class PackageRegistryService:
             raise ItqanError(
                 error_name="no_eligible_package_versions",
                 message=_("Asset {slug} has no eligible PACKAGE versions with valid SemVer names.").format(slug=slug),
-                status_code=422,
+                status_code=400,
             )
 
         # 5. Canonical collision detection over the WHOLE eligible pool.
@@ -443,7 +443,7 @@ class PackageRegistryService:
                 raise ItqanError(
                     error_name="canonical_version_collision",
                     message=_("Canonical version collision detected for asset {slug}.").format(slug=slug),
-                    status_code=422,
+                    status_code=400,
                 )
             seen_canonicals[canon] = av
 
@@ -456,7 +456,7 @@ class PackageRegistryService:
                 message=_("Invalid version constraint '{constraint}': {reason}.").format(
                     constraint=version_constraint, reason=str(exc)
                 ),
-                status_code=422,
+                status_code=400,
             ) from exc
 
         # 7. Filter candidates by constraint.
@@ -490,7 +490,7 @@ class PackageRegistryService:
                 latest_in_range=_newest_in_range(released, range_constraint),
             )
 
-        # 9. Range constraint: only released versions; no match -> 422.
+        # 9. Range constraint: only released versions; no match -> 400.
         matching = [(av, sv) for av, sv in matching if av.pk not in withdrawn_ids]
         if not matching:
             raise ItqanError(
@@ -502,7 +502,7 @@ class PackageRegistryService:
                     constraint=version_constraint,
                     range_desc=_constraint_range_desc(constraint),
                 ),
-                status_code=422,
+                status_code=400,
             )
 
         # 10. Select highest matching by SemVer precedence.
@@ -611,7 +611,7 @@ class PackageRegistryService:
                 message=_("{category} assets can't be installed with the package manager.").format(
                     category=CategoryChoice(asset.category).label
                 ),
-                status_code=422,
+                status_code=400,
             )
 
     def catalog_languages(self, asset: Asset) -> list[CatalogLanguage]:

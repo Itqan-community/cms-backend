@@ -183,7 +183,7 @@ data/
 ```
 
 ### 4.4. Audio Recitations (`recitation`)
-> **Not served by the registry yet.** The package manager does not install recitations: they are left out of the catalog, `resolve` rejects them with `422 category_not_installable`, and their download links return `404 version_not_found`. The layout below is kept for when they are added.
+> **Not served by the registry yet.** The package manager does not install recitations: they are left out of the catalog, `resolve` rejects them with `400 category_not_installable`, and their download links return `404 version_not_found`. The layout below is kept for when they are added.
 
 Recitation packages provide standardized track metadata, timing markers (`RecitationAyahTiming`), and manifest references:
 ```
@@ -367,7 +367,7 @@ Each result also reports newer versions, so a client can tell the user an update
 * `latest_version` — the newest released version of the resolved language (newest prerelease when none is stable), whatever the constraint allows. Withdrawn and removed versions are never reported.
 * `latest_in_range` — the newest released version the entry's range allows. For a range request it equals `resolved_version`. A client installing a lockfile pin sends the manifest's range as the entry's optional `constraint` field (`"tafsir-en": {"asset": "tafsir", "version": "1.2.0", "constraint": "^1.0.0"}`); `constraint` never changes what is resolved. It is `null` for an exact pin sent without `constraint`, or with one that doesn't parse.
 
-Both endpoints reject an asset whose category the package manager does not serve (recitations, §4.4) with `422 category_not_installable`, after the access check.
+Both endpoints reject an asset whose category the package manager does not serve (recitations, §4.4) with `400 category_not_installable`, after the access check.
 
 ### 9.1a. Catalog (`GET /packages/`)
 Lists what can be installed: READY, unrestricted assets that have at least one resolvable version, ordered by slug and paginated like the other public lists (`?page=`, `?page_size=`; response `{"results": [...], "count": N}`). Recitations are never listed (see §4.4). Filters, which can be combined:

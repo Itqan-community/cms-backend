@@ -368,7 +368,7 @@ class ResolveSingleTests(BaseTestCase):
         # Assert
         self.assertEqual("1.0.0", result.canonical_version)
 
-    def test_resolve_single_where_only_draft_versions_should_return_422(self):
+    def test_resolve_single_where_only_draft_versions_should_return_400(self):
         # Arrange
         asset = _make_asset(self.publisher, slug="drafts-only")
         baker.make(
@@ -384,16 +384,16 @@ class ResolveSingleTests(BaseTestCase):
 
         # Assert
         self.assertEqual("no_eligible_package_versions", ctx.exception.error_name)
-        self.assertEqual(422, ctx.exception.status_code)
+        self.assertEqual(400, ctx.exception.status_code)
 
     # --- invalid constraint syntax ---
 
-    def test_resolve_where_invalid_constraint_should_return_422(self):
+    def test_resolve_where_invalid_constraint_should_return_400(self):
         _create_asset_with_versions(self.publisher, "valid-slug", ["1.0.0"])
         with self.assertRaises(ItqanError) as ctx:
             self.service.resolve_single("valid-slug", ">=1.0.0")
         self.assertEqual("invalid_version_constraint", ctx.exception.error_name)
-        self.assertEqual(422, ctx.exception.status_code)
+        self.assertEqual(400, ctx.exception.status_code)
 
     # --- exact pin not found ---
 
@@ -453,12 +453,12 @@ class ResolveSingleTests(BaseTestCase):
 
     # --- unsatisfiable constraint ---
 
-    def test_resolve_where_unsatisfiable_range_should_return_422(self):
+    def test_resolve_where_unsatisfiable_range_should_return_400(self):
         _create_asset_with_versions(self.publisher, "unsat", ["1.0.0"])
         with self.assertRaises(ItqanError) as ctx:
             self.service.resolve_single("unsat", "^2.0.0")
         self.assertEqual("unsatisfiable_version_constraint", ctx.exception.error_name)
-        self.assertEqual(422, ctx.exception.status_code)
+        self.assertEqual(400, ctx.exception.status_code)
 
     def test_resolve_where_unsatisfiable_error_does_not_leak_version_list(self):
         _create_asset_with_versions(self.publisher, "no-leak", ["1.0.0", "1.1.0"])
@@ -526,14 +526,14 @@ class ResolveSingleTests(BaseTestCase):
 
     # --- canonical collision ---
 
-    def test_resolve_where_canonical_collision_returns_422(self):
+    def test_resolve_where_canonical_collision_returns_400(self):
         asset = _make_asset(self.publisher, slug="collision")
         _make_version(asset, name="1.2")
         _make_version(asset, name="1.2.0")
         with self.assertRaises(ItqanError) as ctx:
             self.service.resolve_single("collision", "~4.5.0")
         self.assertEqual("canonical_version_collision", ctx.exception.error_name)
-        self.assertEqual(422, ctx.exception.status_code)
+        self.assertEqual(400, ctx.exception.status_code)
 
     def test_resolve_where_collision_detected_even_out_of_range(self):
         """Collision over whole pool, not just matching versions."""
@@ -544,7 +544,7 @@ class ResolveSingleTests(BaseTestCase):
         with self.assertRaises(ItqanError) as ctx:
             self.service.resolve_single("collision-out-of-range", "~4.5.0")
         self.assertEqual("canonical_version_collision", ctx.exception.error_name)
-        self.assertEqual(422, ctx.exception.status_code)
+        self.assertEqual(400, ctx.exception.status_code)
 
     def test_resolve_where_collision_error_message_does_not_disclose_versions(self):
         """Collision message must not expose version names (information disclosure fix)."""
@@ -687,13 +687,13 @@ class ResolveManifestTests(BaseTestCase):
         self.assertEqual("asset_not_found", ctx.exception.error_name)
         self.assertEqual(404, ctx.exception.status_code)
 
-    def test_resolve_manifest_where_second_constraint_unsatisfiable_raises_422(self):
+    def test_resolve_manifest_where_second_constraint_unsatisfiable_raises_400(self):
         _create_asset_with_versions(self.publisher, "aaa-known", ["1.0.0"])
         _create_asset_with_versions(self.publisher, "zzz-other", ["1.0.0"])
         with self.assertRaises(ItqanError) as ctx:
             self.service.resolve_manifest(_requests({"aaa-known": "1.0.0", "zzz-other": "^9.0.0"}))
         self.assertEqual("unsatisfiable_version_constraint", ctx.exception.error_name)
-        self.assertEqual(422, ctx.exception.status_code)
+        self.assertEqual(400, ctx.exception.status_code)
 
     def test_resolve_manifest_returns_no_partial_result_on_failure(self):
         """If any entry fails, no results should be returned."""
@@ -718,7 +718,7 @@ class ResolveManifestTests(BaseTestCase):
         with self.assertRaises(ItqanError) as ctx:
             self.service.resolve_manifest(_requests({"colliding": "~2.0", "safe-asset": "1.0.0"}))
         self.assertEqual("canonical_version_collision", ctx.exception.error_name)
-        self.assertEqual(422, ctx.exception.status_code)
+        self.assertEqual(400, ctx.exception.status_code)
 
     def test_resolve_manifest_handles_mixed_exact_caret_tilde_constraints(self):
         _create_asset_with_versions(self.publisher, "exact-pkg", ["3.0.0"])
@@ -779,7 +779,7 @@ class ResolveManifestTests(BaseTestCase):
         with self.assertRaises(ItqanError) as ctx:
             self.service.resolve_manifest(_requests({"aaa-good": "1.0.0", "zzz-bad": ">=2.0.0"}))
         self.assertEqual("invalid_version_constraint", ctx.exception.error_name)
-        self.assertEqual(422, ctx.exception.status_code)
+        self.assertEqual(400, ctx.exception.status_code)
 
 
 # ---------------------------------------------------------------------------
@@ -793,7 +793,7 @@ class ResolveManifestEdgeCasesTests(BaseTestCase):
         self.service = PackageRegistryService()
         self.publisher = baker.make(Publisher)
 
-    def test_resolve_manifest_where_all_candidates_have_invalid_semver_should_return_422(self):
+    def test_resolve_manifest_where_all_candidates_have_invalid_semver_should_return_400(self):
         """When every PACKAGE version is invalid SemVer, the manifest fails."""
         asset = _make_asset(self.publisher, slug="all-invalid")
         _make_version(asset, name="draft-2")
@@ -801,7 +801,7 @@ class ResolveManifestEdgeCasesTests(BaseTestCase):
         with self.assertRaises(ItqanError) as ctx:
             self.service.resolve_manifest(_requests({"all-invalid": "1.0.0"}))
         self.assertEqual("no_eligible_package_versions", ctx.exception.error_name)
-        self.assertEqual(422, ctx.exception.status_code)
+        self.assertEqual(400, ctx.exception.status_code)
 
     def test_resolve_manifest_prerelease_numeric_precedence_in_exact_pin(self):
         """An exact prerelease pin must select the highest matching SemVer."""
