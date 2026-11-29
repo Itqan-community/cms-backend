@@ -84,7 +84,8 @@ class ApiKeyAuth(BaseApiKeyAuth):
     """
 
     def authenticate(self, request, key):
-        if not key:
+        # Only a missing header is anonymous; an empty one is a key that names nothing.
+        if key is None:
             return None
         model = self.model
         # A key that is sent but unusable is an error, not an anonymous call: falling back
