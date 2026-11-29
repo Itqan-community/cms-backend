@@ -527,11 +527,12 @@ class AssetContentRepository:
 
         Returns counts keyed 'added' / 'modified' / 'removed', one per changed
         cell. The predecessor's cells are reconstructed so it works whether or
-        not the head still has full entries. Keyed to whichever unit column the
-        asset's template uses, and to the cell's text column.
+        not the head still has full entries (a legacy file-only head is read from
+        its own file). Keyed to whichever unit column the asset's template uses,
+        and to the cell's text column.
         """
         spec = unit_spec_for(new_version.asset)
-        old = self.reconstruct_entries(previous_head) if previous_head is not None else {}
+        old = self.reconstruct_entries_or_file(previous_head) if previous_head is not None else {}
         new = self._entries_map(new_version)
         orders = self._order_map(new_version)
         columns = self._columns_by_key(new_version.asset)
@@ -941,9 +942,9 @@ class AssetContentRepository:
                 for c in stored
             ]
         predecessor = self._predecessor(version)
-        old_map = self.reconstruct_entries(predecessor) if predecessor is not None else {}
+        old_map = self.reconstruct_entries_or_file(predecessor) if predecessor is not None else {}
         return self.diff_maps(
-            spec, old_map, self.reconstruct_entries(version), column_keys=version.resolved_column_keys
+            spec, old_map, self.reconstruct_entries_or_file(version), column_keys=version.resolved_column_keys
         )
 
     def reconstruct_entries_or_file(self, version: AssetVersion) -> Snapshot:
