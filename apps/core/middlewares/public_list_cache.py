@@ -15,7 +15,7 @@ from collections.abc import Callable
 import re
 
 from django.http import HttpRequest, HttpResponse
-from django.utils.cache import get_conditional_response, set_response_etag
+from django.utils.cache import get_conditional_response, patch_vary_headers, set_response_etag
 
 from apps.usage_tracking.middlewares.app_tagging import APP_HEADER
 
@@ -50,6 +50,8 @@ class PublicListCacheMiddleware:
         personal = response.has_header(APP_HEADER) or bool(user and user.is_authenticated)
         scope = "private" if personal else "public"
         response["Cache-Control"] = f"{scope}, max-age={PUBLIC_LIST_MAX_AGE}"
+        # The body depends on the key (app tagging, per-user fields), so shared caches key on it too.
+        patch_vary_headers(response, ("X-API-Key",))
         set_response_etag(response)
         conditional = get_conditional_response(request, etag=response["ETag"], response=response)
         # A 304 is a fresh response; keep the app header Logpush attributes the call by.
