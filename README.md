@@ -130,22 +130,6 @@ cp deployment/docker/env.template deployment/docker/.env
 # edit deployment/docker/.env with your DB_*, SECRET_KEY, and SITE_DOMAIN
 ```
 
-#### Optional: asset download statistics
-
-Imported hourly from Cloudflare edge analytics. Requires `CF_ZONE_ID`, `CF_API_TOKEN`
-and `CF_R2_CUSTOM_DOMAIN` (the token needs Zone Analytics Read with access to
-`clientIP`). All settings are optional:
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `ENABLE_ASSET_DOWNLOAD_SYNC` | `False` | Turn the hourly import on |
-| `ASSET_DOWNLOAD_SYNC_LAG_MINUTES` | `15` | Wait this long after an hour ends before importing it |
-| `ASSET_DOWNLOAD_SYNC_REFRESH_HOURS` | `2` | Re-import the latest complete hours every run (late Cloudflare data) |
-| `ASSET_DOWNLOAD_SYNC_MAX_SLICES_PER_RUN` | `24` | Hours imported per run when catching up |
-| `ASSET_DOWNLOAD_SYNC_STALE_HOURS` | `6` | Log an error when the import falls this far behind |
-| `ASSET_DOWNLOAD_PLAY_WINDOW_MINUTES` | `5` | Requests for the same file from the same client within this gap count as one play |
-| `ASSET_DOWNLOAD_EVENT_RETENTION_DAYS` | empty | Delete raw request events older than this; empty keeps them forever |
-
 #### Optional: AI translation and asset slugs (Gemini free tier)
 
 The portal's "Translate from Arabic" / "Write from the web" buttons and the human-friendly slug of
@@ -181,6 +165,7 @@ All settings are optional:
 | `CF_ACCOUNT_ID` | empty | Cloudflare account for R2 analytics |
 | `USAGE_ANALYTICS_API_TOKEN` | `CF_API_TOKEN` | Token with Account Analytics Read |
 | `USAGE_IDENTITY_KEY` | derived from `SECRET_KEY` | Key for listener/install/end-user hashes. Set it and never rotate it |
+| `ASSET_DOWNLOAD_PLAY_WINDOW_MINUTES` | `5` | Requests for the same file from the same listener within this gap count as one play or download |
 | `USAGE_EVENT_RETENTION_MONTHS` | `25` | Delete raw traffic events older than this; rollups and monthly uniques are kept |
 | `GALLERY_DOWNLOADS_VIA_CDN` | `False` | Serve open-access gallery downloads from the storage domain (`?download=`) so the edge counts them; needs the Cloudflare `Content-Disposition` transform rule |
 | `USAGE_REPORTS_CACHE_SECONDS` | `600` | How long a usage report response is cached per scope, language and parameters (`0` turns caching off) |
