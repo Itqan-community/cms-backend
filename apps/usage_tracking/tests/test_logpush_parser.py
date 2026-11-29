@@ -3,7 +3,7 @@ import json
 import re
 
 from apps.usage_tracking.models import TrafficKind, TrafficStatusClass
-from apps.usage_tracking.services.logpush_parser import parse_line, parse_lines
+from apps.usage_tracking.services.logpush_parser import AYAH_TEXT_ENDPOINT, parse_line, parse_lines
 
 
 def _line(**overrides) -> str:
@@ -195,3 +195,32 @@ class TestAttributionParsing:
 
         # Assert
         assert (spoofed.app_slug_raw, tagged.app_slug_raw) == ("", "my-app")
+
+
+class TestAyahTextParsing:
+    def test_parse_line_where_ayah_text_call_should_keep_requested_slugs_in_order(self):
+        # Act
+        parsed = parse_line(
+            _line(ClientRequestURI="/ayahs/2:255/?assets=tafsir-a,%20tafsir-b&assets=tafsir-a&assets=tr-c&to=257")
+        )
+
+        # Assert
+        assert (parsed.endpoint, parsed.asset_id, parsed.asset_slugs) == (
+            AYAH_TEXT_ENDPOINT,
+            None,
+            ("tafsir-a", "tafsir-b", "tr-c"),
+        )
+
+    def test_parse_line_where_ayah_text_call_lists_no_assets_should_keep_no_slugs(self):
+        # Act
+        parsed = parse_line(_line(ClientRequestURI="/ayahs/2:255/?assets=,"))
+
+        # Assert
+        assert (parsed.endpoint, parsed.asset_slugs) == (AYAH_TEXT_ENDPOINT, ())
+
+    def test_parse_line_where_other_route_has_assets_param_should_keep_no_slugs(self):
+        # Act
+        parsed = parse_line(_line(ClientRequestURI="/recitations/13/?assets=tafsir-a"))
+
+        # Assert
+        assert parsed.asset_slugs == ()

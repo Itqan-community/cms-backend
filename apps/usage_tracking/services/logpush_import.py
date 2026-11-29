@@ -2,6 +2,11 @@
 
 Files are listed per day folder and skipped once recorded in `LogFileImport`, so missed runs
 catch up and re-runs never double-count. Every hour that received events is then rebuilt.
+
+A successful ayah text call (`/ayahs/{ayah_key}/?assets=a,b`) serves several text assets at once,
+so it is stored as one API-call event per asset (ray ids `<RayID>`, `<RayID>:1`, ...), the
+response bytes split between them. Each asset's reports then count the call, whether Django
+answered it from its cache or not; a failed call stays one event without an asset.
 """
 
 from __future__ import annotations
@@ -18,7 +23,7 @@ import zlib
 from django.conf import settings
 
 from apps.content.models import Asset, AssetVersion
-from apps.usage_tracking.models import INSTALL_KINDS, TrafficEvent, TrafficSource
+from apps.usage_tracking.models import COUNTED_STATUSES, INSTALL_KINDS, TrafficEvent, TrafficSource
 from apps.usage_tracking.repositories.traffic import LOGPUSH_JOB, TrafficRepository, floor_hour
 from apps.usage_tracking.services.logpush_parser import ParsedRequest, parse_lines
 from apps.usage_tracking.services.r2_logs_client import R2LogsClient
@@ -52,6 +57,7 @@ class _Resolver:
     def __init__(self, parsed: list[ParsedRequest]) -> None:
         version_ids = {p.asset_version_id for p in parsed if p.asset_version_id}
         slugs = {p.asset_slug for p in parsed if p.asset_slug}
+        slugs.update(slug for p in parsed for slug in p.asset_slugs)
         self._versions = {
             row["id"]: (row["asset_id"], row["asset_language__language"] or "")
             for row in AssetVersion.objects.filter(id__in=version_ids).values(
@@ -60,6 +66,9 @@ class _Resolver:
         }
         self._slugs = dict(Asset.objects.filter(slug__in=slugs).values_list("slug", "id"))
         self._apps = slug_ids(p.app_slug_raw for p in parsed if p.app_slug_raw)
+
+    def slug_asset_id(self, slug: str) -> int | None:
+        return self._slugs.get(slug)
 
     def asset_id(self, parsed: ParsedRequest) -> int | None:
         if parsed.asset_id is not None:
@@ -75,6 +84,19 @@ class _Resolver:
         return self._versions.get(parsed.asset_version_id, (None, ""))[1]
 
 
+def _per_asset(request: ParsedRequest, resolver: _Resolver) -> list[tuple[str, int | None, int]]:
+    """(ray id, asset id, bytes) of each event the request becomes: one per text asset a
+    successful ayah text call served, else the request itself. The listener stays the request's."""
+    if not request.asset_slugs or request.status_class not in COUNTED_STATUSES:
+        return [(request.ray_id, resolver.asset_id(request), request.bytes)]
+    share, rest = divmod(request.bytes, len(request.asset_slugs))
+    events = [(request.ray_id, resolver.slug_asset_id(request.asset_slugs[0]), share + rest)]
+    for index, slug in enumerate(request.asset_slugs[1:], start=1):
+        # Ray ids are 16 characters; the cut only guards the 64-character column.
+        events.append((f"{request.ray_id[:60]}:{index}", resolver.slug_asset_id(slug), share))
+    return events
+
+
 def build_events(parsed: list[ParsedRequest]) -> list[TrafficEvent]:
     resolver = _Resolver(parsed)
     events: list[TrafficEvent] = []
@@ -84,37 +106,41 @@ def build_events(parsed: list[ParsedRequest]) -> list[TrafficEvent]:
         app_id = resolver.app_id(request)
         if not request.ip:
             missing_ip += 1
-        events.append(
-            TrafficEvent(
-                ray_id=request.ray_id,
-                occurred_at=request.occurred_at,
-                source=TrafficSource.EDGE,
-                kind=request.kind,
-                asset_id=resolver.asset_id(request),
-                surah=request.surah,
-                asset_version_id=request.asset_version_id,
-                language=resolver.language(request),
-                country=request.country,
-                channel=channel_for(
-                    request.kind, family, has_install_id=bool(request.install_id_raw), app_identified=app_id is not None
-                ),
-                platform=platform_for(request.user_agent, family),
-                app_id=app_id,
-                endpoint=request.endpoint,
-                path=request.path,
-                app_slug_raw=request.app_slug_raw,
-                status_class=request.status_class,
-                bytes=request.bytes,
-                cache_status=request.cache_status,
-                listener_id=listener_id_for(request.ip, request.user_agent, request.ray_id),
-                end_user_id=end_user_id_for(request.client_name, request.external_user_id),
-                install_id=install_id_for(request.install_id_raw),
-                ua_family=family,
-                client_name=request.client_name,
-                client_version=request.client_version,
-                is_bot=is_bot_user_agent(request.user_agent),
+        for ray_id, asset_id, bytes_ in _per_asset(request, resolver):
+            events.append(
+                TrafficEvent(
+                    ray_id=ray_id,
+                    occurred_at=request.occurred_at,
+                    source=TrafficSource.EDGE,
+                    kind=request.kind,
+                    asset_id=asset_id,
+                    surah=request.surah,
+                    asset_version_id=request.asset_version_id,
+                    language=resolver.language(request),
+                    country=request.country,
+                    channel=channel_for(
+                        request.kind,
+                        family,
+                        has_install_id=bool(request.install_id_raw),
+                        app_identified=app_id is not None,
+                    ),
+                    platform=platform_for(request.user_agent, family),
+                    app_id=app_id,
+                    endpoint=request.endpoint,
+                    path=request.path,
+                    app_slug_raw=request.app_slug_raw,
+                    status_class=request.status_class,
+                    bytes=bytes_,
+                    cache_status=request.cache_status,
+                    listener_id=listener_id_for(request.ip, request.user_agent, request.ray_id),
+                    end_user_id=end_user_id_for(request.client_name, request.external_user_id),
+                    install_id=install_id_for(request.install_id_raw),
+                    ua_family=family,
+                    client_name=request.client_name,
+                    client_version=request.client_version,
+                    is_bot=is_bot_user_agent(request.user_agent),
+                )
             )
-        )
     if missing_ip:
         logger.warning("import_logpush: %d request(s) without ClientIP; each counts as its own listener", missing_ip)
     return events

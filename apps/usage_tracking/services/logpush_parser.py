@@ -3,6 +3,9 @@
 Kept: asset files under /media/uploads/assets/ and public developer-API routes (taken from the
 API's own OpenAPI schema, so new routes are covered automatically). Dropped: everything else on
 the hosts (portal, CMS API, OAuth, static files, scanners).
+
+The ayah text route serves several text assets in one call, named in `?assets=`; those slugs are
+kept so the import can count the call once for each asset (see `logpush_import.build_events`).
 """
 
 from __future__ import annotations
@@ -15,6 +18,8 @@ import json
 import re
 from urllib.parse import parse_qs
 
+from apps.content.services.ayah_text import parse_asset_slugs
+from apps.core.ninja_utils.errors import ItqanError
 from apps.usage_tracking.models import AssetDownloadFileKind, TrafficKind
 from apps.usage_tracking.services.download_paths import SURAH_RANGE, db_integer, normalize_country, parse_download_path
 from apps.usage_tracking.services.traffic_classify import status_class_for
@@ -28,6 +33,8 @@ _FILE_KINDS = {
 _EXCLUDED_API_PATHS = frozenset({"/token/", "/revoke/"})
 # Epoch values above this are unixnano (Logpush default); below are seconds.
 _NANOSECOND_THRESHOLD = 10**11
+# The developer-API route that serves several text assets per call (`apps.content.api.public.ayah_text`).
+AYAH_TEXT_ENDPOINT = "/ayahs/{ayah_key}/"
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +59,8 @@ class ParsedRequest:
     client_version: str
     external_user_id: str
     install_id_raw: str
+    # Ayah text calls: the text assets requested (and, on success, served), in request order.
+    asset_slugs: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +121,14 @@ def _first(params: dict[str, list[str]], name: str) -> str:
     return (params.get(name) or [""])[0]
 
 
+def _ayah_text_slugs(params: dict[str, list[str]]) -> tuple[str, ...]:
+    """The slugs the endpoint itself reads from `?assets=`; none when it would reject them."""
+    try:
+        return tuple(slug[:100] for slug in parse_asset_slugs(params.get("assets")))
+    except ItqanError:
+        return ()
+
+
 def parse_line(line: bytes | str) -> ParsedRequest | None:
     """The request a Logpush line describes, or None when it is malformed or not counted."""
     try:
@@ -162,6 +179,7 @@ def parse_line(line: bytes | str) -> ParsedRequest | None:
             client_version=_text(headers.get("x-client-version"), 32),
             external_user_id=_text(headers.get("x-external-user-id"), 64),
             install_id_raw=_text(headers.get("x-itqan-install-id"), 64),
+            asset_slugs=_ayah_text_slugs(params) if endpoint == AYAH_TEXT_ENDPOINT else (),
         )
     except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
         return None
