@@ -1031,9 +1031,12 @@ flowchart LR
   bucket URLs, which the edge never sees. Rules: `.agents/rules/cms-backend.mdc` → "Serving file URLs".
 - **Routes:** public-API paths are matched against the developer API's own OpenAPI schema;
   portal, CMS and OAuth paths are dropped. The asset comes from the path (`{asset_id}` /
-  `{slug}`), so `GET /ayahs/{ayah_key}/`, which names several text assets in `?assets=`, is
-  recorded as an API call with no asset; its per-asset usage is in the `track_usage` event
-  (`entity_type=text`, one `entity_ids` entry per served asset).
+  `{slug}`). `GET /ayahs/{ayah_key}/` names several text assets in `?assets=`, so a successful
+  call is stored as one API-call event per requested asset (ray ids `<RayID>`, `<RayID>:1`, ...,
+  sharing the call's listener, app and channel; its bytes split between them). Each asset's
+  `api_calls` and `usage` count the call, including responses Django served from its cache;
+  unscoped totals (admin "all", an app's calls) count it once per asset. Failed calls stay one
+  event with no asset.
 
 ### Usage reports: API
 
