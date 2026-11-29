@@ -447,6 +447,12 @@ tracking beyond the hashed identities above, revenue reporting, and email/schedu
    current and previous month (older months keep their old count).
 2. **Django events keep the country.** Gallery views and downloads store `CF-IPCountry` in
    `UsageEvent.metadata.country`, and the fold-in copies it (older events stay `XX`).
+3. **Cutover gate (§4.5) compares `GET` requests only.** On production the GraphQL sync counted
+   up to 26% more asset-file requests per day than Logpush (2026-11-20 to 11-28). Matching RayIDs
+   for the worst hour (2026-11-26 06:00 UTC) found all 5,592 legacy-only requests in the raw
+   Logpush files: every one a `HEAD` from one `aiohttp` script, which the parser drops on purpose.
+   The sync now asks Cloudflare for `GET` only. Hours synced before that change still include
+   `HEAD`, so the 7-day window starts the day after it deploys.
 
 ## 21. Recitation reports (brainstormed 2026-10-22)
 
