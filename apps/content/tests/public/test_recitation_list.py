@@ -1,4 +1,6 @@
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from model_bakery import baker
 from oauth2_provider.models import Application
 
@@ -7,6 +9,8 @@ from apps.content.models import (
     AssetTemplateChoice,
     CategoryChoice,
     Qiraah,
+    RecitationAyahTiming,
+    RecitationQuality,
     RecitationSurahTrack,
     Reciter,
     Riwayah,
@@ -219,3 +223,69 @@ class RecitationsListTest(BaseTestCase):
         asset2_item = next(i for i in items if i["id"] == self.asset2.id)
         self.assertEqual(2, asset1_item["surahs_count"])
         self.assertEqual(1, asset2_item["surahs_count"])
+
+    # ── Timing level ──────────────────────────────────────────
+
+    def _add_timing(self, asset, quality=None):
+        track = baker.make(
+            RecitationSurahTrack,
+            asset=asset,
+            quality=quality or asset.recitation_qualities.get(is_default=True),
+            surah_number=108,
+            duration_ms=60_000,
+        )
+        baker.make(RecitationAyahTiming, track=track, ayah_key="108:1", start_ms=0, end_ms=900)
+
+    def test_list_recitations_where_some_timed_should_return_timing_level_per_recitation(self):
+        # Arrange
+        self.authenticate_client(application=self.app)
+        self._add_timing(self.asset1)
+
+        # Act
+        response = self.client.get("/recitations/")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        levels = {row["id"]: row["timing_level"] for row in response.json()["results"]}
+        self.assertEqual({self.asset1.id: "ayah", self.asset2.id: None}, levels)
+
+    def test_list_recitations_where_only_hidden_quality_timed_should_return_null_timing_level(self):
+        # Arrange
+        self.authenticate_client(application=self.app)
+        hidden = baker.make(RecitationQuality, asset=self.asset1, name="Hidden", slug="hidden", is_visible=False)
+        self._add_timing(self.asset1, quality=hidden)
+
+        # Act
+        response = self.client.get("/recitations/", {"id": [self.asset1.id]})
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertIsNone(response.json()["results"][0]["timing_level"])
+
+    def test_list_recitations_where_many_timed_should_not_add_queries_per_row(self):
+        # Arrange
+        self.authenticate_client(application=self.app)
+        self._add_timing(self.asset1)
+        with CaptureQueriesContext(connection) as single:
+            self.client.get("/recitations/")
+        self._add_timing(self.asset2)
+        for index in range(3):
+            extra = baker.make(
+                Asset,
+                category=CategoryChoice.RECITATION,
+                publisher=self.publisher1,
+                status=StatusChoice.READY,
+                reciter=self.reciter1,
+                riwayah=self.riwayah1,
+                name=f"Timed {index}",
+            )
+            self._add_timing(extra)
+
+        # Act
+        with CaptureQueriesContext(connection) as many:
+            response = self.client.get("/recitations/")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(5, len(response.json()["results"]))
+        self.assertEqual(len(single.captured_queries), len(many.captured_queries))
