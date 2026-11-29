@@ -51,4 +51,8 @@ class PublicListCacheMiddleware:
         scope = "private" if personal else "public"
         response["Cache-Control"] = f"{scope}, max-age={PUBLIC_LIST_MAX_AGE}"
         set_response_etag(response)
-        return get_conditional_response(request, etag=response["ETag"], response=response)
+        conditional = get_conditional_response(request, etag=response["ETag"], response=response)
+        # A 304 is a fresh response; keep the app header Logpush attributes the call by.
+        if conditional is not response and response.has_header(APP_HEADER):
+            conditional[APP_HEADER] = response[APP_HEADER]
+        return conditional
