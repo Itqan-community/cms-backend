@@ -218,6 +218,16 @@ class TestAyahTextParsing:
         # Assert
         assert (parsed.endpoint, parsed.asset_slugs) == (AYAH_TEXT_ENDPOINT, ())
 
+    def test_parse_line_where_ayah_text_assets_decode_to_nul_should_keep_no_slugs(self):
+        # Arrange: `%00` only becomes a NUL after query decoding, past the raw-URI scrub.
+        uri = "/ayahs/2:255/?assets=tafsir-a,ab%00c"
+
+        # Act
+        parsed = parse_line(_line(ClientRequestURI=uri))
+
+        # Assert: Postgres cannot take a NUL in `slug__in`, so the call keeps no asset.
+        assert (parsed.endpoint, parsed.asset_slugs) == (AYAH_TEXT_ENDPOINT, ())
+
     def test_parse_line_where_other_route_has_assets_param_should_keep_no_slugs(self):
         # Act
         parsed = parse_line(_line(ClientRequestURI="/recitations/13/?assets=tafsir-a"))
