@@ -46,6 +46,9 @@ class PublisherInquiryIn(Schema):
     def check_not_blank(cls, value: str) -> str:
         if not value.strip():
             raise ValueError("This field is required.")
+        # Single-line fields; the organization becomes the email subject, where CR/LF breaks headers.
+        if "\r" in value or "\n" in value:
+            raise ValueError("Enter this on one line.")
         return value.strip()
 
 
