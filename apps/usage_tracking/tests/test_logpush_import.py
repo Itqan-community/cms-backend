@@ -172,6 +172,13 @@ class TestBuildAyahTextEvents(BaseTestCase):
         # Assert
         assert [(e.ray_id, e.asset_id, e.bytes) for e in events] == [("a2", None, 1001)]
 
+    def test_build_events_where_ayah_text_assets_decode_to_nul_should_record_one_event_without_asset(self):
+        # Act: a NUL reaching `slug__in` would raise and keep the whole file pending.
+        events = build_events([parse_line(_ayah_line("a4", "tafsir-a,%00"))])
+
+        # Assert
+        assert [(e.ray_id, e.asset_id, e.bytes) for e in events] == [("a4", None, 1001)]
+
     def test_build_events_where_ayah_text_call_has_api_key_should_attribute_app_to_each_asset(self):
         # Arrange
         from apps.usage_tracking.services.usage_apps import app_for_key

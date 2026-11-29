@@ -124,9 +124,13 @@ def _first(params: dict[str, list[str]], name: str) -> str:
 def _ayah_text_slugs(params: dict[str, list[str]]) -> tuple[str, ...]:
     """The slugs the endpoint itself reads from `?assets=`; none when it would reject them."""
     try:
-        return tuple(slug[:100] for slug in parse_asset_slugs(params.get("assets")))
+        slugs = parse_asset_slugs(params.get("assets"))
     except ItqanError:
         return ()
+    # `parse_qs` decodes `%00` after `_text` scrubbed the URI; Postgres rejects a NUL in `slug__in`.
+    if any("\x00" in slug for slug in slugs):
+        return ()
+    return tuple(slug[:100] for slug in slugs)
 
 
 def parse_line(line: bytes | str) -> ParsedRequest | None:
