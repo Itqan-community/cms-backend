@@ -6,7 +6,7 @@ from ninja import Query, Schema
 from ninja.pagination import paginate
 from pydantic import Field
 
-from apps.content.models import RecitationSurahTrack
+from apps.content.models import RecitationSurahTrack, Reciter
 from apps.content.repositories.recitation import RecitationRepository
 from apps.content.services.asset_access import enforce_asset_access_on_public_api
 from apps.content.services.recitation import RecitationService
@@ -16,7 +16,7 @@ from apps.core.ninja_utils.errors import ItqanError, NinjaErrorResponse
 from apps.core.ninja_utils.request import Request
 from apps.core.ninja_utils.router import ItqanRouter
 from apps.core.ninja_utils.tags import NinjaTag
-from apps.core.ninja_utils.types import AbsoluteUrl
+from apps.core.utils.media_urls import public_media_url
 
 router = ItqanRouter(tags=[NinjaTag.RECITATIONS])
 
@@ -24,18 +24,32 @@ router = ItqanRouter(tags=[NinjaTag.RECITATIONS])
 class ReciterOut(Schema):
     id: int
     name: str
-    image_url: AbsoluteUrl | None
+    image_url: str | None
     bio: str
+
+    @staticmethod
+    def resolve_image_url(obj: Reciter, context: dict) -> str | None:
+        # Reciter photos are public: serve them from the CDN.
+        return public_media_url(obj.image_url, context["request"]) if obj.image_url else None
 
 
 class RecitationSurahTrackOut(Schema):
     surah_number: int
     surah_name: str
     surah_name_en: str
-    audio_url: AbsoluteUrl = Field(alias="audio_file")
+    audio_url: str
     duration_ms: int
     size_bytes: int
     reciter: ReciterOut = Field(alias="asset.reciter")
+
+    @staticmethod
+    def resolve_audio_url(obj: RecitationSurahTrack, context: dict) -> str:
+        # Open recitations go through the CDN (cached and counted in the usage reports).
+        # Restricted ones keep the signed, expiring link, after the access check below.
+        request = context["request"]
+        if obj.asset.is_open_access:
+            return public_media_url(obj.audio_file, request)
+        return request.build_absolute_uri(obj.audio_file.url)
 
     @staticmethod
     def resolve_surah_name(obj: RecitationSurahTrack):

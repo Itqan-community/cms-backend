@@ -17,6 +17,8 @@ from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
 from apps.users.models import User
 
+CDN = "https://storage.example.com"
+
 
 class RecitationTracksTest(BaseTestCase):
     def setUp(self):
@@ -166,6 +168,32 @@ class RecitationTracksTest(BaseTestCase):
         self.assertIsNotNone(item["audio_url"])
         self.assertIn("001", item["audio_url"])
 
+    @override_settings(CLOUDFLARE_R2_PUBLIC_BASE_URL=CDN)
+    def test_list_recitation_tracks_where_open_access_should_return_cdn_urls(self):
+        # Arrange
+        reciter = self.asset.reciter
+        reciter.image_url = SimpleUploadedFile("reciter.png", b"png", content_type="image/png")
+        reciter.save()
+        baker.make(
+            RecitationSurahTrack,
+            asset=self.asset,
+            quality=self.asset.recitation_qualities.get(is_default=True),
+            surah_number=1,
+            duration_ms=1000,
+            size_bytes=512,
+            audio_file=SimpleUploadedFile("test.mp3", b"dummy", content_type="audio/mpeg"),
+        )
+        self.authenticate_user(None, domain=self.domain)
+
+        # Act
+        response = self.client.get(f"/tenant/recitation-tracks/{self.asset.id}/")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        item = response.json()["results"][0]
+        self.assertTrue(item["audio_url"].startswith(f"{CDN}/media/"), item["audio_url"])
+        self.assertTrue(item["reciter"]["image_url"].startswith(f"{CDN}/media/"), item["reciter"])
+
     def test_list_recitation_tracks_for_nonexistent_or_invalid_asset_should_return_404(self):
         self.authenticate_user(self.user, domain=self.domain)
         # Non-existent asset
@@ -269,6 +297,27 @@ class RestrictedRecitationTracksTest(BaseTestCase):
         # Assert
         self.assertEqual(200, response.status_code, response.content)
         self.assertEqual(1, response.json()["count"])
+
+    @override_settings(CLOUDFLARE_R2_PUBLIC_BASE_URL=CDN)
+    def test_list_recitation_tracks_where_restricted_and_access_granted_should_return_signed_url_not_cdn(self):
+        # Arrange
+        request = baker.make(
+            AssetAccessRequest,
+            developer_user=self.user,
+            asset=self.asset,
+            status=AssetAccessRequest.StatusChoice.APPROVED,
+        )
+        baker.make(AssetAccess, asset_access_request=request, user=self.user, asset=self.asset, expires_at=None)
+        self.authenticate_user(self.user, domain=self.domain)
+
+        # Act
+        response = self.client.get(self._url())
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        audio_url = response.json()["results"][0]["audio_url"]
+        self.assertFalse(audio_url.startswith(CDN), audio_url)
+        self.assertIn("/media/", audio_url)
 
     def test_list_recitation_tracks_where_open_access_should_add_no_access_query(self):
         # Arrange
