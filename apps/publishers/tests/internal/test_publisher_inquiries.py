@@ -97,6 +97,20 @@ class PublisherInquiryEndpointTest(BaseTestCase):
         self.assertEqual("validation_error", response.json()["error_name"])
         delay.assert_not_called()
 
+    def test_create_publisher_inquiry_where_organization_has_line_break_should_return_validation_error(self):
+        # Arrange: the organization goes into the email subject, where a line break is a header break.
+        payload = _payload(organization="Tafsir Center\r\nBcc: victim@example.org")
+
+        # Act
+        with patch.object(send_publisher_inquiry_email, send_publisher_inquiry_email.delay.__name__) as delay:
+            response = self.client.post(URL, payload, format="json")
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("validation_error", response.json()["error_name"])
+        self.assertFalse(PublisherInquiry.objects.exists())
+        delay.assert_not_called()
+
     def test_create_publisher_inquiry_where_content_kind_unknown_should_return_validation_error(self):
         # Arrange
         payload = _payload(content_kind="videos")
