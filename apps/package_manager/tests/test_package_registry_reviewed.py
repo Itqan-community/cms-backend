@@ -193,7 +193,7 @@ class ReviewedPackageTests(BaseTestCase):
         self.assertEqual(200, response.status_code, response.content)
         self.assertEqual("1.1.0", response.json()["result"]["resolved_version"])
 
-    def test_resolve_package_single_where_language_has_no_published_version_should_return_422(self):
+    def test_resolve_package_single_where_language_has_no_published_version_should_return_400(self):
         # Arrange
         self._commit("1.0")
 
@@ -201,7 +201,7 @@ class ReviewedPackageTests(BaseTestCase):
         response = self._resolve("^1.0")
 
         # Assert
-        self.assertEqual(422, response.status_code, response.content)
+        self.assertEqual(400, response.status_code, response.content)
         self.assertEqual("no_eligible_package_versions", response.json()["error_name"])
 
     def test_resolve_package_manifest_where_newer_commit_is_unpublished_should_resolve_published_version(self):

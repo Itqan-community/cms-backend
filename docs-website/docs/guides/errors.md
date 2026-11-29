@@ -31,6 +31,11 @@ Every non-2xx response from the Fanar API uses the same envelope. Build your err
 | 400 | `validation_error` | Invalid query parameters or request body, or values that don't make sense together (e.g. an ayah range whose `from` is after `to`). Validation errors always use `400` | Array of field-level error objects, or `null` |
 | 400 | `invalid_external_user_id` | The `X-External-User-Id` header is empty, too long, looks like personal data or has invalid characters | `null` |
 | 400 | `invalid_json` | Malformed JSON request body | `null` |
+| 400 | `invalid_version_constraint` | Package registry (`/packages/resolve/…`): the version constraint is malformed | `null` |
+| 400 | `unsatisfiable_version_constraint` | Package registry: no released version matches the constraint | `null` |
+| 400 | `no_eligible_package_versions` | Package registry: the asset (or language) has no installable version | `null` |
+| 400 | `canonical_version_collision` | Package registry: two of the asset's version names mean the same version | `null` |
+| 400 | `category_not_installable` | Package registry: the asset's category is not served by the package manager (recitations) | `null` |
 | 401 | `authentication_error` | Missing or invalid credentials | `null` |
 | 401 | `invalid_api_key` | The `X-API-Key` header holds a key that does not exist, was revoked or has expired. Calls without the header are not affected | `null` |
 | 401 | `token_not_valid` | Expired or revoked JWT token | `null` |
