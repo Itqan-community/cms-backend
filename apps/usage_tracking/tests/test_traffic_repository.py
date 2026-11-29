@@ -280,6 +280,35 @@ class TestMonthlyUniques(BaseTestCase):
             (UniqueScope.PUBLISHER, self.publisher.id): 2,
         }
 
+    def test_rebuild_month_uniques_where_two_apps_send_the_same_end_user_id_should_count_two(self):
+        # Arrange: end-user ids are each app's own, so "u1" in two apps is two people.
+        api_call = {"kind": TrafficKind.API_CALL, "asset_id": self.asset.id, "end_user_id": "u" * 64}
+        self.repo.store_file(
+            "k",
+            [
+                _event("r1", H10, app_id=1, **api_call),
+                _event("r2", H11, app_id=1, **api_call),
+                _event("r3", H10, app_id=2, **api_call),
+                _event("r4", H10, app_id=None, **api_call),
+            ],
+        )
+
+        # Act
+        self.repo.rebuild_month_uniques(date(2026, 10, 1))
+
+        # Assert
+        counts = {
+            (row.scope, row.scope_id): row.count
+            for row in TrafficMonthlyUniques.objects.filter(measure=UniqueMeasure.END_USERS)
+        }
+        assert counts == {
+            (UniqueScope.ALL, 0): 3,
+            (UniqueScope.ASSET, self.asset.id): 3,
+            (UniqueScope.PUBLISHER, self.publisher.id): 3,
+            (UniqueScope.APP, 1): 1,
+            (UniqueScope.APP, 2): 1,
+        }
+
 
 class TestMaintenanceHelpers(BaseTestCase):
     def setUp(self):

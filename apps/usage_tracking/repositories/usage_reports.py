@@ -14,9 +14,24 @@ from typing import Any
 
 from django.contrib.postgres.aggregates import ArrayAgg
 from django.db import connection
-from django.db.models import Count, Exists, F, Max, Min, OuterRef, Q, QuerySet, Subquery, Sum, Value
+from django.db.models import (
+    CharField,
+    Count,
+    Exists,
+    F,
+    Max,
+    Min,
+    OuterRef,
+    Q,
+    QuerySet,
+    Subquery,
+    Sum,
+    Value,
+)
 from django.db.models.functions import (
+    Cast,
     Coalesce,
+    Concat,
     ExtractHour,
     ExtractIsoWeekDay,
     Greatest,
@@ -110,6 +125,15 @@ def _unique_q(kinds: Sequence[str], statuses: Sequence[str], identity: str) -> Q
     return Q(kind__in=list(kinds), status_class__in=list(statuses)) & ~Q(**{identity: ""})
 
 
+def _distinct(identity: str, **extra: Any) -> Count:
+    """Distinct identities. Apps choose their own end-user ids (often plain numbers), so the same
+    id in two apps is two people: end users count as (app, id) pairs."""
+    if identity == "end_user_id":
+        app = Coalesce(Cast("app_id", CharField()), Value(""))
+        return Count(Concat(app, Value("|"), identity, output_field=CharField()), distinct=True, **extra)
+    return Count(identity, distinct=True, **extra)
+
+
 def _with_dimension(queryset: QuerySet, dimension: str, time_field: str, tz: tzinfo) -> tuple[QuerySet, list[str]]:
     """Annotate `queryset` so `.values(*fields)` groups by `dimension`."""
     if dimension in ASSET_DIMENSIONS:
@@ -188,9 +212,7 @@ def unique_totals(
     for metric, (kinds, statuses, identity) in metrics.items():
         row = TrafficEvent.objects.filter(
             base_q, span.events_q(), _unique_q(kinds, statuses, identity), is_bot=False
-        ).aggregate(
-            **{name: Count(identity, distinct=True, filter=period.events_q()) for name, period in periods.items()}
-        )
+        ).aggregate(**{name: _distinct(identity, filter=period.events_q()) for name, period in periods.items()})
         for name, value in row.items():
             result[name][metric] = int(value or 0)
     return result
@@ -267,7 +289,7 @@ def unique_series(
     rows = (
         queryset.annotate(bucket=Trunc("occurred_at", granularity, tzinfo=UTC))
         .values("bucket", *fields)
-        .annotate(v=Count(identity, distinct=True))
+        .annotate(v=_distinct(identity))
         .order_by()
     )
     return [
@@ -310,7 +332,7 @@ def unique_groups(
     queryset, fields = _with_dimension(queryset, dimension, "occurred_at", tz)
     if only_keys is not None:
         queryset = queryset.filter(_in_q(fields[0], only_keys))
-    rows = queryset.values(*fields).annotate(v=Count(identity, distinct=True)).order_by("-v", *fields)
+    rows = queryset.values(*fields).annotate(v=_distinct(identity)).order_by("-v", *fields)
     if limit is not None:
         rows = rows[:limit]
     return {dimension_key(row, fields): (row[fields[0]], int(row["v"])) for row in rows}
