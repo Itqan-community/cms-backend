@@ -3,10 +3,12 @@ from typing import Annotated
 from django.db.models import Q
 from ninja import FilterLookup, FilterSchema, Query, Schema
 from ninja.pagination import paginate
+from pydantic import Field
 
 from apps.content.repositories.recitation import RecitationRepository
 from apps.content.services.recitation import RecitationService
 from apps.content.services.recitation_quality_resolution import visible_asset_qualities
+from apps.content.timing_level import TIMING_LEVEL_DESCRIPTION, TimingLevel, has_ayah_timings_exists, timing_level
 from apps.core.ninja_utils.ordering_base import ordering
 from apps.core.ninja_utils.router import ItqanRouter
 from apps.core.ninja_utils.searching_base import searching
@@ -52,6 +54,7 @@ class RecitationListOut(Schema):
     qiraah: RecitationQiraahOut | None = None
     surahs_count: int
     qualities: list[RecitationQualityOut] = []
+    timing_level: TimingLevel | None = Field(None, description=TIMING_LEVEL_DESCRIPTION)
 
     @staticmethod
     def resolve_publisher(obj):
@@ -77,6 +80,10 @@ class RecitationListOut(Schema):
     def resolve_qualities(obj):
         # Lets a consumer discover which ?quality= values this recitation accepts.
         return visible_asset_qualities(obj)
+
+    @staticmethod
+    def resolve_timing_level(obj) -> TimingLevel | None:
+        return timing_level(getattr(obj, "has_ayah_timings", None))
 
 
 class RecitationFilter(FilterSchema):
@@ -109,5 +116,7 @@ def list_recitations(request, filters: RecitationFilter = Query()):
 
     # Public API doesn't filter by publisher by default, so we pass an empty Q object
     qs = service.get_all_recitations(Q(in_public_api=True), filters, annotate_surahs_count=True)
+    # One correlated subquery in the list query; a hidden quality's timings are withdrawn.
+    qs = qs.annotate(has_ayah_timings=has_ayah_timings_exists(visible_qualities_only=True))
 
     return qs
