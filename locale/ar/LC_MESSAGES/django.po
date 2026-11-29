@@ -643,6 +643,10 @@ msgid "Ayah must be between 1 and {count} for surah {surah}."
 msgstr "يجب أن يكون رقم الآية بين 1 و{count} في السورة {surah}."
 
 #, python-brace-format
+msgid "Word must be between 1 and {count} for ayah {surah}:{ayah}."
+msgstr "يجب أن يكون رقم الكلمة بين 1 و{count} في الآية {surah}:{ayah}."
+
+#, python-brace-format
 msgid "Page must be between 1 and {count}."
 msgstr "يجب أن يكون رقم الصفحة بين 1 و{count}."
 
@@ -667,6 +671,10 @@ msgstr "موضع المشكلة لا يناسب نوع هذا الأصل."
 #, python-brace-format
 msgid "Glyph cannot exceed {count} characters."
 msgstr "يجب ألا يتجاوز الحرف {count} رمزًا."
+
+#, python-brace-format
+msgid "Word {word}"
+msgstr "كلمة {word}"
 
 #, python-brace-format
 msgid "Page {page}"

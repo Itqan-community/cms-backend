@@ -16,6 +16,7 @@ from apps.content.models import (
 )
 from apps.content.services.issue_context import format_issue_context
 from apps.content.services.issue_report_notifications import IssueReportNotificationService
+from apps.content.tests.quran_data import QuranDataMixin
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
 from apps.users.models import User
@@ -489,3 +490,130 @@ class IssueReportContextTests(BaseTestCase):
         # Assert
         self.assertEqual(1, len(mail.outbox))
         self.assertNotIn("Location:", mail.outbox[0].alternatives[0][0])
+
+
+class TextIssueReportRowContextTests(QuranDataMixin, BaseTestCase):
+    """A text asset's context names a row of its own template: a word (word templates) or its own page."""
+
+    def setUp(self):
+        super().setUp()
+        self.bake_quran()
+        self.publisher = baker.make(Publisher, name="Row Context Publisher")
+        self.staff_user = User.objects.create_user(email="row-ctx@example.com", password="password123", is_staff=True)
+
+    def _text(self, template: AssetTemplateChoice, layout: MushafLayout | None = None) -> Asset:
+        return baker.make(
+            Asset,
+            publisher=self.publisher,
+            category=CategoryChoice.TEXT,
+            template=template,
+            mushaf_layout=layout,
+            status=StatusChoice.READY,
+        )
+
+    def _post(self, asset: Asset, context: object):
+        payload = {"asset_id": asset.id, "description": "Something is wrong here.", "context": context}
+        return self.client.post("/portal/issue-reports/", payload, format="json")
+
+    def test_create_issue_report_where_word_asset_names_a_word_should_store_and_label_it(self):
+        # Arrange
+        asset = self._text(AssetTemplateChoice.WORD)
+        self.authenticate_user(self.staff_user)
+
+        # Act
+        response = self._post(asset, {"surah": 1, "ayah": 1, "word": 2})
+
+        # Assert
+        self.assertEqual(201, response.status_code, response.content)
+        data = response.json()
+        self.assertEqual({"surah": 1, "ayah": 1, "word": 2}, data["context"])
+        self.assertEqual("Al-Fatihah 1:1 · Word 2", data["context_label"])
+        self.assertEqual("word", data["asset_template"])
+
+    def test_create_issue_report_where_word_asset_names_only_the_ayah_should_store_it(self):
+        # Arrange
+        asset = self._text(AssetTemplateChoice.WORD_GROUP)
+        self.authenticate_user(self.staff_user)
+
+        # Act
+        response = self._post(asset, {"surah": 1, "ayah": 1})
+
+        # Assert
+        self.assertEqual(201, response.status_code, response.content)
+        self.assertEqual({"surah": 1, "ayah": 1}, response.json()["context"])
+
+    def test_create_issue_report_where_word_past_the_ayahs_last_word_should_return_400(self):
+        # Arrange
+        asset = self._text(AssetTemplateChoice.WORD)
+        self.authenticate_user(self.staff_user)
+
+        # Act
+        response = self._post(asset, {"surah": 1, "ayah": 1, "word": 3})
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("invalid_issue_context", response.json()["error_name"])
+        self.assertIn("between 1 and 2 for ayah 1:1", response.json()["message"])
+
+    def test_create_issue_report_where_ayah_asset_names_a_word_should_return_400(self):
+        # Arrange
+        asset = self._text(AssetTemplateChoice.AYAH)
+        self.authenticate_user(self.staff_user)
+
+        # Act
+        response = self._post(asset, {"surah": 1, "ayah": 1, "word": 1})
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("invalid_issue_context", response.json()["error_name"])
+
+    def test_create_issue_report_where_page_asset_names_its_own_page_should_store_it(self):
+        # Arrange
+        asset = self._text(AssetTemplateChoice.PAGE, baker.make(MushafLayout, name="Short", page_count=20))
+        self.authenticate_user(self.staff_user)
+
+        # Act
+        response = self._post(asset, {"page": 20})
+
+        # Assert
+        self.assertEqual(201, response.status_code, response.content)
+        self.assertEqual({"page": 20}, response.json()["context"])
+        self.assertEqual("Page 20", response.json()["context_label"])
+
+    def test_create_issue_report_where_page_asset_names_a_page_past_its_layout_should_return_400(self):
+        # Arrange
+        asset = self._text(AssetTemplateChoice.PAGE, baker.make(MushafLayout, name="Short", page_count=20))
+        self.authenticate_user(self.staff_user)
+
+        # Act
+        response = self._post(asset, {"page": 21})
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("invalid_issue_context", response.json()["error_name"])
+        self.assertIn("between 1 and 20", response.json()["message"])
+
+    def test_create_issue_report_where_page_asset_gets_only_surah_and_ayah_should_return_400(self):
+        # Arrange
+        asset = self._text(AssetTemplateChoice.PAGE, baker.make(MushafLayout, name="Short", page_count=20))
+        self.authenticate_user(self.staff_user)
+
+        # Act
+        response = self._post(asset, {"surah": 1, "ayah": 1})
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("invalid_issue_context", response.json()["error_name"])
+        self.assertIn("Enter the page", response.json()["message"])
+
+    def test_list_issue_report_assets_should_include_the_template(self):
+        # Arrange
+        self._text(AssetTemplateChoice.WORD)
+        self.authenticate_user(self.staff_user)
+
+        # Act
+        response = self.client.get("/portal/issue-report-assets/")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(["word"], [a["template"] for a in response.json()["results"]])
