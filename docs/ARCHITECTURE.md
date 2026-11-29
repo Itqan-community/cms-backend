@@ -849,7 +849,8 @@ app imports them and serves publisher-scoped numbers to the portal.
 | `UsageSyncState` | The import watermark (every hour before it is fully stored), last run time and last error |
 
 **Source:** Cloudflare GraphQL Analytics on `CF_R2_CUSTOM_DOMAIN`, paths under
-`/media/uploads/assets/`. `httpRequestsAdaptive` gives individual requests (times
+`/media/uploads/assets/`, `GET` only (like the Logpush import: `HEAD` probes answer 200 but
+deliver no file). `httpRequestsAdaptive` gives individual requests (times
 and plays); `httpRequestsAdaptiveGroups` gives request and byte totals.
 
 **Sync** (`sync_asset_downloads_task`, hourly at minute 20, off unless
@@ -872,7 +873,8 @@ play unless the same client requested the same file within the previous 5 minute
 credited to the hour, country and status class of its first request.
 
 These tables are no longer served by any endpoint: the usage reports API below replaced the
-`/portal/usage/downloads/*` endpoints. The sync keeps running until the Logpush cutover.
+`/portal/usage/downloads/*` endpoints. The sync keeps running until the Logpush cutover
+(Logpush matches it within ±1% per day for 7 days, comparing `GET` requests only).
 
 ---
 
