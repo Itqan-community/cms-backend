@@ -1059,7 +1059,8 @@ One engine (`apps/usage_tracking/services/usage_reports.py`, queries in
 hourly series and hour-of-week); `usage` sums the sessions of every kind except the itqan CLI's
 registry calls (`/packages/…`) and the files a CLI install downloads, so each use counts once;
 `public_api_calls` is `api_calls` without those registry calls; unique metrics (`unique_listeners`, `unique_downloaders`,
-`unique_end_users`) count distinct identities in `TrafficEvent`, or sum `TrafficMonthlyUniques`
+`unique_end_users`) count distinct identities in `TrafficEvent` (end users as app + id pairs, because each
+app picks its own ids), or sum `TrafficMonthlyUniques`
 when the range starts before event retention (`uniques_basis`). Dates are inclusive UTC days
 (≤ 3660 days; hourly ≤ 31; daily series ≤ 186, else `invalid_granularity`). Responses are cached per scope, language and parameters for
 `USAGE_REPORTS_CACHE_SECONDS` (600).
