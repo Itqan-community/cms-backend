@@ -442,6 +442,23 @@ tracking beyond the hashed identities above, revenue reporting, and email/schedu
 12. The developer page's app filter takes `UsageApp` ids; the options come from a breakdown by
     `app` (apps with traffic in the range).
 
+## 20a. Amendments from the tracking review (2026-11-29)
+
+1. **End users count as (app, id) pairs.** Edge rows hash `x-client-name` + external id (§18.8), and
+   most apps send no client name, so two apps that both use id `42` got the same `end_user_id`.
+   Every unique end-user count (reports and `TrafficMonthlyUniques`) now counts distinct
+   `app_id | end_user_id`. Stored ids are unchanged, so per-app counts don't move. Reports over
+   kept events are right at once; `TrafficMonthlyUniques` is fixed by the nightly rebuild of the
+   current and previous month (older months keep their old count).
+2. **Django events keep the country.** Gallery views and downloads store `CF-IPCountry` in
+   `UsageEvent.metadata.country`, and the fold-in copies it (older events stay `XX`).
+3. **Cutover gate (§4.5) compares `GET` requests only.** On production the GraphQL sync counted
+   up to 26% more asset-file requests per day than Logpush (2026-11-20 to 11-28). Matching RayIDs
+   for the worst hour (2026-11-26 06:00 UTC) found all 5,592 legacy-only requests in the raw
+   Logpush files: every one a `HEAD` from one `aiohttp` script, which the parser drops on purpose.
+   The sync now asks Cloudflare for `GET` only. Hours synced before that change still include
+   `HEAD`, so the 7-day window starts the day after it deploys.
+
 ## 21. Recitation reports (brainstormed 2026-10-22)
 
 What a recitation publisher wants beyond §8: how far the content reaches, whether listeners come

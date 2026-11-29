@@ -19,7 +19,7 @@ from apps.core.ninja_utils.errors import NinjaErrorResponse
 from apps.core.ninja_utils.request import Request
 from apps.core.ninja_utils.router import ItqanRouter
 from apps.core.ninja_utils.tags import NinjaTag
-from apps.core.utils.client_ip import client_ip
+from apps.core.utils.client_ip import client_country, client_ip
 
 router = ItqanRouter(tags=[NinjaTag.ASSETS])
 logger = logging.getLogger(__name__)
@@ -122,6 +122,7 @@ def download_asset(request: Request, id: int, language: str | None = None):
             "asset_id": asset.id,
             "metadata": {
                 "delivery": delivery,
+                "country": client_country(request),
                 **(
                     {"language": asset_latest_version.asset_language.language}
                     if asset_latest_version.asset_language_id

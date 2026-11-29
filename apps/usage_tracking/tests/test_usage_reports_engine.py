@@ -116,6 +116,24 @@ class TestUsageReportsEngine(BaseTestCase):
         assert result["metrics"]["unique_downloaders"]["value"] == 1
         assert result["uniques_basis"] == "events"
 
+    def test_end_user_reports_where_two_apps_send_the_same_id_should_count_two_people(self):
+        # Arrange: end-user ids are each app's own, so "U1" in two apps is two people.
+        api_call = {"kind": "api_call", "channel": "app_identified", "asset_id": self.asset.id, "end_user_id": "U1"}
+        event(at(12), "L1", app_id=1, **api_call)
+        event(at(13), "L1", app_id=1, **api_call)
+        event(at(12), "L2", app_id=2, country="EG", **api_call)
+        event(at(12), "L3", app_id=None, country="EG", **api_call)
+
+        # Act
+        result = summary(admin_scope(None), WEEK)
+        by_country = breakdown(admin_scope(None), WEEK, metric="unique_end_users", by="country")
+        series = timeseries(admin_scope(None), WEEK, metric="unique_end_users", granularity="week")
+
+        # Assert
+        assert result["metrics"]["unique_end_users"]["value"] == 3
+        assert {item["key"]: item["value"] for item in by_country["items"]} == {"SA": 1, "EG": 2}
+        assert sum(point["value"] for point in series["series"][0]["points"]) == 3
+
     @override_settings(USAGE_REPORTS_CACHE_SECONDS=0)
     def test_summary_uniques_should_filter_events_by_kind_so_an_index_applies(self):
         # Arrange: API calls are ~98% of events; a scan filtered only by time reads all of them.

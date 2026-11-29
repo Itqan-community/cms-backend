@@ -20,6 +20,7 @@ from django.db.models import Max
 from apps.content.models import UsageEvent
 from apps.usage_tracking.models import TrafficChannel, TrafficEvent, TrafficKind, TrafficSource, TrafficStatusClass
 from apps.usage_tracking.repositories.traffic import DJANGO_FOLDIN_JOB, TrafficRepository, floor_hour
+from apps.usage_tracking.services.download_paths import normalize_country
 from apps.usage_tracking.services.traffic_classify import is_bot_user_agent, platform_for, ua_family
 from apps.usage_tracking.services.traffic_identity import listener_id_for
 
@@ -74,7 +75,8 @@ def _copy(event: UsageEvent) -> TrafficEvent | None:
         kind=kind,
         asset_id=event.asset_id,
         language=str((event.metadata or {}).get("language") or "")[:10],
-        country="XX",
+        # Events recorded before the country was kept have none: "XX" (unknown).
+        country=normalize_country((event.metadata or {}).get("country")),
         channel=channel,
         platform=platform_for(user_agent, family),
         status_class=TrafficStatusClass.FULL,

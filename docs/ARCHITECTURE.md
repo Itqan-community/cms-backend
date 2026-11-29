@@ -47,6 +47,11 @@ The system serves **four distinct API surfaces**, each with their own audience a
 | **Tenant API** | `tenant/` | Multi-tenant SaaS API for publishers. Each publisher can have their own domain; content is filtered by the `Domain` the request originates from. All tenants share a single database. | JWT/Session |
 | **Portal API** | `portal/` | Internal admin portal for uploading, writing, updating, and managing content (full CRUD). All users are internal company staff. | JWT/Session + group-based permissions |
 
+The CMS API also takes the landing page's "contact us to join" form at `POST /cms-api/publisher-inquiries/`
+(anonymous, throttled per IP by `PUBLISHER_INQUIRY_THROTTLE_RATE`, default 5/hour). Each request is stored
+as a `PublisherInquiry` (read-only in Django admin, with `emailed_at`), then a Celery task emails it to
+`PUBLISHER_INQUIRY_EMAIL` (default `connect@itqan.dev`) with `Reply-To` set to the sender. A filled `website` field (a honeypot the form hides) is answered with 200 and dropped.
+
 The portal also exposes `POST /portal/ai/translate/` for the create forms: it translates the
 Arabic name/description/bio fields to English with the Gemini free tier (`mode=translate`), or
 writes the description fields from the matching Arabic / English Wikipedia articles and returns their `sources`
@@ -993,7 +998,8 @@ flowchart LR
   1,000 traffic rows at a time, saving the cursor after each batch (an hour is rebuilt once per
   run, however many batches touch it), and a run stops after a 10-minute budget (soft limit 15),
   saving the rows whose hours it finished, so a large backlog is worked off over several runs. Django events
-  record the client IP from `X-Forwarded-For` (Caddy forwards `CF-Connecting-IP`).
+  record the client IP from `X-Forwarded-For` (Caddy forwards `CF-Connecting-IP`) and the country from
+  `CF-IPCountry` (`metadata.country`; events recorded before it was kept fold in as `XX`).
 - **File URLs:** consumer-facing links to open-access files use the storage custom domain
   (`public_media_url`), so the edge caches and counts them; this covers the `itqan` CLI's package
   downloads (`/packages/resolve/…`, `/packages/download/…`). Restricted assets keep presigned
@@ -1020,7 +1026,8 @@ One engine (`apps/usage_tracking/services/usage_reports.py`, queries in
 hourly series and hour-of-week); `usage` sums the sessions of every kind except the itqan CLI's
 registry calls (`/packages/…`) and the files a CLI install downloads, so each use counts once;
 `public_api_calls` is `api_calls` without those registry calls; unique metrics (`unique_listeners`, `unique_downloaders`,
-`unique_end_users`) count distinct identities in `TrafficEvent`, or sum `TrafficMonthlyUniques`
+`unique_end_users`) count distinct identities in `TrafficEvent` (end users as app + id pairs, because each
+app picks its own ids), or sum `TrafficMonthlyUniques`
 when the range starts before event retention (`uniques_basis`). Dates are inclusive UTC days
 (≤ 3660 days; hourly ≤ 31; daily series ≤ 186, else `invalid_granularity`). Responses are cached per scope, language and parameters for
 `USAGE_REPORTS_CACHE_SECONDS` (600).
