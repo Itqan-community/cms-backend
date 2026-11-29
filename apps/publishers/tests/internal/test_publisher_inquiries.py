@@ -194,3 +194,18 @@ class PublisherInquiryAdminTest(BaseTestCase):
         # Assert
         self.assertEqual(200, response.status_code)
         self.assertContains(response, "Tafsir Center")
+
+    def test_admin_delete_where_staff_signed_in_should_be_forbidden(self):
+        # Arrange: the admin is a read-only record of what reached the inbox.
+        inquiry = PublisherInquiry.objects.create(**{**_payload(), "language": "en"})
+        staff = baker.make(User, email="staff@example.org", is_staff=True, is_superuser=True)
+        self.client.force_login(staff)
+
+        # Act
+        response = self.client.post(
+            reverse("admin:publishers_publisherinquiry_delete", args=[inquiry.pk]), {"post": "yes"}
+        )
+
+        # Assert
+        self.assertEqual(403, response.status_code)
+        self.assertTrue(PublisherInquiry.objects.filter(pk=inquiry.pk).exists())
