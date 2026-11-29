@@ -70,6 +70,8 @@ def create_issue_report(request: Request, data: IssueReportCreateIn):
         asset_id=data.asset_id,
         description=data.description,
         context=data.context,
+        # A publisher's site reports on its own assets; without a resolved domain any asset is open.
+        publisher_id=request.publisher.id if request.publisher else None,
     )
     logger.info(f"Issue report created [report_id={report.id}, user_id={request.user.id}]")
     return 201, report
