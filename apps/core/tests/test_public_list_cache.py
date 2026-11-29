@@ -46,6 +46,16 @@ class PublicListCacheMiddlewareTest(BaseTestCase):
         self.assertEqual(200, response.status_code, response.content)
         self.assertNotEqual(stale, response["ETag"])
 
+    def test_public_list_where_anonymous_should_vary_on_api_key(self):
+        # Arrange: a shared cache must not answer a keyed call with the anonymous copy.
+        baker.make("content.Riwayah", name="Hafs")
+
+        # Act
+        response = self.client.get("/riwayahs/")
+
+        # Assert
+        self.assertIn("x-api-key", [v.strip().lower() for v in response["Vary"].split(",")])
+
     def test_public_list_where_api_key_sent_should_be_private(self):
         # Arrange
         _, raw_key = APIKey.objects.create_key(name="list-key", user=baker.make(User))
