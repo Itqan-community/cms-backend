@@ -130,7 +130,12 @@ _UNIQUE_MEASURES: dict[str, tuple[tuple[str, ...], tuple[str, ...], str]] = {
         COUNTED_STATUSES,
         "COALESCE(NULLIF(e.install_id, ''), e.ray_id)",
     ),
-    UniqueMeasure.END_USERS: ((TrafficKind.API_CALL,), COUNTED_STATUSES, "NULLIF(e.end_user_id, '')"),
+    # Apps choose their own end-user ids, so the same id in two apps is two people (as in usage_reports).
+    UniqueMeasure.END_USERS: (
+        (TrafficKind.API_CALL,),
+        COUNTED_STATUSES,
+        "CASE WHEN e.end_user_id <> '' THEN COALESCE(e.app_id::text, '') || '|' || e.end_user_id END",
+    ),
 }
 
 

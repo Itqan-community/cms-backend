@@ -437,6 +437,15 @@ tracking beyond the hashed identities above, revenue reporting, and email/schedu
 12. The developer page's app filter takes `UsageApp` ids; the options come from a breakdown by
     `app` (apps with traffic in the range).
 
+## 20a. Amendments from the tracking review (2026-11-29)
+
+1. **End users count as (app, id) pairs.** Edge rows hash `x-client-name` + external id (§18.8), and
+   most apps send no client name, so two apps that both use id `42` got the same `end_user_id`.
+   Every unique end-user count (reports and `TrafficMonthlyUniques`) now counts distinct
+   `app_id | end_user_id`. Stored ids are unchanged, so per-app counts don't move. Reports over
+   kept events are right at once; `TrafficMonthlyUniques` is fixed by the nightly rebuild of the
+   current and previous month (older months keep their old count).
+
 ## 21. Recitation reports (brainstormed 2026-10-22)
 
 What a recitation publisher wants beyond §8: how far the content reaches, whether listeners come
