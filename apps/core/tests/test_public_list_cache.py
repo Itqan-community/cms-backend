@@ -4,6 +4,7 @@ from model_bakery import baker
 
 from apps.core.middlewares.public_list_cache import is_public_list_path
 from apps.core.tests.base import BaseTestCase
+from apps.usage_tracking.middlewares.app_tagging import APP_HEADER
 from apps.users.models import APIKey, User
 
 
@@ -56,6 +57,18 @@ class PublicListCacheMiddlewareTest(BaseTestCase):
         self.assertEqual(200, response.status_code, response.content)
         self.assertEqual("private, max-age=60", response["Cache-Control"])
         self.assertIn("ETag", response)
+
+    def test_public_list_where_if_none_match_matches_with_api_key_should_keep_app_header_on_304(self):
+        # Arrange: Logpush attributes the call to its app from this response header.
+        _, raw_key = APIKey.objects.create_key(name="list-key", user=baker.make(User))
+        first = self.client.get("/reciters/", headers={"X-API-Key": raw_key})
+
+        # Act
+        response = self.client.get("/reciters/", headers={"X-API-Key": raw_key, "If-None-Match": first["ETag"]})
+
+        # Assert
+        self.assertEqual(304, response.status_code)
+        self.assertEqual(first[APP_HEADER], response[APP_HEADER])
 
     def test_public_list_where_caching_added_should_not_add_queries(self):
         # Arrange
