@@ -1,7 +1,7 @@
 # Asset Download Statistics — Design
 
 **Date:** 2026-10-13
-**Status:** Implemented (uncommitted) on `feat/asset-download-stats`
+**Status:** Superseded by `2026-10-18-usage-reports-design.md`; the sync and its tables were removed at the Logpush cutover (2026-11-29)
 **Repos:** `itqan-cms-backend` (this spec), `cms-frontend` (separate spec, later)
 
 ## Problem

@@ -1,15 +1,5 @@
-from datetime import date
-
-import pytest
-
-from apps.usage_tracking.models import AssetDownloadFileKind, AssetDownloadStatusClass
-from apps.usage_tracking.services.download_paths import (
-    DownloadFile,
-    client_hash_for,
-    normalize_country,
-    parse_download_path,
-    status_class_for,
-)
+from apps.usage_tracking.models import AssetDownloadFileKind
+from apps.usage_tracking.services.download_paths import DownloadFile, normalize_country, parse_download_path
 
 
 class TestParseDownloadPath:
@@ -59,15 +49,6 @@ class TestParseDownloadPath:
         assert parse_download_path("/uploads/assets/13/recitations/091.mp3") is None
 
 
-class TestStatusClassFor:
-    def test_status_class_for_where_known_statuses_should_map_to_classes(self):
-        # Act / Assert
-        assert status_class_for(200) == AssetDownloadStatusClass.FULL
-        assert status_class_for(206) == AssetDownloadStatusClass.PARTIAL
-        assert status_class_for(304) == AssetDownloadStatusClass.OTHER
-        assert status_class_for(404) == AssetDownloadStatusClass.OTHER
-
-
 class TestNormalizeCountry:
     def test_normalize_country_where_value_missing_or_odd_should_return_two_upper_chars(self):
         # Act / Assert
@@ -77,28 +58,6 @@ class TestNormalizeCountry:
         assert normalize_country(None) == "XX"
         assert normalize_country("T1") == "T1"
         assert normalize_country("XYZ") == "XY"
-
-
-class TestClientHashFor:
-    @pytest.fixture(autouse=True)
-    def _secret_key(self, settings):
-        settings.SECRET_KEY = "test-secret"
-
-    def test_client_hash_for_where_same_ip_same_day_should_be_stable(self):
-        # Act / Assert
-        assert client_hash_for("1.2.3.4", date(2026, 10, 13)) == client_hash_for("1.2.3.4", date(2026, 10, 13))
-
-    def test_client_hash_for_where_different_day_should_differ(self):
-        # Act / Assert
-        assert client_hash_for("1.2.3.4", date(2026, 10, 13)) != client_hash_for("1.2.3.4", date(2026, 10, 14))
-
-    def test_client_hash_for_where_hashed_should_not_contain_ip(self):
-        # Act
-        digest = client_hash_for("2a02:9b0:4039::1", date(2026, 10, 13))
-
-        # Assert
-        assert len(digest) == 64
-        assert "2a02" not in digest
 
 
 class TestParseDownloadPathBounds:

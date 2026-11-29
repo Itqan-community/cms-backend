@@ -118,6 +118,11 @@ The 2026-10-13 GraphQL sync keeps running until Logpush totals match it within Â
 `AssetDownloadHourly`, `AssetDownloadDaily`, `UsageSyncState`), the Mixpanel sync, the board-url
 endpoint and the frontend Mixpanel tab are removed in one PR per repo.
 
+**Done (2026-11-29).** Mixpanel went first (2026-11-14). The GraphQL sync and its four tables were
+removed after the gate was amended to compare `GET` requests only: the sync's surplus over Logpush
+(up to 26% a day) was `HEAD` probes, which Logpush has but drops on purpose. Checked by RayID
+for 2026-11-26 06:00 UTC, where all 5,592 legacy-only requests were `HEAD`s in the raw Logpush files.
+
 ## 5. Attribution
 
 ### 5.1 Channel and platform

@@ -39,11 +39,6 @@ app.conf.beat_schedule = {
         "task": "apps.publishers.tasks.expire_publisher_member_invitations",
         "schedule": crontab(minute=0, hour=0),
     },
-    "sync-asset-downloads": {
-        "task": "apps.usage_tracking.tasks.sync_asset_downloads_task",
-        # Minute 20: after the 15-minute Cloudflare lag.
-        "schedule": crontab(minute=20),
-    },
     "import-logpush": {
         "task": "apps.usage_tracking.tasks.import_logpush_task",
         # Minute 10: Logpush delivers within minutes; offset from the other usage jobs.
