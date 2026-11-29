@@ -1,3 +1,75 @@
+## v2.3.0 (2026-11-29)
+
+### Feat
+
+- **issues**: email the reporter when a publisher member comments
+- **issues**: add a comment thread to portal issue reports
+- **issues**: hide the reporter's email from publisher members in the portal
+- **issues**: add a portal asset search scoped to the selected publisher
+- **publishers**: remove Publisher.mixpanel_board_url and the usage board-url endpoint
+- **ai**: allow AI translate for version and commit-message editors
+- **content**: serve several text assets for an ayah in one call
+- **content**: preview a file's columns for a text asset being created
+- **content**: accept column_mapping when a text asset is created with a file
+- **content**: preview a content file's header row for column mapping
+- **content**: accept an explicit column_mapping on content imports
+- **brand**: allow fanar.itqan.dev hosts and origins alongside cms.itqan.dev
+- **brand**: rename product to Fanar in OpenAPI titles, health check and user agent
+- **brand**: rename product to Fanar in emails, portal templates and usage text
+- **packages**: add POST /packages/{slug}/request-access/ for API-key callers
+- **usage**: add text-asset reports for publishers
+- **usage**: add a metric for all usage across every channel
+- **usage**: count CLI updates apart from installs
+- **content**: store original recitation filename as R2 object metadata
+
+### Fix
+
+- **issues**: reject a portal issue on another publisher's asset
+- **i18n**: regenerate Arabic messages so the localization check passes
+- **content**: do not flag rows whose only text is in ignored columns
+- **content**: find the first data row by its unit columns in the preview
+- **content**: preview files that match by name with name-matching header search
+- **content**: require the header in the first row of a mapped import
+- **content**: take the import header only from above the first data row
+- **content**: treat every int()-readable cell as a unit number in header detection
+- **content**: ignore unmapped columns in data rows, not only the header
+- **content**: never take a data row as the import header row
+- **content**: keep ayah text responses out of shared caches
+- **content**: read a file-only version's own file even after versions with entries
+- **content**: read legacy file-only published versions in the ayah text endpoint
+- **content**: return ayah_not_found for ayah keys int() can't parse
+- **content**: drop cached ayah text responses when a text asset's access changes
+- **i18n**: regenerate Arabic messages so the localization check passes
+- **brand**: keep a reachable contact URL in the Wikipedia user agent
+- **brand**: link API key sign-in to the live CMS host
+- **brand**: keep health check service name unchanged
+- **i18n**: regenerate Arabic messages so the localization check passes
+- **usage**: apply the metric's exclusions to the privacy floor count
+- **usage**: count a non-CLI registry install once in all usage
+- **usage**: tell same-named versions apart in the version breakdown
+- **recommendations**: hide editorial assets that consumers cannot see
+- **deploy**: require Flower credentials instead of public defaults
+- **content**: break created_at ties by id when picking a language's latest version
+- **core**: process each object once in the duplicate-history cleanup
+- **usage**: rebuild each hour once per fold-in run and keep finished rows when time runs out
+- **deploy**: publish Flower on localhost only
+- **core**: read duplicate audit history in chunks and give weekly jobs 25 minutes
+- **usage**: rebuild each rollup day once under a lock and cap job run time
+- **core**: reset a worker's DB connection left inside a transaction
+
+### Refactor
+
+- **content**: drop @track_usage from the ayah text endpoint
+- **usage**: remove the Mixpanel client and the audio usage sync
+- **usage**: remove @track_usage and the Mixpanel event buffer
+
+### Perf
+
+- **publishers**: cache tenant domain lookups that match nothing
+- **recommendations**: prefetch tags on editorial collections
+- **portal**: flag head and first text-asset versions without a query per row
+- **usage**: read reconciliation edge counts in one query
+
 ## v2.2.0 (2026-11-23)
 
 ### Feat
