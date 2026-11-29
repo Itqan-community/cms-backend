@@ -71,6 +71,17 @@ class TestCloudflareDownloadsClient:
         }
         assert post.call_args.kwargs["headers"] == {"Authorization": "Bearer token-1"}
 
+    def test_fetch_where_any_query_should_count_get_requests_only(self):
+        # Arrange: HEAD probes return 200 without a file; Logpush drops them, so the sync must too.
+        with _patch_post(_zone_payload(httpRequestsAdaptive=[], httpRequestsAdaptiveGroups=[])) as post:
+            # Act
+            self.client.fetch_events(_START, _END, limit=10)
+            self.client.fetch_totals(_START, _END, limit=10)
+
+        # Assert
+        for call in post.call_args_list:
+            assert 'clientRequestHTTPMethodName: "GET"' in call.kwargs["json"]["query"]
+
     def test_fetch_totals_where_ok_should_return_rows(self):
         # Arrange
         with _patch_post(_zone_payload(httpRequestsAdaptiveGroups=[_TOTAL])):

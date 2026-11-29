@@ -13,11 +13,14 @@ from apps.usage_tracking.services.download_paths import ASSET_PATH_LIKE
 
 _REQUEST_TIMEOUT_SECONDS = 30
 
+# GET only, like the Logpush import: HEAD probes answer 200 but deliver no file (a script sending
+# thousands of them made this sync count 26% more downloads than Logpush on 2026-11-26).
 _FILTER = """
           datetime_geq: $start
           datetime_lt: $end
           clientRequestHTTPHost: $hostname
           clientRequestPath_like: $pathLike
+          clientRequestHTTPMethodName: "GET"
           requestSource: "eyeball"
 """
 
