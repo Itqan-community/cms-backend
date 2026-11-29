@@ -96,17 +96,17 @@ class PackageSingleResolveAPITests(BaseTestCase):
         body = response.json()
         self.assertEqual("version_not_found", body["error_name"])
 
-    def test_resolve_single_where_invalid_constraint_returns_422(self):
+    def test_resolve_single_where_invalid_constraint_returns_400(self):
         self._create_asset_with_versions("pkg-d", ["1.0.0"])
         response = self.client.get("/packages/resolve/pkg-d/?version=>=1.0.0")
-        self.assertEqual(422, response.status_code, response.content)
+        self.assertEqual(400, response.status_code, response.content)
         body = response.json()
         self.assertEqual("invalid_version_constraint", body["error_name"])
 
-    def test_resolve_single_where_unsatisfiable_range_returns_422(self):
+    def test_resolve_single_where_unsatisfiable_range_returns_400(self):
         self._create_asset_with_versions("pkg-e", ["1.0.0"])
         response = self.client.get("/packages/resolve/pkg-e/?version=^9.0.0")
-        self.assertEqual(422, response.status_code, response.content)
+        self.assertEqual(400, response.status_code, response.content)
         body = response.json()
         self.assertEqual("unsatisfiable_version_constraint", body["error_name"])
 
@@ -127,11 +127,11 @@ class PackageSingleResolveAPITests(BaseTestCase):
         response = self.client.get("/packages/resolve/open-pkg/?version=1.0.0")
         self.assertEqual(200, response.status_code, response.content)
 
-    def test_resolve_single_where_open_access_collision_returns_422(self):
+    def test_resolve_single_where_open_access_collision_returns_400(self):
         """Open-access asset with colliding versions still detects collision (no security override)."""
         self._create_asset_with_versions("open-collision", ["1.2", "1.2.0"], is_open_access=True)
         response = self.client.get("/packages/resolve/open-collision/?version=~1.0.0")
-        self.assertEqual(422, response.status_code, response.content)
+        self.assertEqual(400, response.status_code, response.content)
         body = response.json()
         self.assertEqual("canonical_version_collision", body["error_name"])
 
@@ -145,7 +145,7 @@ class PackageSingleResolveAPITests(BaseTestCase):
 
     @override_settings(ENFORCE_ASSET_ACCESS_ON_PUBLIC_API=True)
     def test_resolve_single_collision_error_does_not_disclose_versions(self):
-        """Access check runs before resolver; restricted asset returns 401, not 422."""
+        """Access check runs before resolver; restricted asset returns 401, not 400."""
         asset = self._create_asset_with_versions("controlled-collision", ["1.2", "1.2.0"], is_open_access=False)
         response = self.client.get(f"/packages/resolve/{asset.slug}/?version=~1.0.0")
         self.assertEqual(401, response.status_code, response.content)
@@ -157,7 +157,7 @@ class PackageSingleResolveAPITests(BaseTestCase):
 
     @override_settings(ENFORCE_ASSET_ACCESS_ON_PUBLIC_API=True)
     def test_resolve_single_where_restricted_anonymous_collision_returns_401(self):
-        """Restricted asset with colliding versions returns 401, NOT 422."""
+        """Restricted asset with colliding versions returns 401, NOT 400."""
         asset = self._create_asset_with_versions("restricted-collision", ["1.2", "1.2.0"], is_open_access=False)
         response = self.client.get(f"/packages/resolve/{asset.slug}/?version=~1.0.0")
         self.assertEqual(401, response.status_code, response.content)
@@ -166,7 +166,7 @@ class PackageSingleResolveAPITests(BaseTestCase):
 
     @override_settings(ENFORCE_ASSET_ACCESS_ON_PUBLIC_API=True)
     def test_resolve_single_where_restricted_anonymous_invalid_constraint_returns_401(self):
-        """Restricted asset with invalid constraint returns 401, NOT 422."""
+        """Restricted asset with invalid constraint returns 401, NOT 400."""
         asset = self._create_asset_with_versions("restricted-invalid", ["1.0.0"], is_open_access=False)
         response = self.client.get(f"/packages/resolve/{asset.slug}/?version=>=1.0.0")
         self.assertEqual(401, response.status_code, response.content)
@@ -175,7 +175,7 @@ class PackageSingleResolveAPITests(BaseTestCase):
 
     @override_settings(ENFORCE_ASSET_ACCESS_ON_PUBLIC_API=True)
     def test_resolve_single_where_restricted_anonymous_unsatisfiable_returns_401(self):
-        """Restricted asset with unsatisfiable constraint returns 401, NOT 422."""
+        """Restricted asset with unsatisfiable constraint returns 401, NOT 400."""
         asset = self._create_asset_with_versions("restricted-unsat", ["1.0.0"], is_open_access=False)
         response = self.client.get(f"/packages/resolve/{asset.slug}/?version=^9.0.0")
         self.assertEqual(401, response.status_code, response.content)
@@ -291,7 +291,7 @@ class PackageManifestResolveAPITests(BaseTestCase):
         body = response.json()
         self.assertEqual("asset_not_found", body["error_name"])
 
-    def test_resolve_manifest_where_one_unsatisfiable_raises_422(self):
+    def test_resolve_manifest_where_one_unsatisfiable_raises_400(self):
         self._create_asset_with_versions("aaa-known", ["1.0.0"])
         self._create_asset_with_versions("zzz-other", ["1.0.0"])
         response = self.client.post(
@@ -299,7 +299,7 @@ class PackageManifestResolveAPITests(BaseTestCase):
             data={"assets": {"aaa-known": "1.0.0", "zzz-other": "^9.0.0"}},
             content_type="application/json",
         )
-        self.assertEqual(422, response.status_code, response.content)
+        self.assertEqual(400, response.status_code, response.content)
         body = response.json()
         self.assertEqual("unsatisfiable_version_constraint", body["error_name"])
 
@@ -358,8 +358,8 @@ class PackageManifestResolveAPITests(BaseTestCase):
         self.assertNotIn("1.2.0", body_str)
 
     @override_settings(ENFORCE_ASSET_ACCESS_ON_PUBLIC_API=True)
-    def test_resolve_manifest_where_restricted_collision_returns_401_not_422(self):
-        """Manifest restricted asset with colliding versions returns 401, NOT 422."""
+    def test_resolve_manifest_where_restricted_collision_returns_401_not_400(self):
+        """Manifest restricted asset with colliding versions returns 401, NOT 400."""
         self._create_asset_with_versions("restricted-collision", ["1.2", "1.2.0"], is_open_access=False)
         response = self.client.post(
             "/packages/resolve/manifest/",
@@ -370,15 +370,15 @@ class PackageManifestResolveAPITests(BaseTestCase):
         body = response.json()
         self.assertEqual("authentication_required", body["error_name"])
 
-    def test_resolve_manifest_where_open_access_collision_still_returns_422(self):
-        """Open-access asset with colliding versions still gets 422 (no security override)."""
+    def test_resolve_manifest_where_open_access_collision_still_returns_400(self):
+        """Open-access asset with colliding versions still gets 400 (no security override)."""
         self._create_asset_with_versions("open-collision", ["1.2", "1.2.0"], is_open_access=True)
         response = self.client.post(
             "/packages/resolve/manifest/",
             data={"assets": {"open-collision": "~1.0.0"}},
             content_type="application/json",
         )
-        self.assertEqual(422, response.status_code, response.content)
+        self.assertEqual(400, response.status_code, response.content)
         body = response.json()
         self.assertEqual("canonical_version_collision", body["error_name"])
 
