@@ -352,7 +352,8 @@ def request_package_access(request: Request, slug: str, data: PackageAccessReque
         | NinjaErrorResponse[Literal["language_not_found"]]
         | NinjaErrorResponse[Literal["version_not_found"]],
         410: NinjaErrorResponse[Literal["version_removed"]],
-        422: NinjaErrorResponse[Literal["invalid_version_constraint"]]
+        400: NinjaErrorResponse[Literal["validation_error"]]
+        | NinjaErrorResponse[Literal["invalid_version_constraint"]]
         | NinjaErrorResponse[Literal["no_eligible_package_versions"]]
         | NinjaErrorResponse[Literal["unsatisfiable_version_constraint"]]
         | NinjaErrorResponse[Literal["canonical_version_collision"]]
@@ -391,7 +392,8 @@ def resolve_package_manifest(request: Request, body: PackageManifestEntryIn):
         | NinjaErrorResponse[Literal["language_not_found"]]
         | NinjaErrorResponse[Literal["version_not_found"]],
         410: NinjaErrorResponse[Literal["version_removed"]],
-        422: NinjaErrorResponse[Literal["invalid_version_constraint"]]
+        400: NinjaErrorResponse[Literal["validation_error"]]
+        | NinjaErrorResponse[Literal["invalid_version_constraint"]]
         | NinjaErrorResponse[Literal["no_eligible_package_versions"]]
         | NinjaErrorResponse[Literal["unsatisfiable_version_constraint"]]
         | NinjaErrorResponse[Literal["canonical_version_collision"]]

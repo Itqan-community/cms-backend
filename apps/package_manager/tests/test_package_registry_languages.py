@@ -141,7 +141,7 @@ class PackageRegistryLanguageResolutionTests(BaseTestCase):
         self.assertEqual("language_not_found", ctx.exception.error_name)
         self.assertEqual(404, ctx.exception.status_code)
 
-    def test_resolve_single_where_duplicate_name_within_one_language_should_return_422(self):
+    def test_resolve_single_where_duplicate_name_within_one_language_should_return_400(self):
         # Arrange
         asset = _make_asset(self.publisher, slug="tafsir")
         _make_version(asset, name="1.2")
@@ -153,7 +153,7 @@ class PackageRegistryLanguageResolutionTests(BaseTestCase):
 
         # Assert
         self.assertEqual("canonical_version_collision", ctx.exception.error_name)
-        self.assertEqual(422, ctx.exception.status_code)
+        self.assertEqual(400, ctx.exception.status_code)
 
     def test_resolve_manifest_where_two_entries_name_two_languages_of_one_asset_should_resolve_both(self):
         # Arrange
@@ -223,7 +223,7 @@ class PackageRegistryContentEligibilityTests(BaseTestCase):
         # Assert
         self.assertEqual(head, result.asset_version)
 
-    def test_resolve_single_where_only_contentless_versions_should_return_422(self):
+    def test_resolve_single_where_only_contentless_versions_should_return_400(self):
         # Arrange
         asset = _make_asset(self.publisher, slug="tafsir")
         _make_version(asset, name="1.0", with_file=False)
@@ -234,4 +234,4 @@ class PackageRegistryContentEligibilityTests(BaseTestCase):
 
         # Assert
         self.assertEqual("no_eligible_package_versions", ctx.exception.error_name)
-        self.assertEqual(422, ctx.exception.status_code)
+        self.assertEqual(400, ctx.exception.status_code)

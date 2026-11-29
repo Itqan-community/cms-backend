@@ -49,7 +49,7 @@ class NonInstallableCategoryTests(BaseTestCase):
         version.save()
         return version
 
-    def test_resolve_single_where_asset_is_recitation_should_return_422_category_not_installable(self):
+    def test_resolve_single_where_asset_is_recitation_should_return_400_category_not_installable(self):
         # Arrange
         self._recitation_with_version("recitation-a")
 
@@ -57,10 +57,10 @@ class NonInstallableCategoryTests(BaseTestCase):
         response = self.client.get("/packages/resolve/recitation-a/", {"version": "^1.0.0"})
 
         # Assert
-        self.assertEqual(422, response.status_code, response.content)
+        self.assertEqual(400, response.status_code, response.content)
         self.assertEqual("category_not_installable", response.json()["error_name"])
 
-    def test_resolve_manifest_where_entry_is_recitation_should_return_422_category_not_installable(self):
+    def test_resolve_manifest_where_entry_is_recitation_should_return_400_category_not_installable(self):
         # Arrange
         self._recitation_with_version("recitation-a")
 
@@ -72,7 +72,7 @@ class NonInstallableCategoryTests(BaseTestCase):
         )
 
         # Assert
-        self.assertEqual(422, response.status_code, response.content)
+        self.assertEqual(400, response.status_code, response.content)
         self.assertEqual("category_not_installable", response.json()["error_name"])
 
     def test_download_package_file_where_asset_is_recitation_should_return_404_version_not_found(self):
