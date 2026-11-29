@@ -380,7 +380,8 @@ class TestAssetDownload(BaseTestCase):
 
         # Act
         response = self.client.get(
-            f"/cms-api/assets/{self.asset.id}/download/", headers={"x-forwarded-for": "203.0.113.7"}
+            f"/cms-api/assets/{self.asset.id}/download/",
+            headers={"x-forwarded-for": "203.0.113.7", "CF-IPCountry": "EG"},
         )
 
         # Assert
@@ -391,7 +392,9 @@ class TestAssetDownload(BaseTestCase):
         self.assertIn("?download=", data["download_url"])
         self.assertTrue(data["download_url"].endswith(quote(data["filename"])))
         event = UsageEvent.objects.get(asset_id=self.asset.id, usage_kind=UsageEvent.UsageKindChoice.FILE_DOWNLOAD)
-        self.assertEqual(("cdn", "203.0.113.7"), (event.metadata["delivery"], event.ip_address))
+        self.assertEqual(
+            ("cdn", "EG", "203.0.113.7"), (event.metadata["delivery"], event.metadata["country"], event.ip_address)
+        )
 
     @override_settings(
         CLOUDFLARE_R2_ENDPOINT="https://account.r2.cloudflarestorage.com", GALLERY_DOWNLOADS_VIA_CDN=False
