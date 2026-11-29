@@ -68,8 +68,8 @@ class GridIssuesTests(QuranDataMixin, BaseTestCase):
         self.assertEqual(200, response.status_code, response.content)
         body = response.json()
         self.assertEqual(
-            [(1, 2, self.ayah2.id, [first.id, second.id]), (2, 1, self.ayah3.id, [later.id])],
-            [(g["surah"], g["ayah"], g["unit_id"], [i["id"] for i in g["issues"]]) for g in body],
+            [(1, 2, [self.ayah2.id], [first.id, second.id]), (2, 1, [self.ayah3.id], [later.id])],
+            [(g["surah"], g["ayah"], g["unit_ids"], [i["id"] for i in g["issues"]]) for g in body],
         )
         self.assertEqual(
             {"id", "description", "status", "created_at"},
@@ -77,10 +77,10 @@ class GridIssuesTests(QuranDataMixin, BaseTestCase):
         )
         self.assertEqual("under_review", body[1]["issues"][0]["status"])
 
-    def test_list_grid_issues_where_word_asset_should_land_on_the_ayahs_first_word(self):
+    def test_list_grid_issues_where_word_asset_report_names_a_word_should_land_on_that_word(self):
         # Arrange
         asset = self._asset(AssetTemplateChoice.WORD)
-        self._report(asset, {"surah": 1, "ayah": 1})
+        report = self._report(asset, {"surah": 1, "ayah": 1, "word": 2})
         self.authenticate_user(self.user)
 
         # Act
@@ -88,7 +88,30 @@ class GridIssuesTests(QuranDataMixin, BaseTestCase):
 
         # Assert
         self.assertEqual(200, response.status_code, response.content)
-        self.assertEqual(self.word1.id, response.json()[0]["unit_id"])
+        self.assertEqual(
+            [(1, 1, 2, None, [self.word2.id], [report.id])],
+            [
+                (g["surah"], g["ayah"], g["word"], g["page"], g["unit_ids"], [i["id"] for i in g["issues"]])
+                for g in response.json()
+            ],
+        )
+
+    def test_list_grid_issues_where_word_asset_report_names_only_the_ayah_should_land_on_every_word_of_it(self):
+        # Arrange
+        asset = self._asset(AssetTemplateChoice.WORD)
+        whole = self._report(asset, {"surah": 1, "ayah": 1})
+        one = self._report(asset, {"surah": 1, "ayah": 1, "word": 1})
+        self.authenticate_user(self.user)
+
+        # Act
+        response = self._get(asset)
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(
+            [(None, [self.word1.id, self.word2.id], [whole.id]), (1, [self.word1.id], [one.id])],
+            [(g["word"], g["unit_ids"], [i["id"] for i in g["issues"]]) for g in response.json()],
+        )
 
     def test_list_grid_issues_where_surah_asset_should_land_on_the_surah(self):
         # Arrange
@@ -101,14 +124,16 @@ class GridIssuesTests(QuranDataMixin, BaseTestCase):
 
         # Assert
         self.assertEqual(200, response.status_code, response.content)
-        self.assertEqual(2, response.json()[0]["unit_id"])
+        self.assertEqual([2], response.json()[0]["unit_ids"])
 
-    def test_list_grid_issues_where_page_asset_should_land_on_the_ayahs_page_within_the_layout(self):
+    def test_list_grid_issues_where_page_asset_should_land_on_the_assets_own_page(self):
         # Arrange
-        layout = baker.make(MushafLayout, name="One page", page_count=1)
+        layout = baker.make(MushafLayout, name="Two pages", page_count=2)
         asset = self._asset(AssetTemplateChoice.PAGE, layout)
-        self._report(asset, {"surah": 1, "ayah": 2})  # page 1
-        self._report(asset, {"surah": 2, "ayah": 1})  # page 2: past the layout's last page
+        second = self._report(asset, {"page": 2})
+        first = self._report(asset, {"page": 1})
+        past = self._report(asset, {"page": 3})  # past the layout's last page (an older, unchecked row)
+        self._report(asset, {"surah": 1, "ayah": 1})  # ayah-only: no page of this asset can be told from it
         self.authenticate_user(self.user)
 
         # Act
@@ -116,7 +141,10 @@ class GridIssuesTests(QuranDataMixin, BaseTestCase):
 
         # Assert
         self.assertEqual(200, response.status_code, response.content)
-        self.assertEqual([1, None], [g["unit_id"] for g in response.json()])
+        self.assertEqual(
+            [(1, [1], [first.id]), (2, [2], [second.id]), (3, [], [past.id])],
+            [(g["page"], g["unit_ids"], [i["id"] for i in g["issues"]]) for g in response.json()],
+        )
 
     def test_list_grid_issues_where_group_asset_should_leave_the_row_to_the_client(self):
         # Arrange
@@ -129,7 +157,9 @@ class GridIssuesTests(QuranDataMixin, BaseTestCase):
 
         # Assert
         self.assertEqual(200, response.status_code, response.content)
-        self.assertEqual([(1, 1, None)], [(g["surah"], g["ayah"], g["unit_id"]) for g in response.json()])
+        self.assertEqual(
+            [(1, 1, None, [])], [(g["surah"], g["ayah"], g["word"], g["unit_ids"]) for g in response.json()]
+        )
 
     def test_list_grid_issues_where_many_issues_should_use_a_constant_number_of_queries(self):
         # Arrange
