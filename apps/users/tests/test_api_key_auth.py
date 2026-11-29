@@ -52,6 +52,24 @@ class ApiKeyWorkflowTestCase(BaseTestCase):
         self.assertEqual(401, res.status_code, res.content)
         self.assertEqual("invalid_api_key", res.json()["error_name"])
 
+    def test_access_recitations_where_api_key_header_is_empty_should_return_401_invalid_api_key(self):
+        # Arrange: only a missing header is anonymous; an empty one is a key that names nothing
+
+        # Act
+        res = self.client.get("/recitations/", headers={"x-api-key": ""})
+
+        # Assert
+        self.assertEqual(401, res.status_code, res.content)
+        self.assertEqual("invalid_api_key", res.json()["error_name"])
+
+    def test_access_optional_auth_route_where_api_key_header_is_empty_should_return_401_invalid_api_key(self):
+        # Act: the CMS asset list takes optional auth (session, API key or anonymous)
+        res = self.client.get("/cms-api/assets/", headers={"x-api-key": ""})
+
+        # Assert
+        self.assertEqual(401, res.status_code, res.content)
+        self.assertEqual("invalid_api_key", res.json()["error_name"])
+
     def test_access_recitations_where_api_key_secret_is_wrong_should_return_401_invalid_api_key(self):
         # Arrange: a real prefix with the wrong secret
         api_key, _ = APIKey.objects.create_key(name="Real Key", user=self.user)
