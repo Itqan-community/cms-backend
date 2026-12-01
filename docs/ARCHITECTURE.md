@@ -1136,6 +1136,14 @@ publisher scope. Multipart sign, completion, and abort operations also parse the
 storage key, require it to round-trip through the canonical key builder, and verify that
 both its asset and quality belong to that scope before mutating object storage.
 
+**Deleting ayah timings (portal).** `DELETE /portal/timing/?asset_id=&quality_id=` (same
+`portal_upload_timing` permission and publisher scope as the upload; `quality_id` defaults to
+the default quality) removes every `RecitationAyahTiming` of that quality and keeps its surah
+tracks. It writes the audit tombstones in one bulk insert and deletes the rows without
+per-row signals, since a full recitation has ~6,200 of them; sliced ayah MP3s are removed by
+`delete_storage_files_task` after commit. The quality's recitations JSON is then re-synced
+(tracks with empty `ayahs_timings`) and the public recitation caches are cleared.
+
 **Ayah-timing coverage (portal).** The portal recitation list, quality list and track list
 return `ayahs_count`, `timed_ayahs_count` and `timing_status` (`none` / `partial` / `full`)
 per row, built in SQL by `apps/content/timing_coverage.py`. Coverage is counted in ayahs:
