@@ -1012,7 +1012,7 @@ flowchart LR
   sharing the call's listener, app and channel, and the surah of its ayah key; its bytes split between them). Each asset's
   `api_calls` and `usage` count the call, including responses Django served from its cache;
   unscoped totals (admin "all", an app's calls) count it once per asset. Failed calls stay one
-  event with no asset.
+  event with no asset. Calls imported before that (one asset-less event each) are split the same way by `manage.py backfill_ayah_text_usage --since YYYY-MM-DD [--until …] [--apply]`, which re-reads the imported Logpush files and rebuilds the affected rollups (dry run by default, idempotent).
 - **One event per request, whatever served it:** every request is counted from the edge log, so a
   call answered from Cloudflare's cache, from Django's response cache, from the database or with a
   `304` revalidation is the same `api_call` with the same `endpoint` (e.g. the track list is always
