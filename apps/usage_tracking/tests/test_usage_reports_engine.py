@@ -201,6 +201,19 @@ class TestUsageReportsEngine(BaseTestCase):
         # Assert
         assert result["latest_version_share"] == 0.5
 
+    def test_summary_where_app_installs_only_with_the_cli_should_count_as_integrating(self):
+        # Arrange: app 5 uses its API key only through the itqan CLI; app 6 had no counted use.
+        day = date(2026, 10, 12)
+        daily(day, asset_id=self.asset.id, kind="cli_install", channel="cli", app_id=5, sessions=2)
+        daily(day, asset_id=self.asset.id, kind="cli_update", channel="cli", app_id=5, sessions=1)
+        daily(day, asset_id=self.asset.id, kind="view", channel="web", app_id=6, sessions=4)
+
+        # Act
+        result = summary(admin_scope(None), WEEK)
+
+        # Assert
+        assert result["integrating_apps"]["value"] == 1
+
     def test_summary_where_cli_updates_should_count_apart_from_installs(self):
         # Arrange
         daily(date(2026, 10, 12), asset_id=self.asset.id, kind="cli_install", sessions=4)
