@@ -31,7 +31,8 @@ class DownloadFile:
 
 
 def db_integer(value: str) -> int | None:
-    return int(value) if value.isdigit() and int(value) <= _MAX_DB_INTEGER else None
+    # ASCII only: "²" and other Unicode digits pass isdigit() but int() rejects them.
+    return int(value) if value.isascii() and value.isdigit() and int(value) <= _MAX_DB_INTEGER else None
 
 
 def parse_download_path(path: str) -> DownloadFile | None:
