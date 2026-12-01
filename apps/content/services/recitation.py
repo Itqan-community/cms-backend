@@ -4,6 +4,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
+from django.db import transaction
 from django.db.models import ProtectedError, Q, QuerySet
 from django.utils.translation import gettext as _
 
@@ -58,6 +59,26 @@ class RecitationService:
                 status_code=404,
             )
         return recitation
+
+    def delete_ayah_timings(self, asset_id: int, quality_id: int) -> int:
+        """
+        Remove all ayah timings of one quality, keeping its surah tracks; return the count.
+
+        The caller resolves the asset (publisher-scoped) and the quality first, then
+        re-syncs that quality's recitations JSON and busts the public caches. Sliced ayah
+        MP3s are removed from storage by a task once the transaction commits, so a rollback
+        never leaves rows pointing at deleted files.
+        """
+        from apps.content.tasks import delete_storage_files_task
+
+        deleted, file_names = self.repo.delete_ayah_timings(asset_id, quality_id)
+        if file_names:
+            transaction.on_commit(lambda: delete_storage_files_task.delay(file_names))
+        logger.info(
+            f"Deleted ayah timings [asset_id={asset_id}, quality_id={quality_id}, deleted={deleted}, "
+            f"sliced_files={len(file_names)}]"
+        )
+        return deleted
 
     def create_recitation(
         self,

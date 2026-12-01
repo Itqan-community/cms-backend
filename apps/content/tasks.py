@@ -342,3 +342,19 @@ def slice_all_recitation_tracks_task() -> dict:
         slice_recitation_track_task.delay(track_id)
     logger.info(f"Task completed [task=slice_all_recitation_tracks_task, scheduled={len(track_ids)}]")
     return {"scheduled_count": len(track_ids)}
+
+
+@shared_task(soft_time_limit=1500, time_limit=1560, ignore_result=True)
+def delete_storage_files_task(file_names: list[str]) -> None:
+    """Best-effort removal of media files whose rows were bulk-deleted (no per-row post_delete)."""
+    from django.core.files.storage import default_storage
+
+    logger.info(f"Task started [task=delete_storage_files_task, files={len(file_names)}]")
+    failed = 0
+    for name in file_names:
+        try:
+            default_storage.delete(name)
+        except Exception as e:
+            failed += 1
+            logger.warning(f"Failed to delete file {name}: {e}")
+    logger.info(f"Task completed [task=delete_storage_files_task, files={len(file_names)}, failed={failed}]")

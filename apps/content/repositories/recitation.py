@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Any
 
 from django.db import models, transaction
 from django.db.models import Count, Prefetch, Q
+from django.utils import timezone
 
 from apps.content.models import (
     Asset,
@@ -224,6 +225,42 @@ class RecitationRepository(BaseRecitationRepository):
         Delete the recitation asset.
         """
         asset.delete()
+
+    def delete_ayah_timings(self, asset_id: int, quality_id: int) -> tuple[int, list[str]]:
+        """
+        Delete every ayah timing of one quality of a recitation.
+
+        Returns how many rows were removed and the storage names of their sliced ayah MP3s,
+        which the caller removes after commit. A full recitation has ~6,200 rows, so this
+        skips the per-row ``post_delete`` signals (one audit insert and one storage call
+        each): the history tombstones are written in one bulk insert instead.
+        """
+        timings = list(
+            RecitationAyahTiming.objects.filter(track__asset_id=asset_id, track__quality_id=quality_id).order_by("id")
+        )
+        if not timings:
+            return 0, []
+
+        history_model = RecitationAyahTiming.history.model
+        now = timezone.now()
+        history_model.objects.bulk_create(
+            [
+                history_model(
+                    history_date=now,
+                    history_user=history_model.get_default_history_user(timing),
+                    history_change_reason="",
+                    history_type="-",
+                    **{field.attname: getattr(timing, field.attname) for field in history_model.tracked_fields},
+                )
+                for timing in timings
+            ],
+            batch_size=2000,
+        )
+
+        deleted = RecitationAyahTiming.objects.filter(id__in=[t.id for t in timings])._raw_delete(
+            RecitationAyahTiming.objects.db
+        )
+        return deleted, [t.audio_file.name for t in timings if t.audio_file]
 
     def get_recitation_asset(self, asset_id: int, publisher_q: Q | None) -> dict[str, Any] | None:
         """Build the public recitation summary dict for one asset, or None."""
