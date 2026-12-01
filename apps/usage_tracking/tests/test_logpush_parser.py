@@ -220,6 +220,17 @@ class TestAyahTextParsing:
         # Assert: text usage can be broken down by surah like recitations
         assert (parsed.surah, out_of_range.surah, encoded.surah) == (2, None, 2)
 
+    def test_parse_line_where_ayah_key_has_unicode_digits_should_keep_the_request_without_surah(self):
+        # Arrange: "²" passes str.isdigit() but int() rejects it
+        uri = "/ayahs/²:1/?assets=tafsir-a"
+
+        # Act
+        parsed = parse_line(_line(ClientRequestURI=uri))
+
+        # Assert: counted, just without a surah
+        assert parsed is not None
+        assert parsed.surah is None
+
     def test_parse_line_where_ayah_text_call_lists_no_assets_should_keep_no_slugs(self):
         # Act
         parsed = parse_line(_line(ClientRequestURI="/ayahs/2:255/?assets=,"))
