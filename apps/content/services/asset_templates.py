@@ -13,6 +13,7 @@ unit ids.
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import reduce
@@ -254,6 +255,8 @@ class EntryFilters:
     ``unit_surah`` and ``surah`` both filter the surah number — the grid's
     surah-name dropdown and its surah-number column — and must both match.
     ``unit_page`` filters the page number of page-template units.
+    ``unit_ids`` keeps only these units, by the template's own row keys (surah, ayah or word id, or
+    page number); a group is kept when its range holds one of them. ``None`` keeps every unit.
     """
 
     cells: Mapping[str, ColumnFilter] = field(default_factory=dict)
@@ -263,6 +266,7 @@ class EntryFilters:
     unit_page: ColumnFilter | None = None
     surah: ColumnFilter | None = None
     ayah: ColumnFilter | None = None
+    unit_ids: frozenset[int] | None = None
 
     def for_columns(self, column_keys: Sequence[str]) -> EntryFilters:
         """These filters with ``FIRST_COLUMN`` resolved to the asset's first key.
@@ -289,8 +293,10 @@ class EntryFilters:
 
     @property
     def active(self) -> bool:
-        return bool(self.cells or self.source_cells) or any(
-            f is not None for f in (self.reference_text, self.unit_surah, self.unit_page, self.surah, self.ayah)
+        return (
+            bool(self.cells or self.source_cells)
+            or any(f is not None for f in (self.reference_text, self.unit_surah, self.unit_page, self.surah, self.ayah))
+            or self.unit_ids is not None
         )
 
 
@@ -463,8 +469,15 @@ class UnitSpec:
         # Ranges carry no page number.
         if filters is not None and filters.unit_page is not None and not filters.unit_page.matches(None):
             return []
+        # Sorted, so "does this range hold one of them" is one bisect per group.
+        wanted = sorted(filters.unit_ids) if filters is not None and filters.unit_ids is not None else None
         kept = []
         for key in keys:
+            if wanted is not None:
+                first, last = decode_group_key(key)
+                at = bisect_left(wanted, first)
+                if at == len(wanted) or wanted[at] > last:
+                    continue
             start = starts.get(decode_group_key(key)[0])
             if surah is not None and (start is None or start.surah_id != surah):
                 continue
@@ -622,6 +635,8 @@ class UnitSpec:
         # Surahs, ayahs and words carry no page number.
         if filters.unit_page is not None and not filters.unit_page.matches(None):
             return qs.none()
+        if filters.unit_ids is not None:
+            qs = qs.filter(pk__in=filters.unit_ids)
         for index, (key, cell_filter) in enumerate(filters.cells.items()):
             name = f"_cell_{index}"
             qs = qs.annotate(**{name: _normalized(self._entry_text(version, key))}).filter(cell_filter.q(name))
@@ -669,6 +684,8 @@ class UnitSpec:
         source = texts(source_version, list(filters.source_cells))
         kept = []
         for page in pages:
+            if filters.unit_ids is not None and page not in filters.unit_ids:
+                continue
             if filters.unit_page is not None and not filters.unit_page.matches(page):
                 continue
             if any(not f.matches(own.get((page, key), "")) for key, f in filters.cells.items()):

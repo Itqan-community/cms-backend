@@ -4,6 +4,7 @@ One router serves both categories, keyed by a ``{category}`` path segment, so
 the draft / entries / publish / discard flow lives in a single place.
 """
 
+from dataclasses import replace
 from typing import Literal
 
 from django.contrib.postgres.expressions import ArraySubquery
@@ -581,16 +582,22 @@ def list_entries(
     page_size: int = Query(DEFAULT_PAGE_SIZE, ge=1),
     surah: int | None = None,
     filters: Json[EntriesFilterModelIn] | None = Query(None),
+    with_open_issues: bool = Query(
+        False, description="Only the rows open (pending / under review) issue reports land on, as on the grid"
+    ),
 ):
     _, version = _resolve_version(category, request, slug, version_id, access="read")
     service = AssetContentService()
     page_size = min(page_size, MAX_PAGE_SIZE)
+    entry_filters = filters.to_filters() if filters is not None else None
+    if with_open_issues:
+        entry_filters = replace(entry_filters or EntryFilters(), unit_ids=open_issue_unit_ids(version.asset))
     rows, count = service.get_entries_page(
         version,
         offset=(page - 1) * page_size,
         limit=page_size,
         surah=surah,
-        filters=filters.to_filters() if filters is not None else None,
+        filters=entry_filters,
     )
     return {"results": rows, "count": count}
 
@@ -625,18 +632,25 @@ OPEN_ISSUE_STATUSES = (ContentIssueReport.StatusChoice.PENDING, ContentIssueRepo
 _LAST_WORD = 32767
 
 
-def _issue_units_annotation(asset: Asset) -> Subquery | ArraySubquery | F | None:
+def _issue_units_annotation(asset: Asset, *, groups: bool = False) -> Subquery | ArraySubquery | F | None:
     """The expression for the grid row(s) an issue lands on, by the asset's template.
 
     Refers to the ``surah`` / ``ayah`` / ``word`` annotations of ``list_grid_issues``, so the rows are
     found in the same query as the issues. Page assets need none: the report names the asset's page.
+    With ``groups``, group templates give the ayah / word ids their ranges are made of.
     """
-    if asset.template == AssetTemplateChoice.SURAH:
+    template = asset.template
+    if groups:
+        template = {
+            AssetTemplateChoice.AYAH_GROUP: AssetTemplateChoice.AYAH,
+            AssetTemplateChoice.WORD_GROUP: AssetTemplateChoice.WORD,
+        }.get(template, template)
+    if template == AssetTemplateChoice.SURAH:
         return F("surah")
-    if asset.template == AssetTemplateChoice.AYAH:
+    if template == AssetTemplateChoice.AYAH:
         the_ayah = Ayah.objects.filter(surah_id=OuterRef("surah"), number_in_surah=OuterRef("ayah"))
         return Subquery(the_ayah.values("id")[:1])
-    if asset.template == AssetTemplateChoice.WORD:
+    if template == AssetTemplateChoice.WORD:
         # The named word, or every word of the ayah when the report names none.
         words = Word.objects.filter(
             surah_id=OuterRef("surah"),
@@ -646,6 +660,33 @@ def _issue_units_annotation(asset: Asset) -> Subquery | ArraySubquery | F | None
         )
         return ArraySubquery(words.order_by("id").values("id"))
     return None
+
+
+def open_issue_unit_ids(asset: Asset) -> frozenset[int]:
+    """Every grid row the asset's open issues land on, in one query: surah, ayah or word ids, or the
+    asset's own page numbers (within its layout). Group templates give the ayah / word ids their
+    ranges are made of, so the entries filter keeps the ranges that hold them."""
+    reports = ContentIssueReport.objects.filter(asset=asset, status__in=OPEN_ISSUE_STATUSES)
+    if asset.template == AssetTemplateChoice.PAGE:
+        page_count = asset.mushaf_layout.page_count
+        pages = reports.filter(context__page__isnull=False).annotate(page=Cast(KT("context__page"), IntegerField()))
+        return frozenset(p for p in pages.values_list("page", flat=True) if 1 <= p <= page_count)
+    units = _issue_units_annotation(asset, groups=True)
+    if units is None:
+        return frozenset()
+    located = reports.filter(context__surah__isnull=False, context__ayah__isnull=False).annotate(
+        surah=Cast(KT("context__surah"), IntegerField()),
+        ayah=Cast(KT("context__ayah"), IntegerField()),
+        word=Cast(KT("context__word"), IntegerField()),
+        units=units,
+    )
+    ids: set[int] = set()
+    for value in located.values_list("units", flat=True):
+        if isinstance(value, list):
+            ids.update(value)
+        elif value is not None:
+            ids.add(value)
+    return frozenset(ids)
 
 
 def _units(asset: Asset, report: ContentIssueReport, page_count: int | None) -> list[int]:
