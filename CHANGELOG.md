@@ -1,3 +1,10 @@
+## v3.1.0 (2026-12-01)
+
+### Feat
+
+- **content**: delete a recitation quality's ayah timings from the portal
+- **content**: filter the editor grid's entries to rows with open issues
+
 ## v3.0.0 (2026-12-01)
 
 ### BREAKING CHANGE
