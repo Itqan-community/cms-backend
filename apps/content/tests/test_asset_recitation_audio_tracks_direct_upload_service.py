@@ -218,6 +218,36 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
         s3.get_object.assert_not_called()
         mock_get_duration.assert_not_called()
 
+    def test_finish_upload_where_track_created_should_queue_waveform_peaks_after_commit(self):
+        # Arrange
+        asset, quality = self._make_asset_with_default_quality()
+        key = f"uploads/assets/{asset.id}/recitations/{quality.id}/002.mp3"
+        s3 = Mock()
+        s3.complete_multipart_upload.return_value = {}
+        service = AssetRecitationAudioTracksDirectUploadService()
+
+        # Act
+        with (
+            patch.object(service, "_get_s3_client", return_value=s3),
+            patch.object(
+                asset_recitation_audio_tracks_direct_upload_service.compute_track_waveform_peaks_task,
+                asset_recitation_audio_tracks_direct_upload_service.compute_track_waveform_peaks_task.delay.__name__,
+            ) as mock_delay,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            result = service.finish_upload(
+                key=key,
+                upload_id="upload-1",
+                parts=[{"ETag": "etag-1", "PartNumber": 1}],
+                asset_id=asset.id,
+                filename="002.mp3",
+                size_bytes=1024,
+                duration_ms=1000,
+            )
+
+        # Assert
+        mock_delay.assert_called_once_with(result["trackId"])
+
     def test_finish_upload_where_size_and_duration_not_provided_should_compute_via_server_fallback(self):
         # Frontend omits size_bytes and duration_ms — server falls back to head_object for
         # size and mutagen (via get_object) for duration.

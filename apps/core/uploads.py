@@ -64,6 +64,20 @@ def upload_to_recitation_surah_track_files(instance: "RecitationSurahTrack", fil
     return f"uploads/assets/{instance.asset_id}/recitations/{int(instance.surah_number):03}.{ext}"
 
 
+def upload_to_recitation_track_waveform_peaks(instance: "RecitationSurahTrack", filename: str) -> str:
+    """
+    Generate upload path for a recitation track's precomputed waveform peaks.
+    Format: uploads/assets/{asset_id}/recitations/{quality_id}/{surah_number:03}/waveform_peaks.bin
+
+    Sits in the same per-quality, per-surah directory as the sliced ayah files, so variants
+    of one surah never share a peaks file.
+    """
+    return (
+        f"uploads/assets/{instance.asset_id}/recitations/{instance.quality_id}/"
+        f"{int(instance.surah_number):03}/waveform_peaks.bin"
+    )
+
+
 def upload_to_reciter_image(instance: "Reciter", filename: str) -> str:
     """
     Generate upload path for publisher icon images
