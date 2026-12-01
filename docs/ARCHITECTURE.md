@@ -1009,7 +1009,7 @@ flowchart LR
   portal, CMS and OAuth paths are dropped. The asset comes from the path (`{asset_id}` /
   `{slug}`). `GET /ayahs/{ayah_key}/` names several text assets in `?assets=`, so a successful
   call is stored as one API-call event per requested asset (ray ids `<RayID>`, `<RayID>:1`, ...,
-  sharing the call's listener, app and channel; its bytes split between them). Each asset's
+  sharing the call's listener, app and channel, and the surah of its ayah key; its bytes split between them). Each asset's
   `api_calls` and `usage` count the call, including responses Django served from its cache;
   unscoped totals (admin "all", an app's calls) count it once per asset. Failed calls stay one
   event with no asset.
