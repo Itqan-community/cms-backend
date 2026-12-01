@@ -211,6 +211,14 @@ class TestAyahTextParsing:
             ("tafsir-a", "tafsir-b", "tr-c"),
         )
 
+    def test_parse_line_where_ayah_text_call_should_keep_the_surah_of_its_ayah(self):
+        # Act
+        parsed = parse_line(_line(ClientRequestURI="/ayahs/2:255/?assets=tafsir-a"))
+        out_of_range = parse_line(_line(ClientRequestURI="/ayahs/115:1/?assets=tafsir-a"))
+
+        # Assert: text usage can be broken down by surah like recitations
+        assert (parsed.surah, out_of_range.surah) == (2, None)
+
     def test_parse_line_where_ayah_text_call_lists_no_assets_should_keep_no_slugs(self):
         # Act
         parsed = parse_line(_line(ClientRequestURI="/ayahs/2:255/?assets=,"))
