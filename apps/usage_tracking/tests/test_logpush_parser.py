@@ -215,9 +215,10 @@ class TestAyahTextParsing:
         # Act
         parsed = parse_line(_line(ClientRequestURI="/ayahs/2:255/?assets=tafsir-a"))
         out_of_range = parse_line(_line(ClientRequestURI="/ayahs/115:1/?assets=tafsir-a"))
+        encoded = parse_line(_line(ClientRequestURI="/ayahs/2%3A255/?assets=tafsir-a"))
 
         # Assert: text usage can be broken down by surah like recitations
-        assert (parsed.surah, out_of_range.surah) == (2, None)
+        assert (parsed.surah, out_of_range.surah, encoded.surah) == (2, None, 2)
 
     def test_parse_line_where_ayah_text_call_lists_no_assets_should_keep_no_slugs(self):
         # Act
