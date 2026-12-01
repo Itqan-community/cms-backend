@@ -1,3 +1,73 @@
+## v3.0.0 (2026-12-01)
+
+### BREAKING CHANGE
+
+- the package registry's resolve endpoints answer these
+errors with 400 instead of 422. itqan-cli keys on error_name from the
+release that handles invalid_api_key on, so that release must ship first.
+- GET /tenant/issue-reports/ and GET/PATCH/DELETE
+/tenant/issue-reports/{id}/ are removed.
+- the 423 body has error_name/message/extra instead of error.
+- GET /recitations/{id}/, /recitations/{id}/{surah}/range/,
+/recommendations/similar/{id}/ and /tenant/recitation-tracks/{id}/ return
+asset_not_found instead of not_found; the range returns track_not_found
+for a missing surah track.
+- the ayah range endpoint, POST /packages/{slug}/request-access/
+and invalid X-External-User-Id headers return 400 instead of 422.
+- clients sending a stale X-API-Key get 401 instead of an
+anonymous 200; expired keys report invalid_api_key instead of
+authentication_error.
+
+### Feat
+
+- **publishers**: store contact-to-join requests and list them in Django admin
+- **publishers**: take the landing page's contact-to-join form at cms-api publisher-inquiries/
+- **email**: let EmailService set a Reply-To address
+- **api**: cache public lists for 60 seconds and answer If-None-Match
+- **auth**: reject an invalid API key with 401 invalid_api_key
+- **usage**: count each text asset an ayah text call serves
+- **content**: return the timing level in the public recitation list
+- **package-manager**: return the timing level in the packages catalog
+- **content**: return the timing level in the gallery asset list and detail
+- **content**: return the timing level of portal recitations
+- **content**: let a text issue report name its own row: the word, or the asset's own page
+- **content**: list a text asset's open issues by surah:ayah for the editor grid
+
+### Fix
+
+- **issues**: keep a tenant issue report to its site's own assets
+- **auth**: reject an empty X-API-Key header with 401 invalid_api_key
+- **api**: vary public list responses on X-API-Key
+- **api**: keep the app header on a 304 from a public list
+- **usage**: keep a NUL in ?assets= from failing the Logpush import
+- **usage**: count GET requests only in the legacy download sync
+- **usage**: keep the country of gallery views and downloads
+- **usage**: count end users per app
+- **publishers**: make the inquiry admin delete-proof as well as read-only
+- **publishers**: reject line breaks in an inquiry's name and organization
+- **content**: link open recitations to the CDN on the tenant API
+- **registry**: return the version-constraint errors with 400
+- **issues**: make tenant issue reports create-only
+- **content**: check access before the tenant API serves a restricted recitation
+- **publishers**: send the 423 publisher-closed error in the standard envelope
+- **api**: name a missing recitation asset_not_found everywhere
+- **api**: return every validation error with 400
+- **api**: send extra as null when an error has no details
+- **content**: land grid issue markers on the asset's own rows
+- **content**: diff against a file-only head's own file
+- **content**: read a file-only source head's ranges from its file
+- **content**: restore a file-only version's own file
+- **content**: stop public recitation responses being shared-cacheable
+
+### Refactor
+
+- **usage**: remove the legacy GraphQL download sync (#629)
+- **content**: remove unused usage-event helpers
+
+### Perf
+
+- **content**: read a version's entries once when falling back to the fold
+
 ## v2.3.0 (2026-11-29)
 
 ### Feat
