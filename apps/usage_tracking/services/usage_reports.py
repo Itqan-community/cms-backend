@@ -76,6 +76,9 @@ CLI_FILE_DOWNLOADS = Q(kind=TrafficKind.VERSION_FILE, channel=TrafficChannel.CLI
 # A registry resolve from another client (a script calling /packages/ without the CLI) still records
 # an install, and its file download carries the same non-CLI channel. That use counts by its file.
 NON_CLI_INSTALLS = Q(kind__in=(TrafficKind.CLI_INSTALL, TrafficKind.CLI_UPDATE)) & ~Q(channel=TrafficChannel.CLI)
+# Downloads and installs, each use once: a CLI install's file is part of the install, and an install
+# from another client counts by its file download (as in the `usage` metric).
+DOWNLOADS_AND_INSTALLS = repo.kinds_q((*DOWNLOAD_KINDS, *INSTALL_KINDS)) & ~(CLI_FILE_DOWNLOADS | NON_CLI_INSTALLS)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1249,7 +1252,7 @@ def round_public(value: int) -> int:
 
 
 def public_counts(asset_id: int) -> dict[str, Any]:
-    """All-time plays, downloads (with CLI installs) and integrating apps of one asset, rounded."""
+    """All-time plays, downloads (with CLI installs, each use once) and integrating apps of one asset, rounded."""
 
     def compute() -> dict[str, Any]:
         totals = repo.rollup_totals(
@@ -1257,7 +1260,7 @@ def public_counts(asset_id: int) -> dict[str, Any]:
             {"all": Period(EARLIEST_START_DATE, LATEST_END_DATE)},
             {
                 "plays": ("sessions", ROLLUP_METRICS["plays"].q()),
-                "downloads": ("sessions", repo.kinds_q((*DOWNLOAD_KINDS, *INSTALL_KINDS))),
+                "downloads": ("sessions", DOWNLOADS_AND_INSTALLS),
             },
             APP_KINDS,
             TrafficChannel.APP_UNIDENTIFIED,
