@@ -3,8 +3,9 @@
 Each category that has a meaningful location gets its own schema:
 
 - recitation and text assets: ``{"surah": 2, "ayah": 255}`` (both required)
-- word-based text assets (word / word-group templates): ``{"surah": 2, "ayah": 255, "word": 3}``,
-  ``word`` being the word's position in the ayah (optional: without it the issue is about the whole ayah)
+- word-based text assets (word / word-group templates): ``{"surah": 2, "ayah": 255, "word": 3}`` (all
+  required), ``word`` being the word's position in the ayah. Reports from before ``word`` was required may
+  hold only ``{surah, ayah}``; they keep it, since updates that leave the context out don't re-check it
 - page-based text assets: ``{"page": 12}`` (required), a page of the asset's own mushaf layout
 - mushaf: ``{"page": 12}`` (required)
 - font: ``{"page": 12}``, ``{"glyph": "ب"}`` or both (at least one required)
@@ -42,7 +43,7 @@ class AyahContext(_ContextSchema):
 
 
 class WordContext(AyahContext):
-    word: StrictInt | None = None
+    word: StrictInt
 
 
 class PageContext(_ContextSchema):
@@ -113,6 +114,8 @@ def _check_required(schema: type[_ContextSchema], context: dict[str, Any]) -> No
     if issubclass(schema, AyahContext):
         if "surah" not in context or "ayah" not in context:
             raise _invalid(_("Choose the surah and ayah."))
+        if schema is WordContext and "word" not in context:
+            raise _invalid(_("Choose the word."))
     elif schema is PageContext:
         if "page" not in context:
             raise _invalid(_("Enter the page."))
@@ -146,7 +149,7 @@ def validate_issue_context(asset: Asset, context: dict[str, Any] | None) -> dict
 
     if isinstance(parsed, AyahContext):
         _check_surah_ayah(parsed)
-        if isinstance(parsed, WordContext) and parsed.word is not None:
+        if isinstance(parsed, WordContext):
             _check_word(parsed)
     elif isinstance(parsed, PageContext):
         _check_page(parsed.page, asset)
