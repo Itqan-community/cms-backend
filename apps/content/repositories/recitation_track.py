@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from django.core.files.base import ContentFile
 from django.db.models import Q
+from django.utils import timezone
 
 from apps.content.models import RecitationSurahTrack
 
@@ -57,3 +59,25 @@ class RecitationTrackRepository:
         """Delete tracks one by one (triggering model signals and mixins)."""
         for track in tracks:
             track.delete()
+
+    def save_waveform_peaks(self, track: RecitationSurahTrack, peaks: bytes) -> None:
+        """Replace the track's stored waveform peaks with ``peaks``.
+
+        Written with a queryset update rather than ``track.save()``: the model's save()
+        re-derives duration from the audio file when it is 0, which would download the
+        whole MP3 again just to store a side file.
+        """
+        field = track.waveform_peaks
+        previous = field.name
+        name = field.storage.save(field.field.generate_filename(track, "waveform_peaks.bin"), ContentFile(peaks))
+        self.model.objects.filter(pk=track.pk).update(waveform_peaks=name, updated_at=timezone.now())
+        track.waveform_peaks.name = name
+        if previous and previous != name:
+            field.storage.delete(previous)
+
+    def get_track_ids_for_waveform_peaks(self, only_missing: bool = True) -> list[int]:
+        """Track ids with an audio file, optionally only those whose peaks are not computed yet."""
+        qs = self.model.objects.exclude(audio_file="")
+        if only_missing:
+            qs = qs.filter(waveform_peaks="")
+        return list(qs.order_by("id").values_list("id", flat=True))

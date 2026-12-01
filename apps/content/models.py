@@ -22,6 +22,7 @@ from apps.core.uploads import (
     upload_to_asset_thumbnails,
     upload_to_recitation_ayah_audio,
     upload_to_recitation_surah_track_files,
+    upload_to_recitation_track_waveform_peaks,
     upload_to_reciter_image,
 )
 from apps.mixins.recitations_helpers import get_mp3_duration_ms
@@ -1654,6 +1655,15 @@ class RecitationSurahTrack(DeleteFilesOnDeleteMixin, BaseModel):
         default=0, help_text="Audio file size in bytes (auto-calculated upon uploading file)"
     )
     upload_finished_at = models.DateTimeField(null=True, blank=True, help_text="When audio file upload was completed")
+    waveform_peaks = models.FileField(
+        upload_to=upload_to_recitation_track_waveform_peaks,
+        blank=True,
+        default="",
+        help_text=(
+            "Precomputed waveform for the timestamp editor: signed 8-bit min/max pairs, "
+            "WAVEFORM_PEAKS_PER_SECOND buckets per second. Empty until compute_track_waveform_peaks_task runs."
+        ),
+    )
 
     class Meta:
         # Uniqueness is per quality, not per asset: an asset may publish the same surah
