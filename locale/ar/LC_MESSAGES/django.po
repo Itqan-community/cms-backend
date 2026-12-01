@@ -379,6 +379,21 @@ msgstr "انتهت المهلة الزمنية لتقطيع صوت الآية."
 msgid "Failed to slice ayah audio with ffmpeg."
 msgstr "تعذر تقطيع صوت الآية باستخدام ffmpeg."
 
+#, python-brace-format
+msgid "Failed to store the waveform of track {track_id}."
+msgstr "تعذّر حفظ موجة المقطع {track_id}."
+
+msgid "ffmpeg binary not found; waveforms cannot be computed."
+msgstr "لم يُعثر على برنامج ffmpeg؛ لا يمكن حساب الموجات."
+
+#, python-brace-format
+msgid "Decoding the audio of track {track_id} timed out."
+msgstr "انتهت مهلة فك ترميز صوت المقطع {track_id}."
+
+#, python-brace-format
+msgid "Could not decode the audio of track {track_id}."
+msgstr "تعذّر فك ترميز صوت المقطع {track_id}."
+
 msgid "Fill in at least one Arabic field to translate."
 msgstr "املأ حقلاً عربياً واحداً على الأقل للترجمة."
 

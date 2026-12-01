@@ -112,6 +112,41 @@ class RecitationTracksListAPITest(BaseTestCase):
         self.assertIn("audio_url", track)
         self.assertIn("filename", track)
 
+    def test_list_tracks_where_peaks_not_computed_should_return_null_peaks_url(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_READ_RECITATION)
+
+        # Act
+        response = self.client.get(
+            f"/portal/recitations/{self.recitation_asset.slug}/recitation-tracks/",
+        )
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        track = response.json()["results"][0]
+        self.assertIsNone(track["waveform_peaks_url"])
+        self.assertEqual(100, track["waveform_peaks_per_second"])
+
+    def test_list_tracks_where_peaks_computed_should_return_peaks_url(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_READ_RECITATION)
+        peaks_key = (
+            f"uploads/assets/{self.recitation_asset.id}/recitations/{self.track_one.quality_id}/001/waveform_peaks.bin"
+        )
+        RecitationSurahTrack.objects.filter(pk=self.track_one.pk).update(waveform_peaks=peaks_key)
+
+        # Act
+        response = self.client.get(
+            f"/portal/recitations/{self.recitation_asset.slug}/recitation-tracks/",
+        )
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        track = response.json()["results"][0]
+        self.assertIn(peaks_key, track["waveform_peaks_url"])
+
     def test_list_tracks_where_asset_belongs_to_different_asset_should_not_appear(self):
         # Arrange
         self.authenticate_user(self.staff_user)

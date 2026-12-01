@@ -192,6 +192,52 @@ def notify_publishers_pending_access_requests() -> None:
     soft_time_limit=1500,
     time_limit=1800,
 )
+def compute_track_waveform_peaks_task(self, track_id: int) -> dict | None:
+    """
+    Precompute the waveform peaks the portal's timestamp editor draws for one track.
+
+    Retries only transient storage failures (ItqanError "storage_error"), with the same
+    linear backoff as slice_recitation_track_task. A track deleted before the task ran is
+    skipped. A missing ffmpeg or an undecodable file is logged and not retried: the editor
+    falls back to decoding in the browser, so a failure here costs speed, not the feature.
+
+    Time limits: ffmpeg decodes a two-hour surah to 8 kHz mono in about a minute; its own
+    timeout is 20 minutes, under soft_time_limit=1500 (25 min) / time_limit=1800 (30 min).
+    """
+    logger.info(
+        f"Task started [task=compute_track_waveform_peaks_task, task_id={self.request.id}, track_id={track_id}]"
+    )
+    from apps.content.services.admin.recitation_waveform_peaks_service import RecitationWaveformPeaksService
+    from apps.core.ninja_utils.errors import ItqanError
+
+    try:
+        result = RecitationWaveformPeaksService().compute_for_track(track_id)
+    except ItqanError as exc:
+        if exc.error_name == "storage_error" and self.request.retries < self.max_retries:
+            logger.warning(
+                f"Retrying compute_track_waveform_peaks_task [task_id={self.request.id}, track_id={track_id}, "
+                f"retry={self.request.retries + 1}/{self.max_retries}]"
+            )
+            raise self.retry(exc=exc, countdown=60 * (self.request.retries + 1)) from exc
+        logger.error(
+            f"Task failed [task=compute_track_waveform_peaks_task, task_id={self.request.id}, track_id={track_id}, "
+            f"error_name={exc.error_name}]"
+        )
+        return None
+
+    logger.info(
+        f"Task completed [task=compute_track_waveform_peaks_task, task_id={self.request.id}, track_id={track_id}, "
+        f"bytes={result['peaks_bytes']}]"
+    )
+    return result
+
+
+@shared_task(
+    bind=True,
+    max_retries=3,
+    soft_time_limit=1500,
+    time_limit=1800,
+)
 def slice_recitation_track_task(self, track_id: int) -> dict:
     """
     Slice one recitation surah track into per-ayah audio files.
