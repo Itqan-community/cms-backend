@@ -530,16 +530,35 @@ class TextIssueReportRowContextTests(QuranDataMixin, BaseTestCase):
         self.assertEqual("Al-Fatihah 1:1 · Word 2", data["context_label"])
         self.assertEqual("word", data["asset_template"])
 
-    def test_create_issue_report_where_word_asset_names_only_the_ayah_should_store_it(self):
-        # Arrange
-        asset = self._text(AssetTemplateChoice.WORD_GROUP)
+    def test_create_issue_report_where_word_asset_names_only_the_ayah_should_return_400(self):
+        # Arrange: word-level assets need the word (QUESTIONS.md 124)
+        self.authenticate_user(self.staff_user)
+
+        for template in (AssetTemplateChoice.WORD, AssetTemplateChoice.WORD_GROUP):
+            # Act
+            response = self._post(self._text(template), {"surah": 1, "ayah": 1})
+
+            # Assert
+            self.assertEqual(400, response.status_code, response.content)
+            self.assertEqual("invalid_issue_context", response.json()["error_name"])
+            self.assertEqual("Choose the word.", response.json()["message"])
+
+    def test_update_issue_report_where_old_word_report_has_no_word_should_still_change_status(self):
+        # Arrange: reports from before the word was required keep their ayah-only location
+        report = baker.make(
+            ContentIssueReport,
+            reporter=self.staff_user,
+            asset=self._text(AssetTemplateChoice.WORD),
+            description="An old whole-ayah report.",
+            context={"surah": 1, "ayah": 1},
+        )
         self.authenticate_user(self.staff_user)
 
         # Act
-        response = self._post(asset, {"surah": 1, "ayah": 1})
+        response = self.client.patch(f"/portal/issue-reports/{report.id}/", {"status": "resolved"}, format="json")
 
         # Assert
-        self.assertEqual(201, response.status_code, response.content)
+        self.assertEqual(200, response.status_code, response.content)
         self.assertEqual({"surah": 1, "ayah": 1}, response.json()["context"])
 
     def test_create_issue_report_where_word_past_the_ayahs_last_word_should_return_400(self):

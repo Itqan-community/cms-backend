@@ -668,6 +668,9 @@ msgstr "يجب أن يكون رقم الصفحة بين 1 و{count}."
 msgid "Choose the surah and ayah."
 msgstr "اختر السورة والآية."
 
+msgid "Choose the word."
+msgstr "اختر الكلمة."
+
 msgid "Enter the page."
 msgstr "أدخل رقم الصفحة."
 
