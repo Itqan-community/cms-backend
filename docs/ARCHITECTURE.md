@@ -1043,7 +1043,7 @@ when the range starts before event retention (`uniques_basis`). Dates are inclus
 - **Filters:** `asset_id`, `category`, `kind`, `channel`, `platform`, `app`, `country`,
   `language`, `version_id`, `surah`, `reciter_id`, `riwayah_id`, `qiraah_id`.
 - **summary:** every metric with previous-period value and change, integrating apps, whether
-  unidentified apps were seen, `latest_version_share` (with `asset_id`), localized metric
+  unidentified apps were seen, `latest_version_share` (with `asset_id`; downloads and installs, each use once), localized metric
   `definitions`, `disclaimers` (`lower_bound`, `uniques_estimated`, `hourly_delay`) and
   `data_updated_at` (newest error-free Logpush or fold-in run).
 - **timeseries:** zero-filled `hour|day|week|month` buckets, truncated in the database (ISO weeks,

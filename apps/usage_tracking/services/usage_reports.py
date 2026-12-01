@@ -514,13 +514,11 @@ def summary(scope: ReportScope, filters: ReportFilters) -> dict[str, Any]:
 
 
 def _latest_version_share(base_q: Q, filters: ReportFilters, category: str | None) -> float | None:
-    """Share of downloads + installs on the versions consumers are served now (one asset only)."""
+    """Share of downloads + installs (each use once) on the versions consumers are served now (one asset only)."""
     if filters.asset_id is None or category is None:
         return None
     latest = repo.latest_version_ids(filters.asset_id, category)
-    sessions = repo.version_sessions(
-        base_q, Period(filters.start_date, filters.end_date), (*DOWNLOAD_KINDS, *INSTALL_KINDS)
-    )
+    sessions = repo.version_sessions(base_q, Period(filters.start_date, filters.end_date), DOWNLOADS_AND_INSTALLS)
     total = sum(value for version, value in sessions.items() if version is not None)
     if not total:
         return None
