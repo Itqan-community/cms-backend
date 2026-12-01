@@ -262,8 +262,9 @@ ADMIN_DIMENSIONS = BREAKDOWN_DIMENSIONS | {"publisher"}
 PRIVACY_FLOOR = 3
 # Series key of the folded rest when splitting; cannot clash with a real value (channel "other").
 OTHER_KEY = "__other__"
-# Kinds whose sessions make an app "integrating" (spec §8).
-APP_KINDS: tuple[str, ...] = (*AUDIO_KINDS, *DOWNLOAD_KINDS, TrafficKind.API_CALL)
+# Kinds whose sessions make an app "integrating" (spec §8). CLI installs and updates count when the
+# CLI sent the app's API key (`itqan login`), the only way text assets show which app uses them.
+APP_KINDS: tuple[str, ...] = (*AUDIO_KINDS, *DOWNLOAD_KINDS, *INSTALL_KINDS, TrafficKind.API_CALL)
 
 
 @dataclass(frozen=True)
