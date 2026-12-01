@@ -164,13 +164,42 @@ class TestUsageReportsEngine(BaseTestCase):
         language.save()
         filters = ReportFilters(start_date=WEEK.start_date, end_date=WEEK.end_date, asset_id=self.asset.id)
         daily(date(2026, 10, 12), asset_id=self.asset.id, kind="version_file", asset_version_id=new.id, sessions=3)
-        daily(date(2026, 10, 12), asset_id=self.asset.id, kind="cli_install", asset_version_id=old.id, sessions=1)
+        daily(
+            date(2026, 10, 12),
+            asset_id=self.asset.id,
+            kind="cli_install",
+            channel="cli",
+            asset_version_id=old.id,
+            sessions=1,
+        )
 
         # Act
         result = summary(admin_scope(None), filters)
 
         # Assert
         assert result["latest_version_share"] == 0.75
+
+    def test_summary_where_cli_installs_download_their_files_should_count_each_in_latest_version_share_once(self):
+        # Arrange
+        language = baker.make(AssetLanguage, asset=self.asset, language="ar")
+        old, new = (
+            baker.make(AssetVersion, asset=self.asset, asset_language=language, state=VersionStateChoice.PUBLISHED)
+            for _ in range(2)
+        )
+        language.published_version = new
+        language.save()
+        filters = ReportFilters(start_date=WEEK.start_date, end_date=WEEK.end_date, asset_id=self.asset.id)
+        day = date(2026, 10, 12)
+        # Two CLI installs of the new version and their files; two app downloads of the old one.
+        daily(day, asset_id=self.asset.id, kind="cli_install", channel="cli", asset_version_id=new.id, sessions=2)
+        daily(day, asset_id=self.asset.id, kind="version_file", channel="cli", asset_version_id=new.id, sessions=2)
+        daily(day, asset_id=self.asset.id, kind="version_file", channel="web", asset_version_id=old.id, sessions=2)
+
+        # Act
+        result = summary(admin_scope(None), filters)
+
+        # Assert
+        assert result["latest_version_share"] == 0.5
 
     def test_summary_where_cli_updates_should_count_apart_from_installs(self):
         # Arrange

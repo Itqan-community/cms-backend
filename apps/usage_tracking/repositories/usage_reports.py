@@ -462,9 +462,9 @@ def latest_version_ids(asset_id: int, category: str) -> set[int]:
     )
 
 
-def version_sessions(base_q: Q, period: Period, kinds: Sequence[str]) -> dict[int | None, int]:
+def version_sessions(base_q: Q, period: Period, rows_q: Q) -> dict[int | None, int]:
     rows = (
-        TrafficDaily.objects.filter(base_q, period.daily_q(), kind__in=list(kinds))
+        TrafficDaily.objects.filter(base_q, period.daily_q(), rows_q)
         .values("asset_version_id")
         .annotate(v=Sum("sessions"))
         .order_by()
