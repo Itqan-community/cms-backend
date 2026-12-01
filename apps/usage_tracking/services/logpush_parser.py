@@ -93,7 +93,8 @@ def _locate(path: str, params: dict[str, list[str]]) -> _Located | None:
     for route in _api_routes():
         if match := route.pattern.match(path):
             values = match.groupdict()
-            surah = db_integer(values.get("surah_number", ""))
+            # Recitation routes name the surah; ayah text names an ayah key ("2:255") whose surah it is.
+            surah = db_integer(values.get("surah_number", "") or values.get("ayah_key", "").partition(":")[0])
             return (
                 TrafficKind.API_CALL,
                 db_integer(values.get("asset_id", "")),
