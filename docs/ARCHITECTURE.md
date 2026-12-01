@@ -929,6 +929,7 @@ erDiagram
         int surah_number
         file audio_file
         int duration_ms
+        file waveform_peaks
     }
 
     RECITATIONAYAHTIMING {
@@ -1171,6 +1172,18 @@ The resulting storage key and exact byte size are recorded directly on `Recitati
 associated per-ayah audio files in storage are deleted when a timing record is removed.
 The public API serves these sliced files directly, falling back to proportional size estimates
 only for un-sliced records.
+
+**Track waveform peaks.** The portal's timestamp editor draws each track's waveform from
+`RecitationSurahTrack.waveform_peaks`, computed on a worker instead of decoding the MP3 in
+the browser (a two-hour surah does not fit in a tab's memory).
+`compute_track_waveform_peaks_task` runs `RecitationWaveformPeaksService` after every finished
+upload: ffmpeg decodes the track to 8 kHz mono PCM and it is folded into signed 8-bit
+min/max pairs, 100 per second (`WAVEFORM_PEAKS_PER_SECOND`), stored at
+`uploads/assets/{asset_id}/recitations/{quality_id}/{surah_number:03}/waveform_peaks.bin`
+(about 1.4 MB for two hours). The portal track list returns it as `waveform_peaks_url` with
+`waveform_peaks_per_second`; `null` means not computed yet, and the editor then falls back to
+decoding in the browser. `python manage.py compute_waveform_peaks` queues the tracks that
+have no peaks (`--all` recomputes every track, `--track <id>` one track).
 
 
 ---
