@@ -127,7 +127,8 @@ def _get_service() -> IssueReportService:
 @router.get("issue-report-assets/", response=list[IssueReportAssetOut])
 @paginate
 @ordering(ordering_fields=["name"])
-@searching(search_fields=["name"])
+# Both languages' names, whatever the UI language: an asset named in only one must still be found.
+@searching(search_fields=["name_ar", "name_en"])
 def list_issue_report_assets(request: Request):
     """The assets a report can be filed against from the portal: the selected publisher's (`X-Tenant`).
 
