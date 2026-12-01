@@ -6,6 +6,7 @@ from ninja.pagination import paginate
 
 from apps.content.models import Asset, CategoryChoice, RecitationSurahTrack
 from apps.content.repositories.recitation_track import RecitationTrackRepository
+from apps.content.services.admin.recitation_waveform_peaks_service import WAVEFORM_PEAKS_PER_SECOND
 from apps.content.services.recitation_quality_resolution import find_quality_by_token
 from apps.content.timing_coverage import TimingCoverageOut, with_track_timing_coverage
 from apps.core.ninja_utils.errors import ItqanError, NinjaErrorResponse
@@ -26,12 +27,25 @@ class RecitationTrackOut(TimingCoverageOut):
     duration_ms: int
     size_bytes: int
     filename: str | None
+    waveform_peaks_url: str | None
+    waveform_peaks_per_second: int
 
     @staticmethod
     def resolve_audio_url(obj: RecitationSurahTrack) -> str | None:
         if obj.audio_file:
             return obj.audio_file.url
         return None
+
+    @staticmethod
+    def resolve_waveform_peaks_url(obj: RecitationSurahTrack) -> str | None:
+        # Portal-only editor input, not consumer traffic, so the signed storage URL is right here.
+        if obj.waveform_peaks:
+            return obj.waveform_peaks.url
+        return None
+
+    @staticmethod
+    def resolve_waveform_peaks_per_second(obj: RecitationSurahTrack) -> int:
+        return WAVEFORM_PEAKS_PER_SECOND
 
     @staticmethod
     def resolve_filename(obj: RecitationSurahTrack) -> str | None:

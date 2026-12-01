@@ -20,6 +20,7 @@ from django.utils.translation import gettext_lazy as _
 from apps.content.repositories.recitation_track import RecitationTrackRepository
 from apps.content.services.recitation import RecitationService
 from apps.content.services.recitation_quality_resolution import resolve_quality_for_asset
+from apps.content.tasks import compute_track_waveform_peaks_task
 from apps.core.ninja_utils.errors import ItqanError
 from apps.mixins.recitations_helpers import extract_surah_number_from_mp3_filename, get_mp3_duration_ms
 
@@ -257,6 +258,11 @@ class AssetRecitationAudioTracksDirectUploadService:
                 ),
                 status_code=409,
             ) from exc
+
+        # robust: a worker-side failure (or, with eager Celery in development, a missing
+        # ffmpeg) must never fail an upload that has already been stored.
+        track_id = track.id
+        transaction.on_commit(lambda: compute_track_waveform_peaks_task.delay(track_id), robust=True)
 
         logger.info(
             f"Multipart upload complete [asset_id={asset_id}, quality_id={resolved_quality_id}, "
