@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 import functools
 import json
 import re
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, unquote
 
 from apps.content.services.ayah_text import parse_asset_slugs
 from apps.core.ninja_utils.errors import ItqanError
@@ -94,7 +94,8 @@ def _locate(path: str, params: dict[str, list[str]]) -> _Located | None:
         if match := route.pattern.match(path):
             values = match.groupdict()
             # Recitation routes name the surah; ayah text names an ayah key ("2:255") whose surah it is.
-            surah = db_integer(values.get("surah_number", "") or values.get("ayah_key", "").partition(":")[0])
+            ayah_key = unquote(values.get("ayah_key", ""))  # clients may send "2%3A255"
+            surah = db_integer(values.get("surah_number", "") or ayah_key.partition(":")[0])
             return (
                 TrafficKind.API_CALL,
                 db_integer(values.get("asset_id", "")),
