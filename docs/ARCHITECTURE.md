@@ -1038,7 +1038,7 @@ when the range starts before event retention (`uniques_basis`). Dates are inclus
 | Publisher | `GET /portal/usage/{summary,timeseries,breakdown,export,listeners,cohorts,first-seen,search-terms,recitation-coverage,cli-versions,access-requests}/` | `PORTAL_READ_USAGE`; the X-Tenant publisher, else every publisher the member belongs to (staff without X-Tenant: all) |
 | Itqan admin | `GET /portal/admin/usage/{summary,timeseries,breakdown,leaderboard,reconciliation,export,listeners,cohorts,first-seen,search-terms,recitation-coverage,cli-versions,access-requests}/` | `is_staff`; optional `publisher_id`; includes traffic without an asset and `by=publisher` |
 | Developer | `GET /cms-api/developers/usage/{summary,timeseries,breakdown}/` | signed in; only the caller's `UsageApp`s; breakdown rows under 3 listeners return `"<3"` |
-| Public | `GET /cms-api/assets/{id}/usage-counts/` | anonymous; same visibility as `assets/{id}/`; 404 `usage_counts_disabled` unless `PUBLIC_USAGE_COUNTS_ENABLED`; cached 1 h |
+| Public | `GET /cms-api/assets/{id}/usage-counts/` | anonymous; same visibility as `assets/{id}/`; 404 `usage_counts_disabled` unless `PUBLIC_USAGE_COUNTS_ENABLED`; cached 1 h; `downloads` counts each download or install once (a CLI install's file is part of the install) |
 
 - **Filters:** `asset_id`, `category`, `kind`, `channel`, `platform`, `app`, `country`,
   `language`, `version_id`, `surah`, `reciter_id`, `riwayah_id`, `qiraah_id`.
