@@ -465,6 +465,18 @@ class IssueReportAssetSearchTests(BaseTestCase):
         self.assertEqual(200, response.status_code, response.content)
         self.assertEqual([self.own.id], [row["id"] for row in response.json()["results"]])
 
+    def test_list_issue_report_assets_where_searching_in_arabic_ui_should_find_an_english_only_name(self):
+        # Arrange: named in English only; an Arabic interface must still find it (QUESTIONS.md 129)
+        Asset.objects.filter(pk=self.own.pk).update(name_ar=None, name_en="Warsh English Only")
+        self.authenticate_user(self.member, language="ar", HTTP_X_TENANT=str(self.publisher.id))
+
+        # Act
+        response = self.client.get("/portal/issue-report-assets/?search=English Only")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual([self.own.id], [row["id"] for row in response.json()["results"]])
+
     def test_list_issue_report_assets_where_member_selects_foreign_publisher_should_return_nothing(self):
         # Arrange
         self.authenticate_user(self.member, HTTP_X_TENANT=str(self.other_publisher.id))
