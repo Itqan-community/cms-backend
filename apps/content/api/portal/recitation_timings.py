@@ -101,9 +101,32 @@ class TrackTimingIn(Schema):
     end_ms: int = Field(..., ge=0, le=MAX_TIMING_MS)
 
 
+class TrackTimingWordIn(Schema):
+    ayah_key: str = Field(..., max_length=20)
+    order: int = Field(..., ge=1, le=32_767)
+    start_ms: int = Field(..., ge=0, le=MAX_TIMING_MS)
+    end_ms: int = Field(..., ge=0, le=MAX_TIMING_MS)
+
+
+class TrackTimingSentenceIn(Schema):
+    start_ayah: int = Field(..., ge=1, le=286)
+    end_ayah: int = Field(..., ge=1, le=286)
+    start_ms: int = Field(..., ge=0, le=MAX_TIMING_MS)
+    end_ms: int = Field(..., ge=0, le=MAX_TIMING_MS)
+    text: str = Field("", max_length=5_000)
+
+
 class TrackTimingsIn(Schema):
     revision: str
     ayahs: list[TrackTimingIn] = Field(..., max_length=300)
+    words: list[TrackTimingWordIn] = Field(
+        default_factory=list, max_length=2_000, description="Changed word timings; each word must exist"
+    )
+    sentences: list[TrackTimingSentenceIn] | None = Field(
+        None,
+        max_length=2_000,
+        description="When given, the full sentence list replacing the track's (renumbered 1..n in time order)",
+    )
 
 
 class TrackTimingsSaveOut(TrackTimingsOut):
@@ -111,8 +134,28 @@ class TrackTimingsSaveOut(TrackTimingsOut):
 
 
 class TimingValidationErrorItem(Schema):
-    ayah_key: str
-    code: Literal["ayah_not_in_surah", "duplicate_ayah", "start_not_before_end", "end_after_track", "overlap"]
+    ayah_key: str = Field(..., description="The ayah (a sentence: the ayah it starts in)")
+    code: Literal[
+        "ayah_not_in_surah",
+        "duplicate_ayah",
+        "start_not_before_end",
+        "end_after_track",
+        "overlap",
+        "word_not_found",
+        "word_start_not_before_end",
+        "word_end_after_track",
+        "word_overlap",
+        "word_outside_ayah",
+        "sentence_start_not_before_end",
+        "sentence_end_after_track",
+        "sentence_overlap",
+        "sentence_ayahs_invalid",
+    ]
+    level: Literal["word", "sentence"] | None = Field(
+        None, description="Set for a word or sentence; absent for an ayah"
+    )
+    order: int | None = Field(None, description="The word's recited order, for a word")
+    index: int | None = Field(None, description="The sentence's place in the sent list (time order), for a sentence")
 
 
 class TimingsConflictExtra(Schema):
@@ -144,28 +187,32 @@ def _sync_recitations_json(asset_id: int, quality_id: int) -> None:
 )
 @permission_required([permission_class(PermissionChoice.PORTAL_UPLOAD_TIMING)])
 def save_track_timings(request: Request, track_id: int, data: TrackTimingsIn):
-    """Save the listed ayahs' timings for one track (ayahs left out stay as they are).
+    """Save the listed ayahs' and words' timings for one track (those left out stay as they
+    are) and, when `sentences` is given, replace the track's sentences with that full list.
 
     Send the `revision` from the last read: if someone saved in between, the request is
     refused with 409 `timings_conflict` and the current revision. A changed approved ayah
-    goes back to unreviewed. After the save, the quality's recitations JSON is rebuilt,
-    the public recitation caches are cleared and the changed ayahs are re-sliced.
+    goes back to unreviewed. `changed` lists the ayahs where anything changed. When an ayah's
+    own times changed, the quality's recitations JSON is rebuilt, the public recitation caches
+    are cleared and those ayahs are re-sliced; words and sentences are not published.
 
     A 400 `validation_error` comes in two shapes. Timings that parse but break the rules carry
-    `extra=[{ayah_key, code}]`. A body that does not match the schema (a missing field, a
+    `extra=[{ayah_key, code, level?, order?, index?}]`. A body that does not match the schema (a missing field, a
     negative or out-of-range number, more than 300 ayahs) is refused before that, with the
     project-wide shape: `extra` is the list of schema errors (`type`, `loc`, `msg`).
     """
     service = RecitationTrackTimingsService()
     with transaction.atomic():
-        timings, changed = service.save(
+        timings, changed, ayahs_changed = service.save(
             track_id,
             request.publisher_q("asset__publisher"),
             data.revision,
             [item.dict() for item in data.ayahs],
             request.user,
+            words=[item.dict() for item in data.words],
+            sentences=None if data.sentences is None else [item.dict() for item in data.sentences],
         )
-        if changed:
+        if ayahs_changed:
             asset_id, quality_id, track_id_ = timings.asset_id, timings.quality_id, timings.track_id
 
             # The timings are committed by now: each step runs (and fails) on its own so a failed
@@ -175,7 +222,9 @@ def save_track_timings(request: Request, track_id: int, data: TrackTimingsIn):
                 lambda: invalidate_recitation_quality_cache(asset_id, RecitationQuality.objects.get(pk=quality_id)),
                 robust=True,
             )
-            transaction.on_commit(lambda: slice_recitation_track_task.delay(track_id_, ayah_keys=changed), robust=True)
+            transaction.on_commit(
+                lambda: slice_recitation_track_task.delay(track_id_, ayah_keys=ayahs_changed), robust=True
+            )
 
     return TrackTimingsSaveOut(**timings.__dict__, changed=changed)
 

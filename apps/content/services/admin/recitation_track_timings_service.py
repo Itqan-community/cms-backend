@@ -167,18 +167,27 @@ class RecitationTrackTimingsService:
         )
 
     def save(
-        self, track_id: int, publisher_q: Q, revision: str, ayahs: list[dict], user
-    ) -> tuple[TrackTimings, list[str]]:
-        """Upsert the listed ayahs' timings after a revision check and validation.
+        self,
+        track_id: int,
+        publisher_q: Q,
+        revision: str,
+        ayahs: list[dict],
+        user,
+        words: list[dict] | None = None,
+        sentences: list[dict] | None = None,
+    ) -> tuple[TrackTimings, list[str], list[str]]:
+        """Save the listed ayahs' and words' timings, and (when given) the full sentence list,
+        after a revision check and validation of every level.
 
         Must run inside a transaction (the track row is locked so two saves serialize).
-        Returns the fresh timings and the keys whose start/end changed. A changed approved
-        timing goes back to unreviewed; a flagged one stays flagged until someone approves it.
+        Returns the fresh timings, the ayah keys where anything changed (ayah, word or
+        sentence), and the ayah keys whose own start/end changed (only those re-slice). A changed
+        approved ayah goes back to unreviewed; a flagged one stays flagged until approved.
         """
         track = self.get_track(track_id, publisher_q, for_update=True)
         rows = self.timing_rows(track)
-        words, sentences = word_rows(track), sentence_rows(track)
-        current = timings_revision(rows, words, sentences)
+        current_words, current_sentences = word_rows(track), sentence_rows(track)
+        current = timings_revision(rows, current_words, current_sentences)
         if revision != current:
             raise ItqanError(
                 error_name="timings_conflict",
@@ -195,8 +204,41 @@ class RecitationTrackTimingsService:
                 status_code=400,
             )
         ayahs = [self._clamp_to_track_end(track, item) for item in ayahs]
-        self._validate(track, rows, ayahs)
+        words = [self._clamp_to_track_end(track, item) for item in words or []]
+        if sentences is not None:
+            sentences = sorted(
+                (self._clamp_to_track_end(track, item) for item in sentences),
+                key=lambda item: (item["start_ms"], item["end_ms"]),
+            )
 
+        errors, ayah_times = self._validate(track, rows, ayahs)
+        word_objects = (
+            {(w.ayah_key, w.order): w for w in RecitationWordTiming.objects.filter(track=track)} if words else {}
+        )
+        errors += self._validate_words(track, word_objects, words, ayah_times)
+        if sentences is not None:
+            errors += self._validate_sentences(track, current_sentences, sentences)
+        if errors:
+            raise ItqanError(
+                error_name="validation_error",
+                message=_("Some ayah timings are not valid."),
+                status_code=400,
+                extra=errors,
+            )
+
+        ayahs_changed = self._save_ayahs(track, rows, ayahs, user)
+        changed = set(ayahs_changed)
+        changed |= self._save_words(word_objects, words)
+        if sentences is not None:
+            changed |= self._save_sentences(track, current_sentences, sentences)
+
+        keys = sorted(changed, key=ayah_number)
+        logger.info(f"Track timings saved [track_id={track.id}, changed={len(keys)}]")
+        return self.read(track), keys, sorted(ayahs_changed, key=ayah_number)
+
+    def _save_ayahs(
+        self, track: RecitationSurahTrack, rows: list[RecitationAyahTiming], ayahs: list[dict], user
+    ) -> list[str]:
         by_key = {row.ayah_key: row for row in rows}
         to_update, to_create, changed = [], [], []
         for item in ayahs:
@@ -234,10 +276,62 @@ class RecitationTrackTimingsService:
             )
         if to_create:
             bulk_create_with_history(to_create, RecitationAyahTiming, default_user=user)
+        return changed
 
-        changed.sort(key=ayah_number)
-        logger.info(f"Track timings saved [track_id={track.id}, changed={len(changed)}]")
-        return self.read(track), changed
+    @staticmethod
+    def _save_words(word_objects: dict[tuple[str, int], RecitationWordTiming], words: list[dict]) -> set[str]:
+        to_update = []
+        for item in words:
+            word = word_objects[(item["ayah_key"], item["order"])]
+            if (word.start_ms, word.end_ms) == (item["start_ms"], item["end_ms"]):
+                continue
+            word.start_ms, word.end_ms = item["start_ms"], item["end_ms"]
+            word.updated_at = timezone.now()
+            to_update.append(word)
+        if to_update:
+            RecitationWordTiming.objects.bulk_update(to_update, ["start_ms", "end_ms", "updated_at"], batch_size=2000)
+        return {word.ayah_key for word in to_update}
+
+    @staticmethod
+    def _save_sentences(track: RecitationSurahTrack, current: list[dict], sentences: list[dict]) -> set[str]:
+        """Replace the track's sentences with `sentences` (already in time order) when they differ.
+
+        A sentence whose times are unchanged keeps its confidence and repetition label.
+        Returns the ayah keys of every sentence added, removed or changed.
+        """
+
+        def identity(row: dict) -> tuple:
+            return (row["start_ayah"], row["end_ayah"], row["start_ms"], row["end_ms"], row.get("text", ""))
+
+        before = {identity(row) for row in current}
+        after = {identity(row) for row in sentences}
+        if [identity(row) for row in current] == [identity(row) for row in sentences]:
+            return set()
+
+        kept = {(row["start_ms"], row["end_ms"]): row for row in current}
+        RecitationSentenceTiming.objects.filter(track=track).delete()
+        objects = []
+        for index, item in enumerate(sentences, start=1):
+            previous = kept.get((item["start_ms"], item["end_ms"]))
+            objects.append(
+                RecitationSentenceTiming(
+                    track=track,
+                    index=index,
+                    start_ayah=item["start_ayah"],
+                    end_ayah=item["end_ayah"],
+                    text=item.get("text", ""),
+                    start_ms=item["start_ms"],
+                    end_ms=item["end_ms"],
+                    confidence=previous["confidence"] if previous else None,
+                    repetition_type=previous["repetition_type"] if previous else "",
+                )
+            )
+        RecitationSentenceTiming.objects.bulk_create(objects, batch_size=2000)
+
+        changed: set[str] = set()
+        for start_ayah, end_ayah, *_rest in before ^ after:
+            changed.update(f"{track.surah_number}:{n}" for n in range(start_ayah, end_ayah + 1))
+        return changed
 
     @staticmethod
     def _clamp_to_track_end(track: RecitationSurahTrack, item: dict) -> dict:
@@ -246,7 +340,10 @@ class RecitationTrackTimingsService:
             return {**item, "end_ms": duration}
         return item
 
-    def _validate(self, track: RecitationSurahTrack, rows: list[RecitationAyahTiming], ayahs: list[dict]) -> None:
+    def _validate(
+        self, track: RecitationSurahTrack, rows: list[RecitationAyahTiming], ayahs: list[dict]
+    ) -> tuple[list[dict], dict[int, tuple[int, int]]]:
+        """Ayah errors, and every ayah's (start, end) after this save (stored, then the valid changes)."""
         surah_ayahs = QURAN_SURAHS.get(track.surah_number, {}).get("ayahs_count", 0)
         errors: list[dict] = []
         seen: set[str] = set()
@@ -270,21 +367,92 @@ class RecitationTrackTimingsService:
                 continue
             valid[number] = (item["start_ms"], item["end_ms"])
 
+        merged = {ayah_number(row.ayah_key): (row.start_ms, row.end_ms) for row in rows}
+        merged.update(valid)
         if not errors:
-            merged = {ayah_number(row.ayah_key): (row.start_ms, row.end_ms) for row in rows}
-            merged.update(valid)
             ordered = sorted(merged.items())
             for (prev_number, (_prev_start, prev_end)), (number, (start, _end)) in itertools.pairwise(ordered):
                 if start < prev_end and (number in valid or prev_number in valid):
                     errors.append({"ayah_key": f"{track.surah_number}:{number}", "code": "overlap"})
+        return errors, merged
 
-        if errors:
-            raise ItqanError(
-                error_name="validation_error",
-                message=_("Some ayah timings are not valid."),
-                status_code=400,
-                extra=errors,
+    @staticmethod
+    def _validate_words(
+        track: RecitationSurahTrack,
+        word_objects: dict[tuple[str, int], RecitationWordTiming],
+        words: list[dict],
+        ayah_times: dict[int, tuple[int, int]],
+    ) -> list[dict]:
+        """Changed words must exist, be well formed, inside the track and their ayah, and not
+        overlap the word recited before or after them."""
+        errors: list[dict] = []
+
+        def error(item: dict, code: str) -> None:
+            errors.append({"ayah_key": item["ayah_key"], "code": code, "level": "word", "order": item["order"]})
+
+        valid: dict[tuple[str, int], tuple[int, int]] = {}
+        for item in words:
+            key = (item["ayah_key"], item["order"])
+            if key not in word_objects:
+                error(item, "word_not_found")
+            elif item["start_ms"] >= item["end_ms"]:
+                error(item, "word_start_not_before_end")
+            elif item["end_ms"] > track.duration_ms + END_AFTER_TRACK_TOLERANCE_MS:
+                error(item, "word_end_after_track")
+            else:
+                ayah = ayah_times.get(ayah_number(item["ayah_key"]))
+                slack = END_AFTER_TRACK_TOLERANCE_MS
+                if ayah and (item["start_ms"] < ayah[0] - slack or item["end_ms"] > ayah[1] + slack):
+                    error(item, "word_outside_ayah")
+                else:
+                    valid[key] = (item["start_ms"], item["end_ms"])
+
+        changed_ayahs = {ayah_key for ayah_key, _order in valid}
+        merged: dict[str, list[tuple[int, int, int]]] = {}
+        for (ayah_key, order), word in word_objects.items():
+            if ayah_key in changed_ayahs:
+                start, end = valid.get((ayah_key, order), (word.start_ms, word.end_ms))
+                merged.setdefault(ayah_key, []).append((order, start, end))
+        for ayah_key, ayah_words in merged.items():
+            for (prev_order, _ps, prev_end), (order, start, _end) in itertools.pairwise(sorted(ayah_words)):
+                if start < prev_end and ((ayah_key, order) in valid or (ayah_key, prev_order) in valid):
+                    later = order if (ayah_key, order) in valid else prev_order
+                    error({"ayah_key": ayah_key, "order": later}, "word_overlap")
+        return errors
+
+    @staticmethod
+    def _validate_sentences(track: RecitationSurahTrack, current: list[dict], sentences: list[dict]) -> list[dict]:
+        """The full sentence list, in time order: each well formed, inside the track and the surah;
+        a new or moved sentence must not overlap its neighbours (old overlaps don't block a save)."""
+        surah_ayahs = QURAN_SURAHS.get(track.surah_number, {}).get("ayahs_count", 0)
+        stored = {(r["start_ayah"], r["end_ayah"], r["start_ms"], r["end_ms"]) for r in current}
+        errors: list[dict] = []
+
+        def error(index: int, item: dict, code: str) -> None:
+            errors.append(
+                {
+                    "ayah_key": f"{track.surah_number}:{item['start_ayah']}",
+                    "code": code,
+                    "level": "sentence",
+                    "index": index,
+                }
             )
+
+        for index, item in enumerate(sentences, start=1):
+            if not 1 <= item["start_ayah"] <= item["end_ayah"] <= surah_ayahs:
+                error(index, item, "sentence_ayahs_invalid")
+            elif item["start_ms"] >= item["end_ms"]:
+                error(index, item, "sentence_start_not_before_end")
+            elif item["end_ms"] > track.duration_ms + END_AFTER_TRACK_TOLERANCE_MS:
+                error(index, item, "sentence_end_after_track")
+
+        def is_new(item: dict) -> bool:
+            return (item["start_ayah"], item["end_ayah"], item["start_ms"], item["end_ms"]) not in stored
+
+        for index, (previous, item) in enumerate(itertools.pairwise(sentences), start=2):
+            if item["start_ms"] < previous["end_ms"] and (is_new(item) or is_new(previous)):
+                error(index, item, "sentence_overlap")
+        return errors
 
     def set_review(self, track_id: int, publisher_q: Q, ayah_keys: list[str], status: str, user) -> dict:
         """Approve, flag or un-review timed ayahs of one track. Review state is not published.
