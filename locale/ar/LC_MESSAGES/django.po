@@ -296,6 +296,12 @@ msgstr "عرض"
 msgid "API Access"
 msgstr "الوصول إلى واجهة البرمجة (API)"
 
+msgid "Unreviewed"
+msgstr "لم تُراجَع"
+
+msgid "Flagged"
+msgstr "معلَّمة للمراجعة"
+
 msgid "Under Review"
 msgstr "قيد المراجعة"
 
@@ -385,6 +391,19 @@ msgstr "انتهت المهلة الزمنية لتقطيع صوت الآية."
 
 msgid "Failed to slice ayah audio with ffmpeg."
 msgstr "تعذر تقطيع صوت الآية باستخدام ffmpeg."
+
+#, python-brace-format
+msgid "Recitation track with id {id} not found."
+msgstr "لم يُعثر على مقطع التلاوة ذي المعرّف {id}."
+
+msgid "Someone else saved this surah's timings. Reload to see them."
+msgstr "حفظ شخص آخر تزمين هذه السورة. أعد التحميل لرؤيته."
+
+msgid "Some ayah timings are not valid."
+msgstr "بعض تزمينات الآيات غير صالحة."
+
+msgid "Only timed ayahs of this track can be reviewed."
+msgstr "لا يمكن مراجعة إلا الآيات المزمَّنة في هذا المقطع."
 
 #, python-brace-format
 msgid "Failed to store the waveform of track {track_id}."
