@@ -90,15 +90,18 @@ class RecitationAyahTimingReviewFieldsTest(TrackTimingsBaseTest):
 
 class RecitationWordAndSentenceTimingModelTest(TrackTimingsBaseTest):
     def test_recitation_ayah_timing_where_created_should_have_no_confidence(self):
-        # Arrange / Act
+        # Arrange
         timing = self.timings[1]
+
+        # Act
         timing.refresh_from_db()
 
         # Assert
         self.assertIsNone(timing.confidence)
 
     def test_recitation_word_timing_where_created_should_store_order_position_and_repetition(self):
-        # Arrange / Act
+        # Arrange (setUp)
+        # Act
         word = RecitationWordTiming.objects.create(
             track=self.track,
             ayah_key="2:1",
@@ -136,7 +139,8 @@ class RecitationWordAndSentenceTimingModelTest(TrackTimingsBaseTest):
             RecitationWordTiming.objects.create(track=self.track, ayah_key="2:1", order=1, start_ms=20, end_ms=30)
 
     def test_recitation_sentence_timing_where_created_should_default_to_not_repeated(self):
-        # Arrange / Act
+        # Arrange (setUp)
+        # Act
         sentence = RecitationSentenceTiming.objects.create(
             track=self.track, index=1, start_ayah=1, end_ayah=2, text="…", start_ms=0, end_ms=19_500
         )
@@ -489,48 +493,60 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
         self._assert_validation(response, "2:3", "overlap")
 
     def test_put_track_timings_where_ayah_not_in_surah_should_400(self):
-        # Arrange / Act
+        # Arrange
         self.authenticate_user(self.staff_user)
+
+        # Act
         response = self._put([{"ayah_key": "2:287", "start_ms": 30_000, "end_ms": 31_000}])
 
         # Assert
         self._assert_validation(response, "2:287", "ayah_not_in_surah")
 
     def test_put_track_timings_where_other_surah_key_should_400(self):
-        # Arrange / Act
+        # Arrange
         self.authenticate_user(self.staff_user)
+
+        # Act
         response = self._put([{"ayah_key": "3:1", "start_ms": 30_000, "end_ms": 31_000}])
 
         # Assert
         self._assert_validation(response, "3:1", "ayah_not_in_surah")
 
     def test_put_track_timings_where_duplicate_ayah_should_400(self):
-        # Arrange / Act
+        # Arrange
         self.authenticate_user(self.staff_user)
+
+        # Act
         response = self._put(self._rows() + [{"ayah_key": "2:1", "start_ms": 0, "end_ms": 9_500}])
 
         # Assert
         self._assert_validation(response, "2:1", "duplicate_ayah")
 
     def test_put_track_timings_where_start_not_before_end_should_400(self):
-        # Arrange / Act
+        # Arrange
         self.authenticate_user(self.staff_user)
+
+        # Act
         response = self._put(self._rows(a_2=(15_000, 15_000)))
 
         # Assert
         self._assert_validation(response, "2:2", "start_not_before_end")
 
     def test_put_track_timings_where_end_after_track_should_400(self):
-        # Arrange / Act (duration 60 000 ms + 500 ms tolerance)
+        # Arrange (duration 60 000 ms + 500 ms tolerance)
         self.authenticate_user(self.staff_user)
+
+        # Act
         response = self._put([{"ayah_key": "2:4", "start_ms": 50_000, "end_ms": 60_501}])
 
         # Assert
         self._assert_validation(response, "2:4", "end_after_track")
 
     def test_put_track_timings_where_ms_past_the_column_range_should_400(self):
-        # Arrange / Act (2**31 does not fit the integer column: refuse it before the database)
+        # Arrange (2**31 does not fit the integer column: refuse it before the database)
         self.authenticate_user(self.staff_user)
+
+        # Act
         response = self._put([{"ayah_key": "2:4", "start_ms": 30_000, "end_ms": 2**31}])
 
         # Assert
@@ -553,8 +569,10 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
         self.assertEqual(10_000, self.timings[2].start_ms)
 
     def test_put_track_timings_where_end_within_tolerance_should_clamp_to_track_end(self):
-        # Arrange / Act (the slicer refuses an end past the track, so a tolerated end is stored as the track end)
+        # Arrange (the slicer refuses an end past the track, so a tolerated end is stored as the track end)
         self.authenticate_user(self.staff_user)
+
+        # Act
         response = self._put([{"ayah_key": "2:4", "start_ms": 50_000, "end_ms": 60_500}])
 
         # Assert
@@ -568,8 +586,10 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
         )
 
     def test_put_track_timings_where_start_inside_tolerance_should_400(self):
-        # Arrange / Act (clamping the end to 60 000 leaves nothing after the start)
+        # Arrange (clamping the end to 60 000 leaves nothing after the start)
         self.authenticate_user(self.staff_user)
+
+        # Act
         response = self._put([{"ayah_key": "2:4", "start_ms": 60_100, "end_ms": 60_400}])
 
         # Assert
@@ -578,8 +598,10 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
     def test_put_track_timings_where_ayah_key_not_canonical_should_400(self):
         for key in ("2:01", "2:\u0663", "2:\u00b2", "2:+1", " 2:1", "2:-1", "02:1", "2:1 ", "2:0"):
             with self.subTest(key=key):
-                # Arrange / Act
+                # Arrange
                 self.authenticate_user(self.staff_user)
+
+                # Act
                 response = self._put([{"ayah_key": key, "start_ms": 30_000, "end_ms": 39_500}])
 
                 # Assert
@@ -655,8 +677,10 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
         slice_delay.assert_called_once_with(self.track.id, ayah_keys=["2:2"])
 
     def test_put_track_timings_where_nothing_changed_should_not_sync_or_slice(self):
-        # Arrange / Act
+        # Arrange
         self.authenticate_user(self.staff_user)
+
+        # Act
         with (
             patch.object(recitation_timings, sync_asset_recitations_json_file.__name__) as sync,
             patch.object(slice_recitation_track_task, slice_recitation_track_task.delay.__name__) as slice_delay,
@@ -670,8 +694,10 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
         slice_delay.assert_not_called()
 
     def test_put_track_timings_where_saved_should_record_history_user(self):
-        # Arrange / Act
+        # Arrange
         self.authenticate_user(self.staff_user)
+
+        # Act
         response = self._put(self._rows(a_2=(10_100, 19_400)))
 
         # Assert
@@ -681,8 +707,10 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
         self.assertEqual(10_100, latest.start_ms)
 
     def test_put_track_timings_where_new_ayah_key_sent_should_create_row(self):
-        # Arrange / Act
+        # Arrange
         self.authenticate_user(self.staff_user)
+
+        # Act
         response = self._put([{"ayah_key": "2:4", "start_ms": 30_000, "end_ms": 39_500}])
 
         # Assert
@@ -883,8 +911,10 @@ class PutFinerTimingsTest(TrackTimingsBaseTest):
                 self.assertIn(field, str(response.json()["extra"][0]["loc"]))
 
     def test_put_track_timings_where_word_unknown_should_400(self):
-        # Arrange / Act
+        # Arrange
         self.authenticate_user(self.staff_user)
+
+        # Act
         response = self._put(words=[self._word(9, 13_000, 13_500)])
 
         # Assert
@@ -905,8 +935,10 @@ class PutFinerTimingsTest(TrackTimingsBaseTest):
         )
 
     def test_put_track_timings_where_word_start_not_before_end_should_400(self):
-        # Arrange / Act
+        # Arrange
         self.authenticate_user(self.staff_user)
+
+        # Act
         response = self._put(words=[self._word(2, 11_500, 11_500)])
 
         # Assert
@@ -928,8 +960,10 @@ class PutFinerTimingsTest(TrackTimingsBaseTest):
         )
 
     def test_put_track_timings_where_word_overlaps_its_neighbour_should_400(self):
-        # Arrange / Act
+        # Arrange
         self.authenticate_user(self.staff_user)
+
+        # Act
         response = self._put(words=[self._word(2, 10_800, 12_000)])
 
         # Assert
@@ -938,8 +972,10 @@ class PutFinerTimingsTest(TrackTimingsBaseTest):
         )
 
     def test_put_track_timings_where_word_leaves_its_ayah_should_400(self):
-        # Arrange / Act (ayah 2:2 runs 10 000–19 500; 500 ms of slack either side)
+        # Arrange (ayah 2:2 runs 10 000–19 500; 500 ms of slack either side)
         self.authenticate_user(self.staff_user)
+
+        # Act
         response = self._put(words=[self._word(1, 9_000, 10_900)])
 
         # Assert
@@ -979,8 +1015,10 @@ class PutFinerTimingsTest(TrackTimingsBaseTest):
         slice_delay.assert_not_called()
 
     def test_put_track_timings_where_sentences_unchanged_should_change_nothing(self):
-        # Arrange / Act
+        # Arrange
         self.authenticate_user(self.staff_user)
+
+        # Act
         response = self._put(sentences=self._sentences())
 
         # Assert
@@ -989,8 +1027,10 @@ class PutFinerTimingsTest(TrackTimingsBaseTest):
         self.assertEqual("waqf_ibtida", RecitationSentenceTiming.objects.get(track=self.track, index=2).repetition_type)
 
     def test_put_track_timings_where_sentences_empty_should_remove_them(self):
-        # Arrange / Act
+        # Arrange
         self.authenticate_user(self.staff_user)
+
+        # Act
         response = self._put(sentences=[])
 
         # Assert
@@ -1146,8 +1186,10 @@ class ReviewTrackTimingsTest(TrackTimingsBaseTest):
         self.assertEqual(0, response.json()["reviewed_count"])
 
     def test_review_track_timings_where_untimed_key_should_400_ayah_not_timed_and_write_nothing(self):
-        # Arrange / Act
+        # Arrange
         self.authenticate_user(self.staff_user)
+
+        # Act
         response = self._post(["2:1", "2:4"], "approved")
 
         # Assert
@@ -1195,8 +1237,10 @@ class ReviewTrackTimingsTest(TrackTimingsBaseTest):
         self.assertEqual(revision, self.client.get(timings_url(self.track.id)).json()["revision"])
 
     def test_review_track_timings_where_301_keys_should_400(self):
-        # Arrange / Act
+        # Arrange
         self.authenticate_user(self.staff_user)
+
+        # Act
         response = self._post([f"2:{n}" for n in range(1, 302)], "approved")
 
         # Assert
@@ -1204,8 +1248,10 @@ class ReviewTrackTimingsTest(TrackTimingsBaseTest):
         self.assertEqual("validation_error", response.json()["error_name"])
 
     def test_review_track_timings_where_empty_keys_should_400(self):
-        # Arrange / Act
+        # Arrange
         self.authenticate_user(self.staff_user)
+
+        # Act
         response = self._post([], "approved")
 
         # Assert
@@ -1213,8 +1259,10 @@ class ReviewTrackTimingsTest(TrackTimingsBaseTest):
         self.assertEqual("validation_error", response.json()["error_name"])
 
     def test_review_track_timings_where_saved_should_record_history_user(self):
-        # Arrange / Act
+        # Arrange
         self.authenticate_user(self.staff_user)
+
+        # Act
         self._post(["2:3"], "flagged")
 
         # Assert

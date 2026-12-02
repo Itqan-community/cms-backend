@@ -58,7 +58,8 @@ class TimingLevelsUploadTest(BaseTestCase):
         return bulk_upload_recitation_ayah_timestamps(asset_id=self.asset.id, files=list(files))
 
     def test_upload_where_file_has_words_and_breath_groups_should_store_all_levels(self):
-        # Arrange / Act
+        # Arrange (setUp)
+        # Act
         stats = self._upload(fixture_file("001.json"))
 
         # Assert
@@ -80,7 +81,8 @@ class TimingLevelsUploadTest(BaseTestCase):
         )
 
     def test_upload_where_reciter_repeats_words_should_keep_order_and_point_to_the_repeated_position(self):
-        # Arrange / Act (2:74: the reciter stops after word 25 and restarts from word 24)
+        # Arrange (2:74: the reciter stops after word 25 and restarts from word 24)
+        # Act
         self._upload(fixture_file("002_ayah_74.json"))
 
         # Assert
@@ -92,7 +94,8 @@ class TimingLevelsUploadTest(BaseTestCase):
         self.assertEqual(("", 26), (words[28].repetition_type, words[28].position))
 
     def test_upload_where_breath_groups_should_number_sentences_in_time_order_and_keep_repetitions(self):
-        # Arrange / Act
+        # Arrange (setUp)
+        # Act
         self._upload(fixture_file("002_ayah_74.json"))
 
         # Assert
@@ -248,7 +251,8 @@ class TimingLevelsUploadTest(BaseTestCase):
         self.assertFalse(RecitationAyahTiming.objects.filter(track=self.fatiha).exists())
 
     def test_upload_where_file_has_no_finer_levels_should_report_zero(self):
-        # Arrange / Act
+        # Arrange (setUp)
+        # Act
         stats = self._upload(payload_file({"surah_id": 1, "ayahs": [{"ayah_number": 1, "start": 1.0, "end": 2.0}]}))
 
         # Assert
