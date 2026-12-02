@@ -852,6 +852,36 @@ class PutFinerTimingsTest(TrackTimingsBaseTest):
         sync.assert_not_called()
         slice_delay.assert_not_called()
 
+    def test_put_track_timings_where_10000_words_should_pass_the_size_limit(self):
+        # Arrange ("close tiny gaps" on Al-Baqarah can change most of its ~6.1k words at once)
+        self.authenticate_user(self.staff_user)
+        words = [self._word(order, order * 10, order * 10 + 5) for order in range(10, 10_010)]
+
+        # Act
+        response = self._put(words=words)
+
+        # Assert (past the schema: refused only because these words don't exist)
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("word_not_found", response.json()["extra"][0]["code"])
+
+    def test_put_track_timings_where_10001_words_or_sentences_should_be_refused_by_the_schema(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        words = [self._word(order, 0, 5) for order in range(1, 10_002)]
+        sentences = [
+            {"start_ayah": 1, "end_ayah": 1, "start_ms": i, "end_ms": i + 1, "text": ""} for i in range(10_001)
+        ]
+
+        for field, body in (("words", {"words": words}), ("sentences", {"sentences": sentences})):
+            with self.subTest(field=field):
+                # Act
+                response = self._put(**body)
+
+                # Assert
+                self.assertEqual(400, response.status_code, response.content)
+                self.assertEqual("validation_error", response.json()["error_name"])
+                self.assertIn(field, str(response.json()["extra"][0]["loc"]))
+
     def test_put_track_timings_where_word_unknown_should_400(self):
         # Arrange / Act
         self.authenticate_user(self.staff_user)
