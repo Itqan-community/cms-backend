@@ -19,7 +19,8 @@ from apps.quran.models import Ayah
 
 logger = logging.getLogger(__name__)
 
-# A saved ayah may end slightly past the measured track length (MP3 duration estimates drift).
+# A saved ayah may end slightly past the measured track length (MP3 duration estimates drift);
+# such an end is stored as the track end, since the slicer refuses anything past it.
 END_AFTER_TRACK_TOLERANCE_MS = 500
 
 
@@ -136,6 +137,7 @@ class RecitationTrackTimingsService:
                 extra={"revision": current},
             )
 
+        ayahs = [self._clamp_to_track_end(track, item) for item in ayahs]
         self._validate(track, rows, ayahs)
 
         by_key = {row.ayah_key: row for row in rows}
@@ -179,6 +181,13 @@ class RecitationTrackTimingsService:
         changed.sort(key=ayah_number)
         logger.info(f"Track timings saved [track_id={track.id}, changed={len(changed)}]")
         return self.read(track), changed
+
+    @staticmethod
+    def _clamp_to_track_end(track: RecitationSurahTrack, item: dict) -> dict:
+        duration = track.duration_ms
+        if duration and duration < item["end_ms"] <= duration + END_AFTER_TRACK_TOLERANCE_MS:
+            return {**item, "end_ms": duration}
+        return item
 
     def _validate(self, track: RecitationSurahTrack, rows: list[RecitationAyahTiming], ayahs: list[dict]) -> None:
         surah_ayahs = QURAN_SURAHS.get(track.surah_number, {}).get("ayahs_count", 0)

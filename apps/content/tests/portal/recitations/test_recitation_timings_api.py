@@ -19,6 +19,7 @@ from apps.content.models import (
     StatusChoice,
 )
 from apps.content.services.admin.asset_recitation_json_file_sync_service import sync_asset_recitations_json_file
+from apps.content.services.admin.recitation_audio_slicing_service import timing_eligibility_reason
 from apps.content.services.admin.recitation_track_timings_service import timings_revision
 from apps.content.tasks import slice_recitation_track_task
 from apps.core.permissions import PermissionChoice
@@ -307,13 +308,28 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
         # Assert
         self._assert_validation(response, "2:4", "end_after_track")
 
-    def test_put_track_timings_where_end_within_tolerance_should_save(self):
-        # Arrange / Act
+    def test_put_track_timings_where_end_within_tolerance_should_clamp_to_track_end(self):
+        # Arrange / Act (the slicer refuses an end past the track, so a tolerated end is stored as the track end)
         self.authenticate_user(self.staff_user)
         response = self._put([{"ayah_key": "2:4", "start_ms": 50_000, "end_ms": 60_500}])
 
         # Assert
         self.assertEqual(200, response.status_code, response.content)
+        created = RecitationAyahTiming.objects.get(track=self.track, ayah_key="2:4")
+        self.assertEqual((60_000, 10_000), (created.end_ms, created.duration_ms))
+        self.assertIsNone(
+            timing_eligibility_reason(
+                created.ayah_key, created.start_ms, created.end_ms, self.track.surah_number, self.track.duration_ms
+            )
+        )
+
+    def test_put_track_timings_where_start_inside_tolerance_should_400(self):
+        # Arrange / Act (clamping the end to 60 000 leaves nothing after the start)
+        self.authenticate_user(self.staff_user)
+        response = self._put([{"ayah_key": "2:4", "start_ms": 60_100, "end_ms": 60_400}])
+
+        # Assert
+        self._assert_validation(response, "2:4", "start_not_before_end")
 
     def test_put_track_timings_where_ayah_key_not_canonical_should_400(self):
         for key in ("2:01", "2:\u0663", "2:\u00b2", "2:+1", " 2:1", "2:-1", "02:1", "2:1 ", "2:0"):
