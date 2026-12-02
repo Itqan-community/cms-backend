@@ -324,6 +324,8 @@ class TimingLevelsUploadTest(BaseTestCase):
         for ayah in payload["ayahs"]:
             for word in ayah.get("words", []):
                 word["end"] = round(word["end"] - 0.001, 3)
+        for group in payload.get("breath_groups", []):
+            group["end_time"] = round(group["end_time"] - 0.001, 3)
         return payload_file(payload, name="001.json")
 
     def test_upload_where_file_has_words_but_no_breath_groups_should_replace_words_and_keep_sentences(self):
@@ -349,6 +351,7 @@ class TimingLevelsUploadTest(BaseTestCase):
         self.assertEqual((0, 7), (stats["words_total"], stats["sentences_total"]))
         self.assertEqual(29, RecitationWordTiming.objects.filter(track=self.fatiha).count())
         self.assertEqual(7, RecitationSentenceTiming.objects.filter(track=self.fatiha).count())
+        self.assertEqual(12_071, RecitationSentenceTiming.objects.get(track=self.fatiha, index=1).end_ms)
 
     def test_upload_where_file_sends_empty_word_and_breath_group_arrays_should_clear_both_levels(self):
         # Arrange (an explicit empty level replaces the stored one; an omitted level keeps it)
