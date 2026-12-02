@@ -67,7 +67,7 @@ class SentenceRow:
 class ParsedTimingFile:
     surah_number: int
     ayahs: list[AyahRow]
-    # None when the file has no such level (as opposed to an empty one).
+    # None when the file has no usable rows for that level; the stored rows are then kept.
     words: list[WordRow] | None
     sentences: list[SentenceRow] | None
     # Finer rows left out because a time was missing, not a number, or negative.
@@ -209,7 +209,7 @@ def _parse_json_bytes(data: bytes) -> ParsedTimingFile:
                 confidence=_optional_float(item.get("similarity")),
             )
         )
-        # A "words" array, even an empty one, is the file's word level for the track.
+        # The ayahs' "words" arrays together make up the file's word level for the track.
         if isinstance(item.get("words"), list):
             ayah_words, skipped = _parse_words(surah_number, ayah_number, item["words"])
             words = words if words is not None else []
@@ -218,11 +218,11 @@ def _parse_json_bytes(data: bytes) -> ParsedTimingFile:
 
     groups = payload.get("breath_groups")
     sentences, sentences_skipped = _parse_sentences(groups) if isinstance(groups, list) else (None, 0)
-    # A level whose every row was unusable is treated as absent: the stored rows (no history)
-    # are kept rather than wiped by a file that had nothing to put in their place.
-    if words == [] and words_skipped:
+    # A level with no usable rows (empty, or every row unusable) is treated as absent: the stored
+    # rows (no history) are kept rather than wiped by a file with nothing to put in their place.
+    if words == []:
         words = None
-    if sentences == [] and sentences_skipped:
+    if sentences == []:
         sentences = None
     return ParsedTimingFile(
         surah_number=surah_number,
