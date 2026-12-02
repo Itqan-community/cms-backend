@@ -214,6 +214,32 @@ class TimingLevelsUploadTest(BaseTestCase):
         sentence = RecitationSentenceTiming.objects.get(track=self.fatiha)
         self.assertEqual((1, 1_000, 3_000), (sentence.index, sentence.start_ms, sentence.end_ms))
 
+    def test_upload_where_a_time_overflows_should_skip_that_row_only(self):
+        # Arrange ("1e309" parses to infinity, which has no millisecond value)
+        payload = {
+            "surah_id": 1,
+            "ayahs": [
+                {
+                    "ayah_number": 1,
+                    "start": 0.0,
+                    "end": 3.0,
+                    "words": [{"word": "a", "start": "1e309", "end": 0.5}, {"word": "b", "start": 0.6, "end": 1.0}],
+                }
+            ],
+            "breath_groups": [{"start_time": 0, "end_time": "1e309", "text": "x", "ayah_numbers": [1]}],
+        }
+
+        # Act
+        stats = self._upload(payload_file(payload))
+
+        # Assert
+        self.assertEqual([], stats["file_errors"])
+        self.assertEqual(
+            (1, 1, 0, 1),
+            (stats["words_total"], stats["words_skipped"], stats["sentences_total"], stats["sentences_skipped"]),
+        )
+        self.assertTrue(RecitationAyahTiming.objects.filter(track=self.fatiha, ayah_key="1:1").exists())
+
     def test_upload_where_breath_group_spans_two_ayahs_should_keep_both_ends(self):
         # Arrange (the real files have 44 of these)
         payload = {
