@@ -194,3 +194,43 @@ class RecitationTimingCoverageAPITest(BaseTestCase):
     @staticmethod
     def _coverage(row: dict) -> tuple[str, int, int]:
         return row["timing_status"], row["timed_ayahs_count"], row["ayahs_count"]
+
+    def test_list_tracks_where_some_approved_should_return_reviewed_count(self):
+        # Arrange
+        self._authenticate()
+        asset = self._recitation("Reviewed")
+        track = self._track(asset, 108, KAWTHAR_AYAHS)
+        self._track(asset, 1, 2)
+        RecitationAyahTiming.objects.filter(track=track, ayah_key__in=["108:1", "108:2"]).update(
+            review_status="approved"
+        )
+        RecitationAyahTiming.objects.filter(track=track, ayah_key="108:3").update(review_status="flagged")
+
+        # Act
+        response = self.client.get(f"/portal/recitations/{asset.slug}/recitation-tracks/")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        by_surah = {row["surah_number"]: row for row in response.json()["results"]}
+        self.assertEqual(2, by_surah[108]["reviewed_ayahs_count"])
+        self.assertEqual(0, by_surah[1]["reviewed_ayahs_count"])
+
+    def test_list_tracks_where_more_tracks_should_not_add_queries(self):
+        # Arrange
+        self._authenticate()
+        asset = self._recitation("Many tracks")
+        self._track(asset, 1, 2)
+        url = f"/portal/recitations/{asset.slug}/recitation-tracks/"
+        self.client.get(url)
+        with CaptureQueriesContext(connection) as baseline:
+            self.client.get(url)
+        self._track(asset, 108, KAWTHAR_AYAHS)
+        self._track(asset, 2, 4)
+
+        # Act
+        with CaptureQueriesContext(connection) as grown:
+            response = self.client.get(url)
+
+        # Assert
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(len(baseline.captured_queries), len(grown.captured_queries))
