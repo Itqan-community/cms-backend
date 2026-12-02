@@ -40,4 +40,6 @@ The Quranic CMS API is a REST API for Quranic recitation data — reciters, reci
 
 **Sample Data** — Ready-made developer samples for one ayah: Quran text with uthmani script, tafsir, translation, and a playable recitation with ayah timings. Start with [Get Joined Ayah](/docs/reference/api/apps-content-api-public-samples-get-joined-ayah).
 
+**Issue Reports** — Let your users report a mistake in an asset; the report reaches its publisher. Start with [Create Issue Report](/docs/reference/api/apps-content-api-public-issue-reports-create-public-issue-report) and the [Reporting Issues guide](/docs/guides/issue-reports).
+
 **Authentication** — Token issuance and revocation for authenticated operations. See the [Authentication guide](/docs/getting-started/authentication).
