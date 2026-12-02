@@ -1,6 +1,6 @@
 from unittest.mock import patch
 
-from django.db import connection
+from django.db import IntegrityError, connection, transaction
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from model_bakery import baker
@@ -13,7 +13,9 @@ from apps.content.models import (
     Qiraah,
     RecitationAyahTiming,
     RecitationQuality,
+    RecitationSentenceTiming,
     RecitationSurahTrack,
+    RecitationWordTiming,
     Reciter,
     Riwayah,
     StatusChoice,
@@ -84,6 +86,77 @@ class RecitationAyahTimingReviewFieldsTest(TrackTimingsBaseTest):
         self.assertEqual("unreviewed", timing.review_status)
         self.assertIsNone(timing.reviewed_by)
         self.assertIsNone(timing.reviewed_at)
+
+
+class RecitationWordAndSentenceTimingModelTest(TrackTimingsBaseTest):
+    def test_recitation_ayah_timing_where_created_should_have_no_confidence(self):
+        # Arrange / Act
+        timing = self.timings[1]
+        timing.refresh_from_db()
+
+        # Assert
+        self.assertIsNone(timing.confidence)
+
+    def test_recitation_word_timing_where_created_should_store_order_position_and_repetition(self):
+        # Arrange / Act
+        word = RecitationWordTiming.objects.create(
+            track=self.track,
+            ayah_key="2:1",
+            order=2,
+            position=1,
+            text="الٓمٓ",
+            start_ms=1_200,
+            end_ms=1_900,
+            confidence=0.9,
+            repetition_type="waqf_ibtida",
+        )
+
+        # Assert
+        word.refresh_from_db()
+        self.assertEqual(
+            ("2:1", 2, 1, 1_200, 1_900, 0.9, "waqf_ibtida"),
+            (
+                word.ayah_key,
+                word.order,
+                word.position,
+                word.start_ms,
+                word.end_ms,
+                word.confidence,
+                word.repetition_type,
+            ),
+        )
+        self.assertEqual([word], list(self.track.word_timings.all()))
+
+    def test_recitation_word_timing_where_order_repeats_in_ayah_should_fail(self):
+        # Arrange
+        RecitationWordTiming.objects.create(track=self.track, ayah_key="2:1", order=1, start_ms=0, end_ms=10)
+
+        # Act / Assert
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            RecitationWordTiming.objects.create(track=self.track, ayah_key="2:1", order=1, start_ms=20, end_ms=30)
+
+    def test_recitation_sentence_timing_where_created_should_default_to_not_repeated(self):
+        # Arrange / Act
+        sentence = RecitationSentenceTiming.objects.create(
+            track=self.track, index=1, start_ayah=1, end_ayah=2, text="…", start_ms=0, end_ms=19_500
+        )
+
+        # Assert
+        sentence.refresh_from_db()
+        self.assertEqual(("", None), (sentence.repetition_type, sentence.confidence))
+        self.assertEqual([sentence], list(self.track.sentence_timings.all()))
+
+    def test_recitation_sentence_timing_where_index_repeats_should_fail(self):
+        # Arrange
+        RecitationSentenceTiming.objects.create(
+            track=self.track, index=1, start_ayah=1, end_ayah=1, start_ms=0, end_ms=10
+        )
+
+        # Act / Assert
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            RecitationSentenceTiming.objects.create(
+                track=self.track, index=1, start_ayah=2, end_ayah=2, start_ms=20, end_ms=30
+            )
 
 
 def timings_url(track_id: int) -> str:
