@@ -492,6 +492,32 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
         # Assert
         self._assert_validation(response, "2:3", "overlap")
 
+    def test_put_track_timings_where_overlap_and_another_row_error_should_report_both(self):
+        # Arrange: ayah 2 moves into ayah 1, and ayah 3 is sent zero-length
+        self.authenticate_user(self.staff_user)
+        rows = self._rows(a_2=(9_000, 19_500), a_3=(25_000, 25_000))
+
+        # Act
+        response = self._put(rows)
+
+        # Assert
+        self._assert_validation(response, "2:2", "overlap")
+        self._assert_validation(response, "2:3", "start_not_before_end")
+
+    def test_put_track_timings_where_changed_ayah_lies_inside_an_earlier_non_adjacent_ayah_should_400(self):
+        # Arrange: stored 2:1 runs over 2:2 (an old overlap, left alone); 2:3 moves inside 2:1
+        self.authenticate_user(self.staff_user)
+        RecitationAyahTiming.objects.filter(pk=self.timings[1].pk).update(end_ms=15_000)
+        RecitationAyahTiming.objects.filter(pk=self.timings[2].pk).update(start_ms=5_000, end_ms=6_000)
+        revision = timings_revision(RecitationAyahTiming.objects.filter(track=self.track))
+
+        # Act
+        response = self._put([{"ayah_key": "2:3", "start_ms": 7_000, "end_ms": 8_000}], revision=revision)
+
+        # Assert
+        self._assert_validation(response, "2:3", "overlap")
+        self.assertNotIn({"ayah_key": "2:2", "code": "overlap"}, response.json()["extra"])
+
     def test_put_track_timings_where_ayah_not_in_surah_should_400(self):
         # Arrange
         self.authenticate_user(self.staff_user)
