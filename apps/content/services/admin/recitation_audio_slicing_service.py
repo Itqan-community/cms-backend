@@ -5,19 +5,17 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from django.conf import settings
+from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 
-from apps.content.models import RecitationSurahTrack
+from apps.content.models import RecitationAyahTiming, RecitationSurahTrack
 from apps.core.ninja_utils.errors import ItqanError
-
-if TYPE_CHECKING:
-    from apps.content.models import RecitationAyahTiming
 
 logger = logging.getLogger(__name__)
 
@@ -177,31 +175,43 @@ class RecitationAudioSlicingService:
                 output_path = temp_dir / f"{track.surah_number:03}_{ayah_number:03}.mp3"
                 self._run_ffmpeg(source_path, output_path, timing.start_ms, timing.end_ms, audio_params)
                 file_size = output_path.stat().st_size
-                try:
-                    with open(output_path, "rb") as f:
-                        s3.put_object(
-                            Bucket=settings.CLOUDFLARE_R2_BUCKET,
-                            Key=self._to_r2_key(key),
-                            Body=f,
-                            ContentType="audio/mpeg",
-                        )
-                except (ClientError, BotoCoreError) as exc:
-                    logger.warning("Failed to store sliced ayah audio for track %s", track.id, exc_info=True)
-                    raise ItqanError(
-                        error_name="storage_error",
-                        message=_("Failed to store sliced ayah audio for track {track_id}.").format(track_id=track.id),
-                        status_code=503,
-                    ) from exc
+                # Publish only if the timing is still what this job cut. The row stays locked
+                # through the upload, so a save editing it waits until the slice is stored and
+                # its own (later) job overwrites it; a save that landed first makes this job skip.
+                with transaction.atomic():
+                    current = (
+                        RecitationAyahTiming.objects.select_for_update()
+                        .filter(pk=timing.pk)
+                        .values_list("start_ms", "end_ms")
+                        .first()
+                    )
+                    if current != (timing.start_ms, timing.end_ms):
+                        logger.info(f"Skipped a stale ayah slice [track_id={track.id}, ayah_key={timing.ayah_key}]")
+                        continue
+                    try:
+                        with open(output_path, "rb") as f:
+                            s3.put_object(
+                                Bucket=settings.CLOUDFLARE_R2_BUCKET,
+                                Key=self._to_r2_key(key),
+                                Body=f,
+                                ContentType="audio/mpeg",
+                            )
+                    except (ClientError, BotoCoreError) as exc:
+                        logger.warning("Failed to store sliced ayah audio for track %s", track.id, exc_info=True)
+                        raise ItqanError(
+                            error_name="storage_error",
+                            message=_("Failed to store sliced ayah audio for track {track_id}.").format(
+                                track_id=track.id
+                            ),
+                            status_code=503,
+                        ) from exc
 
-                # Persist the sliced file reference on the timing row.
-                # update_or_create is safe here: the timing row already exists (created by
-                # the timings-upload step); re-running the slicer overwrites in place and
-                # converges to the full set without accumulating duplicates.
-                # size_bytes comes from the actual on-disk file, not from an approximation.
-
-                timing.audio_file = key
-                timing.size_bytes = file_size
-                timing.save(update_fields=["audio_file", "size_bytes"])
+                    # Persist the sliced file reference on the timing row (it already exists;
+                    # re-running the slicer overwrites in place). size_bytes comes from the
+                    # actual on-disk file, not from an approximation.
+                    timing.audio_file = key
+                    timing.size_bytes = file_size
+                    timing.save(update_fields=["audio_file", "size_bytes"])
                 keys.append(key)
         finally:
             shutil.rmtree(temp_dir, ignore_errors=True)
