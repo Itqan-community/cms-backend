@@ -121,6 +121,13 @@ msgstr "معرّف الأصل {asset_id} لا يطابق معرّف الأصل �
 msgid "One or more timing files could not be processed."
 msgstr "تعذر معالجة ملف توقيت واحد أو أكثر."
 
+msgid "An API key is required to report an issue."
+msgstr "يلزم مفتاح API للإبلاغ عن مشكلة."
+
+#, python-brace-format
+msgid "Asset {asset} not found."
+msgstr "لم يُعثر على الأصل {asset}."
+
 #, python-brace-format
 msgid "Asset with id {id} not found."
 msgstr "لم يتم العثور على المورد ذو المعرف {id}."
@@ -705,6 +712,9 @@ msgstr "الحرف «{glyph}»"
 #, python-brace-format
 msgid "Asset with ID {asset_id} not found."
 msgstr "المورد ذو المعرف {asset_id} غير موجود."
+
+msgid "Enter a valid contact email address."
+msgstr "أدخل بريدًا إلكترونيًا صحيحًا للتواصل."
 
 #, python-brace-format
 msgid "Issue report with ID {report_id} not found."
