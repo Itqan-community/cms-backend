@@ -395,8 +395,13 @@ class RecitationTrackTimingsService:
             errors.append({"ayah_key": item["ayah_key"], "code": code, "level": "word", "order": item["order"]})
 
         valid: dict[tuple[str, int], tuple[int, int]] = {}
+        seen: set[tuple[str, int]] = set()
         for item in words:
             key = (item["ayah_key"], item["order"])
+            if key in seen:
+                error(item, "duplicate_word")
+                continue
+            seen.add(key)
             if key not in word_objects:
                 error(item, "word_not_found")
             elif item["start_ms"] >= item["end_ms"]:
