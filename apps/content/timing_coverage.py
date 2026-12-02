@@ -43,6 +43,20 @@ def track_timed_ayahs_expression() -> Least:
     )
 
 
+def track_reviewed_ayahs_expression() -> Coalesce:
+    """Approved ayah timings of a track row (the timing editor's review progress)."""
+    approved = (
+        RecitationAyahTiming.objects.filter(
+            track=OuterRef("pk"), review_status=RecitationAyahTiming.ReviewStatus.APPROVED
+        )
+        .order_by()
+        .values("track")
+        .annotate(n=Count("id"))
+        .values("n")
+    )
+    return Coalesce(Subquery(approved, output_field=IntegerField()), Value(0))
+
+
 def with_track_timing_coverage(tracks):
     """Annotate tracks with `ayahs_count` and `timed_ayahs_count`."""
     return tracks.annotate(ayahs_count=surah_ayahs_count_expression(), timed_ayahs_count=track_timed_ayahs_expression())
