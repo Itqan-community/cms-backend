@@ -399,6 +399,9 @@ msgstr "لم يُعثر على مقطع التلاوة ذي المعرّف {id}.
 msgid "Someone else saved this surah's timings. Reload to see them."
 msgstr "حفظ شخص آخر تزمين هذه السورة. أعد التحميل لرؤيته."
 
+msgid "This track's length is unknown, so its timings can't be saved. Re-upload the audio file."
+msgstr "مدة هذا المقطع غير معروفة، لذا لا يمكن حفظ تزمينه. أعد رفع الملف الصوتي."
+
 msgid "Some ayah timings are not valid."
 msgstr "بعض تزمينات الآيات غير صالحة."
 

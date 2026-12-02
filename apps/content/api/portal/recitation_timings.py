@@ -91,7 +91,8 @@ class TimingsConflictExtra(Schema):
     "recitation-tracks/{int:track_id}/timings/",
     response={
         200: TrackTimingsSaveOut,
-        400: NinjaErrorResponse[Literal["validation_error"], list[TimingValidationErrorItem]],
+        400: NinjaErrorResponse[Literal["validation_error"], list[TimingValidationErrorItem]]
+        | NinjaErrorResponse[Literal["track_duration_unknown"]],
         401: NinjaErrorResponse[Literal["authentication_error"]],
         403: NinjaErrorResponse[Literal["permission_denied"]],
         404: NinjaErrorResponse[Literal["track_not_found"]],
