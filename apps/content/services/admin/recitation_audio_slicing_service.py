@@ -108,8 +108,11 @@ class RecitationAudioSlicingService:
         """
         return f"uploads/assets/{asset_id}/recitations/{quality_id}/{surah_number:03}/ayah_{ayah_number:03}.mp3"
 
-    def slice_track(self, track_id: int) -> dict[str, Any]:
-        """Slice every ayah of one track; returns track/asset ids, sliced count and generated keys."""
+    def slice_track(self, track_id: int, ayah_keys: list[str] | None = None) -> dict[str, Any]:
+        """Slice the ayahs of one track (all of them, or only ``ayah_keys``).
+
+        Returns track/asset ids, sliced count and generated keys.
+        """
         try:
             track = RecitationSurahTrack.objects.get(pk=track_id)
         except RecitationSurahTrack.DoesNotExist as exc:
@@ -124,6 +127,11 @@ class RecitationAudioSlicingService:
             return {"track_id": track.id, "asset_id": track.asset_id, "sliced": 0, "keys": []}
 
         self._validate_timings(track, timings)
+        if ayah_keys is not None:
+            wanted = set(ayah_keys)
+            timings = [timing for timing in timings if timing.ayah_key in wanted]
+            if not timings:
+                return {"track_id": track.id, "asset_id": track.asset_id, "sliced": 0, "keys": []}
 
         s3 = self._get_s3_client()
         keys: list[str] = []

@@ -149,6 +149,31 @@ class TestRecitationAudioSlicingService(BaseTestCase):
         body = s3.get_object(Bucket=self.bucket_name, Key=f"media/{expected_keys[0]}")["Body"].read()
         self.assertEqual(b"slice-bytes", body)
 
+    def test_slice_track_where_ayah_keys_given_should_slice_only_those(self):
+        # Arrange
+        self._upload_source_audio()
+        self._add_timing("1:1", start_ms=0, end_ms=1000)
+        self._add_timing("1:2", start_ms=1000, end_ms=2000)
+        self._add_timing("1:3", start_ms=2000, end_ms=3000)
+
+        # Act
+        with patch("subprocess.run", side_effect=self._fake_ffmpeg(b"x")) as mock_run:
+            result = self.service.slice_track(self.track.id, ayah_keys=["1:2"])
+
+        # Assert - one ffmpeg run, one object, only ayah 2 updated
+        self.assertEqual(1, mock_run.call_count)
+        self.assertEqual(1, result["sliced"])
+        self.assertEqual(
+            [f"uploads/assets/{self.asset.id}/recitations/{self.default_quality.id}/001/ayah_002.mp3"], result["keys"]
+        )
+        sliced = set(
+            RecitationAyahTiming.objects.filter(track=self.track)
+            .exclude(audio_file="")
+            .exclude(audio_file=None)
+            .values_list("ayah_key", flat=True)
+        )
+        self.assertEqual({"1:2"}, sliced)
+
     def test_slice_track_where_timings_have_millisecond_precision_should_pass_ss_and_to_in_seconds(self):
         # Arrange
         self._upload_source_audio()
