@@ -172,6 +172,81 @@ class TimingLevelsUploadTest(BaseTestCase):
         word = RecitationWordTiming.objects.get(track=self.fatiha, ayah_key="1:1", order=2)
         self.assertEqual((1_900, 1_600, None), (word.start_ms, word.end_ms, word.confidence))
 
+    def test_upload_where_finer_rows_have_unusable_times_should_skip_and_count_them(self):
+        # Arrange (negative or missing times can't be stored; the ayah and the good rows still are)
+        payload = {
+            "surah_id": 1,
+            "ayahs": [
+                {
+                    "ayah_number": 1,
+                    "start": 0.0,
+                    "end": 3.0,
+                    "words": [
+                        {"word": "a", "start": -0.02, "end": 0.5},
+                        {"word": "b", "start": 0.6},
+                        {"word": "c", "start": 0.7, "end": "soon"},
+                        {"word": "d", "start": 0.9, "end": 1.4},
+                    ],
+                }
+            ],
+            "breath_groups": [
+                {"start_time": -1, "end_time": 1.0, "text": "x", "ayah_numbers": [1]},
+                {"end_time": 2.0, "text": "y", "ayah_numbers": [1]},
+                {"start_time": 1.0, "end_time": 3.0, "text": "z", "ayah_numbers": [1]},
+            ],
+        }
+
+        # Act
+        stats = self._upload(payload_file(payload))
+
+        # Assert
+        self.assertEqual([], stats["file_errors"])
+        self.assertEqual(
+            (1, 3, 1, 2),
+            (stats["words_total"], stats["words_skipped"], stats["sentences_total"], stats["sentences_skipped"]),
+        )
+        self.assertTrue(RecitationAyahTiming.objects.filter(track=self.fatiha, ayah_key="1:1").exists())
+        word = RecitationWordTiming.objects.get(track=self.fatiha)
+        self.assertEqual((4, 4), (word.order, word.position))
+        sentence = RecitationSentenceTiming.objects.get(track=self.fatiha)
+        self.assertEqual((1, 1_000, 3_000), (sentence.index, sentence.start_ms, sentence.end_ms))
+
+    def test_upload_where_breath_group_spans_two_ayahs_should_keep_both_ends(self):
+        # Arrange (the real files have 44 of these)
+        payload = {
+            "surah_id": 1,
+            "ayahs": [{"ayah_number": 3, "start": 0.0, "end": 2.0}, {"ayah_number": 4, "start": 2.0, "end": 4.0}],
+            "breath_groups": [{"start_time": 0.0, "end_time": 4.0, "text": "x", "ayah_numbers": [4, 3]}],
+        }
+
+        # Act
+        self._upload(payload_file(payload))
+
+        # Assert
+        sentence = RecitationSentenceTiming.objects.get(track=self.fatiha)
+        self.assertEqual((3, 4), (sentence.start_ayah, sentence.end_ayah))
+
+    def test_upload_where_a_later_file_fails_should_report_nothing_saved(self):
+        # Arrange (everything runs in one transaction: a failure rolls back the earlier files too)
+        broken = payload_file(
+            {
+                "surah_id": 2,
+                "ayahs": [{"ayah_number": 1, "start": 0, "end": 1}, {"ayah_number": 1, "start": 1, "end": 2}],
+            },
+            name="002.json",
+        )
+
+        # Act
+        stats = self._upload(fixture_file("001.json"), broken)
+
+        # Assert
+        self.assertNotEqual([], stats["file_errors"])
+        self.assertEqual(
+            (0, 0, 0, 0),
+            (stats["created_total"], stats["updated_total"], stats["words_total"], stats["sentences_total"]),
+        )
+        self.assertFalse(RecitationAyahTiming.objects.filter(track=self.fatiha).exists())
+
     def test_upload_where_file_has_no_finer_levels_should_report_zero(self):
         # Arrange / Act
         stats = self._upload(payload_file({"surah_id": 1, "ayahs": [{"ayah_number": 1, "start": 1.0, "end": 2.0}]}))

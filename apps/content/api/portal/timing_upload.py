@@ -37,6 +37,8 @@ class TimingUploadOut(Schema):
     skipped_total: int
     words_total: int = Field(0, description="Word timings stored (files with words replace the track's)")
     sentences_total: int = Field(0, description="Sentence (breath group) timings stored")
+    words_skipped: int = Field(0, description="Word timings left out: a missing, non-numeric or negative time")
+    sentences_skipped: int = Field(0, description="Sentence timings left out: no ayah, or an unusable time")
     missing_tracks: list[int]
     file_errors: list[str]
     synced_file_url: str | None
@@ -88,6 +90,8 @@ def upload_timing(
         skipped_total=stats["skipped_total"],
         words_total=stats["words_total"],
         sentences_total=stats["sentences_total"],
+        words_skipped=stats["words_skipped"],
+        sentences_skipped=stats["sentences_skipped"],
         missing_tracks=stats["missing_tracks"],
         file_errors=stats["file_errors"],
         synced_file_url=synced_file_url,
