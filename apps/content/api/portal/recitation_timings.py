@@ -93,6 +93,8 @@ def get_track_timings(request: Request, track_id: int):
 
 # The timing columns are 32-bit integers (PositiveIntegerField).
 MAX_TIMING_MS = 2_147_483_647
+# Words or sentences per save: Al-Baqarah has ~6.1k words, and closing tiny gaps can move most of them.
+MAX_FINER_ROWS = 10_000
 
 
 class TrackTimingIn(Schema):
@@ -120,11 +122,11 @@ class TrackTimingsIn(Schema):
     revision: str
     ayahs: list[TrackTimingIn] = Field(..., max_length=300)
     words: list[TrackTimingWordIn] = Field(
-        default_factory=list, max_length=2_000, description="Changed word timings; each word must exist"
+        default_factory=list, max_length=MAX_FINER_ROWS, description="Changed word timings; each word must exist"
     )
     sentences: list[TrackTimingSentenceIn] | None = Field(
         None,
-        max_length=2_000,
+        max_length=MAX_FINER_ROWS,
         description="When given, the full sentence list replacing the track's (renumbered 1..n in time order)",
     )
 
@@ -199,7 +201,7 @@ def save_track_timings(request: Request, track_id: int, data: TrackTimingsIn):
 
     A 400 `validation_error` comes in two shapes. Timings that parse but break the rules carry
     `extra=[{ayah_key, code, level?, order?, index?}]`. A body that does not match the schema (a missing field, a
-    negative or out-of-range number, more than 300 ayahs) is refused before that, with the
+    negative or out-of-range number, more than 300 ayahs or 10,000 words or sentences) is refused before that, with the
     project-wide shape: `extra` is the list of schema errors (`type`, `loc`, `msg`).
     """
     service = RecitationTrackTimingsService()
