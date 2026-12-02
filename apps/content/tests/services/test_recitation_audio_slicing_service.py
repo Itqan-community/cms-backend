@@ -174,6 +174,31 @@ class TestRecitationAudioSlicingService(BaseTestCase):
         )
         self.assertEqual({"1:2"}, sliced)
 
+    def test_slice_track_where_a_save_moves_an_ayah_mid_job_should_not_upload_the_stale_slice(self):
+        # Arrange (a newer save's own job slices the new times; this older one must not
+        # overwrite them with audio cut from the times it read)
+        self._upload_source_audio()
+        self._add_timing("1:1", start_ms=0, end_ms=1000)
+        moved = self._add_timing("1:2", start_ms=1000, end_ms=2000)
+        encode = self._fake_ffmpeg(b"x")
+
+        def encode_while_a_save_lands(cmd, **kwargs):
+            if str(cmd[-1]).endswith("001_002.mp3"):
+                RecitationAyahTiming.objects.filter(pk=moved.pk).update(start_ms=1_100)
+            return encode(cmd, **kwargs)
+
+        # Act
+        with patch("subprocess.run", side_effect=encode_while_a_save_lands):
+            result = self.service.slice_track(self.track.id)
+
+        # Assert
+        stale_key = f"uploads/assets/{self.asset.id}/recitations/{self.default_quality.id}/001/ayah_002.mp3"
+        self.assertEqual(1, result["sliced"])
+        self.assertNotIn(stale_key, result["keys"])
+        self.assertNotIn(f"media/{stale_key}", self._bucket_keys())
+        moved.refresh_from_db()
+        self.assertFalse(moved.audio_file)
+
     def test_slice_track_where_timings_have_millisecond_precision_should_pass_ss_and_to_in_seconds(self):
         # Arrange
         self._upload_source_audio()
