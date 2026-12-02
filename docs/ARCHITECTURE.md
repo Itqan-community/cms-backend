@@ -1148,6 +1148,25 @@ per-row signals, since a full recitation has ~6,200 of them; sliced ayah MP3s ar
 `delete_storage_files_task` after commit. The quality's recitations JSON is then re-synced
 (tracks with empty `ayahs_timings`) and the public recitation caches are cleared.
 
+**Timing editor and review (portal).** The portal timestamp editor works on one track at a
+time through `apps/content/api/portal/recitation_timings.py`:
+`GET /portal/recitation-tracks/{id}/timings/` (`portal_read_recitation`) lists every ayah of the
+track's surah with its Uthmani text (`apps.quran.Ayah`), its timing (null when untimed), its review
+state and a `revision` (sha1 of the ordered `ayah_key:start_ms:end_ms` rows; review changes keep
+it). `PUT` on the same path (`portal_upload_timing`) upserts the listed ayahs after checking the
+revision (409 `timings_conflict` carries the current one) and validating each row
+(`ayah_not_in_surah`, `duplicate_ayah`, `start_not_before_end`, `end_after_track` with 500 ms
+tolerance, `overlap` against the stored rows), all as one 400 `validation_error` whose `extra`
+lists `{ayah_key, code}`. It locks the track row, writes history with the caller as
+`history_user`, and after commit re-syncs the quality's recitations JSON, clears the quality's
+public caches and queues `slice_recitation_track_task(track_id, ayah_keys=changed)` so only the
+changed ayahs are re-sliced. `RecitationAyahTiming.review_status` (`unreviewed` / `approved` /
+`flagged`, with `reviewed_by` and `reviewed_at`) is set by
+`POST /portal/recitation-tracks/{id}/timings/review/` (at most 300 timed ayahs per call;
+untimed ones are rejected with `ayah_not_timed`). Review state is portal-only: it is not published
+and does not gate anything. A saved change sends an approved ayah back to `unreviewed`; a flagged
+one stays flagged. The track list returns `reviewed_ayahs_count` (approved ayahs) per track.
+
 **Ayah-timing coverage (portal).** The portal recitation list, quality list and track list
 return `ayahs_count`, `timed_ayahs_count` and `timing_status` (`none` / `partial` / `full`)
 per row, built in SQL by `apps/content/timing_coverage.py`. Coverage is counted in ayahs:
