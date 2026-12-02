@@ -73,7 +73,7 @@ class RecitationTimingLevelAPITest(BaseTestCase):
         self.assertIsNone(timing_level(None))
 
     def test_timing_level_where_finer_timings_present_should_return_the_finest(self):
-        # Arrange / Act / Assert
+        # Act / Assert
         self.assertEqual("sentence", timing_level(True, has_sentence_timings=True))
         self.assertEqual("word", timing_level(True, has_sentence_timings=True, has_word_timings=True))
         self.assertEqual("word", timing_level(True, has_word_timings=True))
