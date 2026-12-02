@@ -320,9 +320,10 @@ class TimingLevelsUploadTest(BaseTestCase):
         else:
             for ayah in payload["ayahs"]:
                 ayah.pop("words")
+        # Tell the re-uploaded rows apart from the stored ones.
         for ayah in payload["ayahs"]:
             for word in ayah.get("words", []):
-                word["end"] = round(word["end"] - 0.001, 3)  # tell the re-uploaded words apart
+                word["end"] = round(word["end"] - 0.001, 3)
         return payload_file(payload, name="001.json")
 
     def test_upload_where_file_has_words_but_no_breath_groups_should_replace_words_and_keep_sentences(self):
@@ -346,6 +347,39 @@ class TimingLevelsUploadTest(BaseTestCase):
 
         # Assert
         self.assertEqual((0, 7), (stats["words_total"], stats["sentences_total"]))
+        self.assertEqual(29, RecitationWordTiming.objects.filter(track=self.fatiha).count())
+        self.assertEqual(7, RecitationSentenceTiming.objects.filter(track=self.fatiha).count())
+
+    def test_upload_where_file_sends_empty_word_and_breath_group_arrays_should_clear_both_levels(self):
+        # Arrange (an explicit empty level replaces the stored one; an omitted level keeps it)
+        self._upload(fixture_file("001.json"))
+        payload = json.loads((FIXTURES / "001.json").read_bytes())
+        for ayah in payload["ayahs"]:
+            ayah["words"] = []
+        payload["breath_groups"] = []
+
+        # Act
+        stats = self._upload(payload_file(payload, name="001.json"))
+
+        # Assert
+        self.assertEqual([], stats["file_errors"])
+        self.assertFalse(RecitationWordTiming.objects.filter(track=self.fatiha).exists())
+        self.assertFalse(RecitationSentenceTiming.objects.filter(track=self.fatiha).exists())
+
+    def test_upload_where_every_word_time_is_unusable_should_keep_the_stored_words(self):
+        # Arrange (the word table has no history: a file with nothing usable must not wipe it)
+        self._upload(fixture_file("001.json"))
+        payload = json.loads((FIXTURES / "001.json").read_bytes())
+        for ayah in payload["ayahs"]:
+            for word in ayah["words"]:
+                word["start"] = -1
+        payload.pop("breath_groups")
+
+        # Act
+        stats = self._upload(payload_file(payload, name="001.json"))
+
+        # Assert
+        self.assertEqual((0, 29), (stats["words_total"], stats["words_skipped"]))
         self.assertEqual(29, RecitationWordTiming.objects.filter(track=self.fatiha).count())
         self.assertEqual(7, RecitationSentenceTiming.objects.filter(track=self.fatiha).count())
 
