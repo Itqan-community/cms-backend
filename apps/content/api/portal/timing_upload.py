@@ -2,7 +2,7 @@ from typing import Literal
 
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
-from ninja import File, Form, Schema, UploadedFile
+from ninja import Field, File, Form, Schema, UploadedFile
 
 from apps.content.cache import invalidate_recitation_tracks_cache
 from apps.content.services.admin.asset_recitation_ayah_timestamps_upload_service import (
@@ -35,6 +35,8 @@ class TimingUploadOut(Schema):
     created_total: int
     updated_total: int
     skipped_total: int
+    words_total: int = Field(0, description="Word timings stored (files with words replace the track's)")
+    sentences_total: int = Field(0, description="Sentence (breath group) timings stored")
     missing_tracks: list[int]
     file_errors: list[str]
     synced_file_url: str | None
@@ -84,6 +86,8 @@ def upload_timing(
         created_total=stats["created_total"],
         updated_total=stats["updated_total"],
         skipped_total=stats["skipped_total"],
+        words_total=stats["words_total"],
+        sentences_total=stats["sentences_total"],
         missing_tracks=stats["missing_tracks"],
         file_errors=stats["file_errors"],
         synced_file_url=synced_file_url,

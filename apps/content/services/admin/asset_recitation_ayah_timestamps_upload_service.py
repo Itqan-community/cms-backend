@@ -10,7 +10,14 @@ from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from simple_history.utils import bulk_create_with_history, bulk_update_with_history
 
-from apps.content.models import Asset, RecitationAyahTiming, RecitationQuality, RecitationSurahTrack
+from apps.content.models import (
+    Asset,
+    RecitationAyahTiming,
+    RecitationQuality,
+    RecitationSentenceTiming,
+    RecitationSurahTrack,
+    RecitationWordTiming,
+)
 from apps.core.ninja_utils.errors import ItqanError
 
 logger = logging.getLogger(__name__)
@@ -22,6 +29,7 @@ class AyahRow:
     ayah_number: int
     start_ms: int
     end_ms: int
+    confidence: float | None = None
 
     @property
     def ayah_key(self) -> str:
@@ -32,21 +40,124 @@ class AyahRow:
         return max(0, self.end_ms - self.start_ms)
 
 
+@dataclass(frozen=True)
+class WordRow:
+    ayah_key: str
+    order: int
+    position: int | None
+    text: str
+    start_ms: int
+    end_ms: int
+    confidence: float | None
+    repetition_type: str
+
+
+@dataclass(frozen=True)
+class SentenceRow:
+    start_ayah: int
+    end_ayah: int
+    text: str
+    start_ms: int
+    end_ms: int
+    confidence: float | None
+    repetition_type: str
+
+
+@dataclass(frozen=True)
+class ParsedTimingFile:
+    surah_number: int
+    ayahs: list[AyahRow]
+    # None when the file has no such level (as opposed to an empty one).
+    words: list[WordRow] | None
+    sentences: list[SentenceRow] | None
+
+
+# A word's text column holds one word; anything longer is cut.
+WORD_TEXT_MAX = 100
+
+
 def _sec_to_ms(time_in_sec: float) -> int:
     return int(round(float(time_in_sec) * 1000))
 
 
-def _parse_json_bytes(data: bytes) -> tuple[int, list[AyahRow]]:
+def _optional_float(value) -> float | None:
+    return None if value is None else float(value)
+
+
+def _repetition_type(item: dict) -> str:
+    """The aligner's repetition label: "" for a plain word or sentence."""
+    if not item.get("is_repetition"):
+        return ""
+    return str(item.get("repetition_type") or "repetition")[:20]
+
+
+def _parse_words(surah_number: int, ayah_number: int, words: list[dict]) -> list[WordRow]:
+    """Words of one ayah in recited order. A repeated word points at the earlier word it repeats."""
+    rows: list[WordRow] = []
+    position = 0
+    position_by_text: dict[str, int] = {}
+    for order, word in enumerate(words, start=1):
+        text = str(word.get("word") or "")[:WORD_TEXT_MAX]
+        repetition = _repetition_type(word)
+        if repetition:
+            word_position = position_by_text.get(text)
+        else:
+            position += 1
+            word_position = position
+            position_by_text[text] = position
+        rows.append(
+            WordRow(
+                ayah_key=f"{surah_number}:{ayah_number}",
+                order=order,
+                position=word_position,
+                text=text,
+                start_ms=_sec_to_ms(word["start"]),
+                end_ms=_sec_to_ms(word["end"]),
+                confidence=_optional_float(word.get("confidence")),
+                repetition_type=repetition,
+            )
+        )
+    return rows
+
+
+def _parse_sentences(groups: list[dict]) -> list[SentenceRow]:
+    """Breath groups as sentences, in time order. A group without ayah numbers is skipped."""
+    rows: list[SentenceRow] = []
+    for group in groups:
+        ayah_numbers = [int(n) for n in group.get("ayah_numbers") or []]
+        if not ayah_numbers:
+            continue
+        rows.append(
+            SentenceRow(
+                start_ayah=min(ayah_numbers),
+                end_ayah=max(ayah_numbers),
+                text=str(group.get("text") or ""),
+                start_ms=_sec_to_ms(group["start_time"]),
+                end_ms=_sec_to_ms(group["end_time"]),
+                confidence=_optional_float(group.get("similarity")),
+                repetition_type=_repetition_type(group),
+            )
+        )
+    return sorted(rows, key=lambda row: (row.start_ms, row.end_ms))
+
+
+def _parse_json_bytes(data: bytes) -> ParsedTimingFile:
     """
-    Parse an uploaded JSON payload into (surah_number, [AyahRow]).
+    Parse an uploaded timing JSON (Munajjam's alignment format, or just its ayahs).
     Expected schema:
       {
         "surah_id": 1..114,
         "ayahs": [
-          {"ayah_number": int, "start": float_seconds, "end": float_seconds},
+          {"ayah_number": int, "start": float_seconds, "end": float_seconds,
+           "similarity": 0..1?,                                   # optional
+           "words": [{"word", "start", "end", "confidence"?, "is_repetition"?, "repetition_type"?}]?},
           ...
-        ]
+        ],
+        "breath_groups": [{"start_time", "end_time", "text", "ayah_numbers": [int],
+                           "similarity"?, "is_repetition"?, "repetition_type"?}]?   # optional
       }
+    Words and breath groups (sentences) are kept as they are, even an odd one (end before start):
+    the timing editor points them out for review.
     """
     payload = json.loads(data.decode("utf-8"))
     if "surah_id" not in payload:
@@ -55,6 +166,7 @@ def _parse_json_bytes(data: bytes) -> tuple[int, list[AyahRow]]:
     surah_number = int(payload["surah_id"])
     ayahs = payload.get("ayahs") or []
     rows: list[AyahRow] = []
+    words: list[WordRow] | None = None
 
     for item in ayahs:
         ayah_number = int(item["ayah_number"])
@@ -68,16 +180,23 @@ def _parse_json_bytes(data: bytes) -> tuple[int, list[AyahRow]]:
                 ayah_number=ayah_number,
                 start_ms=start_ms,
                 end_ms=end_ms,
+                confidence=_optional_float(item.get("similarity")),
             )
         )
+        if item.get("words"):
+            words = (words or []) + _parse_words(surah_number, ayah_number, item["words"])
 
-    return surah_number, rows
+    groups = payload.get("breath_groups")
+    sentences = _parse_sentences(groups) if groups else None
+    return ParsedTimingFile(surah_number=surah_number, ayahs=rows, words=words, sentences=sentences)
 
 
 class ResultDict(TypedDict):
     created_total: int
     updated_total: int
     skipped_total: int
+    words_total: int
+    sentences_total: int
     missing_tracks: list[int]
     file_errors: list[str]
 
@@ -121,6 +240,8 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
     created_total = 0
     updated_total = 0
     skipped_total = 0
+    words_total = 0
+    sentences_total = 0
     missing_tracks: list[int] = []
     file_errors: list[str] = []
 
@@ -128,7 +249,8 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
         with transaction.atomic():
             for f in files:
                 try:
-                    surah_number, rows = _parse_json_bytes(f.read())
+                    parsed = _parse_json_bytes(f.read())
+                    surah_number, rows = parsed.surah_number, parsed.ayahs
                 except Exception as e:
                     logger.error(f"Failed to parse timestamp file {f.name}: {e}")
                     file_errors.append(f"{f.name}: {e}")
@@ -142,12 +264,13 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
                 existing = {
                     t.ayah_key: t
                     for t in RecitationAyahTiming.objects.filter(track=track).only(
-                        "id", "ayah_key", "start_ms", "end_ms", "duration_ms"
+                        "id", "ayah_key", "start_ms", "end_ms", "duration_ms", "confidence"
                     )
                 }
 
                 to_create: list[RecitationAyahTiming] = []
                 to_update: list[RecitationAyahTiming] = []
+                times_changed = False
 
                 for row in rows:
                     obj: RecitationAyahTiming | None = existing.get(row.ayah_key)
@@ -159,17 +282,19 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
                                 start_ms=row.start_ms,
                                 end_ms=row.end_ms,
                                 duration_ms=row.duration_ms,
+                                confidence=row.confidence,
                             )
                         )
                         continue
 
-                    changed = (
-                        obj.start_ms != row.start_ms or obj.end_ms != row.end_ms or obj.duration_ms != row.duration_ms
-                    )
+                    moved = obj.start_ms != row.start_ms or obj.end_ms != row.end_ms
+                    changed = moved or obj.duration_ms != row.duration_ms or obj.confidence != row.confidence
                     if changed:
+                        times_changed = times_changed or moved
                         obj.start_ms = row.start_ms
                         obj.end_ms = row.end_ms
                         obj.duration_ms = row.duration_ms
+                        obj.confidence = row.confidence
                         to_update.append(obj)
                     else:
                         skipped_total += 1
@@ -178,11 +303,16 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
                     bulk_create_with_history(to_create, RecitationAyahTiming, batch_size=2000)
                 if to_update:
                     bulk_update_with_history(
-                        to_update, RecitationAyahTiming, fields=["start_ms", "end_ms", "duration_ms"], batch_size=2000
+                        to_update,
+                        RecitationAyahTiming,
+                        fields=["start_ms", "end_ms", "duration_ms", "confidence"],
+                        batch_size=2000,
                     )
 
                 created_total += len(to_create)
                 updated_total += len(to_update)
+                words_total += _replace_finer_timings(track, parsed, times_changed, words=True)
+                sentences_total += _replace_finer_timings(track, parsed, times_changed, words=False)
 
     except Exception as e:
         logger.error(f"Bulk timestamp upload failed for asset {asset_id}: {e}")
@@ -195,6 +325,59 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
         "created_total": created_total,
         "updated_total": updated_total,
         "skipped_total": skipped_total,
+        "words_total": words_total,
+        "sentences_total": sentences_total,
         "missing_tracks": sorted(set(missing_tracks)),
         "file_errors": file_errors,
     }
+
+
+def _replace_finer_timings(
+    track: RecitationSurahTrack, parsed: ParsedTimingFile, ayah_times_changed: bool, *, words: bool
+) -> int:
+    """Replace one finer level of a track (words, or sentences) from an uploaded file.
+
+    A file carrying the level replaces it wholesale. A file without it leaves the stored rows
+    alone, unless an ayah's times changed: then they no longer line up and are dropped.
+    Returns how many rows were written.
+    """
+    model = RecitationWordTiming if words else RecitationSentenceTiming
+    rows = parsed.words if words else parsed.sentences
+    if rows is None:
+        if ayah_times_changed:
+            model.objects.filter(track=track).delete()
+        return 0
+
+    model.objects.filter(track=track).delete()
+    if words:
+        objects = [
+            RecitationWordTiming(
+                track=track,
+                ayah_key=row.ayah_key,
+                order=row.order,
+                position=row.position,
+                text=row.text,
+                start_ms=row.start_ms,
+                end_ms=row.end_ms,
+                confidence=row.confidence,
+                repetition_type=row.repetition_type,
+            )
+            for row in rows
+        ]
+    else:
+        objects = [
+            RecitationSentenceTiming(
+                track=track,
+                index=index,
+                start_ayah=row.start_ayah,
+                end_ayah=row.end_ayah,
+                text=row.text,
+                start_ms=row.start_ms,
+                end_ms=row.end_ms,
+                confidence=row.confidence,
+                repetition_type=row.repetition_type,
+            )
+            for index, row in enumerate(rows, start=1)
+        ]
+    model.objects.bulk_create(objects, batch_size=2000)
+    return len(objects)
