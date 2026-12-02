@@ -12,7 +12,7 @@ class Migration(migrations.Migration):
     atomic = False
 
     dependencies = [
-        ('content', '0018_recitation_track_waveform_peaks'),
+        ('content', '0019_issue_report_source_app'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
