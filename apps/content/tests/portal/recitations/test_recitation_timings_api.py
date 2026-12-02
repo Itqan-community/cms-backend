@@ -1096,6 +1096,7 @@ class PutFinerTimingsTest(TrackTimingsBaseTest):
 
         # Assert
         self.assertEqual(409, response.status_code, response.content)
+        self.assertEqual("timings_conflict", response.json()["error_name"])
 
     def test_put_track_timings_where_more_words_change_should_use_constant_queries(self):
         # Arrange
