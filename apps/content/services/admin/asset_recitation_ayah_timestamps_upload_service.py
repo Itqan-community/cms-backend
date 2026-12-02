@@ -86,10 +86,13 @@ def _sec_to_ms(time_in_sec: float) -> int:
 def _time_ms(item: dict, key: str) -> int | None:
     """A row's time in ms, or None when it is missing, not a number, infinite or negative (unstorable)."""
     try:
-        ms = _sec_to_ms(item[key])
+        seconds = float(item[key])
+        # Checked before rounding: a time just below zero would otherwise round to 0 ms.
+        if not seconds >= 0:  # also refuses NaN
+            return None
+        return _sec_to_ms(seconds)
     except (KeyError, TypeError, ValueError, OverflowError):  # OverflowError: an infinite time
         return None
-    return ms if ms >= 0 else None
 
 
 def _optional_float(value) -> float | None:
