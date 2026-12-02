@@ -247,7 +247,8 @@ def sync_recitations_json_task(self, asset_id: int, quality_id: int) -> None:
     Runs on its own after the save commits (apart from cache invalidation and slicing), and
     retries with backoff: a storage outage must not leave the export behind the timings.
     The quality row is locked while rebuilding, so two saves on one quality can't rebuild
-    concurrently and let the one that read older timings finish last.
+    concurrently and let the one that read older timings finish last. The lock is FOR NO KEY
+    UPDATE: it still excludes another rebuild but not the FK check of a track insert.
     """
     logger.info(
         f"Task started [task=sync_recitations_json_task, task_id={self.request.id}, "
@@ -257,7 +258,7 @@ def sync_recitations_json_task(self, asset_id: int, quality_id: int) -> None:
     from apps.content.services.admin import asset_recitation_json_file_sync_service as sync_service
 
     with transaction.atomic():
-        RecitationQuality.objects.select_for_update().filter(pk=quality_id).exists()
+        RecitationQuality.objects.select_for_update(no_key=True).filter(pk=quality_id).exists()
         sync_service.sync_asset_recitations_json_file(asset_id=asset_id, quality_id=quality_id)
 
 
