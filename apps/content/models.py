@@ -1750,8 +1750,30 @@ class RecitationAyahTiming(DeleteFilesOnDeleteMixin, BaseModel):
         help_text="Sliced audio file size in bytes (auto-calculated on save when audio_file is present).",
     )
 
+    class ReviewStatus(models.TextChoices):
+        UNREVIEWED = "unreviewed", _("Unreviewed")
+        APPROVED = "approved", _("Approved")
+        FLAGGED = "flagged", _("Flagged")
+
+    review_status = models.CharField(
+        max_length=16,
+        choices=ReviewStatus.choices,
+        default=ReviewStatus.UNREVIEWED,
+        help_text="Review state set in the portal timing editor; a changed timing goes back to unreviewed.",
+    )
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        help_text="Who last approved or flagged this timing.",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True, help_text="When the timing was last approved or flagged.")
+
     class Meta:
         unique_together = [["track", "ayah_key"]]
+        indexes = [models.Index(fields=["track", "review_status"])]
 
     def __str__(self) -> str:
         return f"RecitationAyahTiming(track={self.track_id}, ayah_key={self.ayah_key})"
