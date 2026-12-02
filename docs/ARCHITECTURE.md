@@ -1182,10 +1182,11 @@ untimed variant makes the recitation partial; the quality list shows each varian
 **Timing level.** The portal recitation list and detail, the gallery asset list and detail,
 the developer API's `GET /recitations/` list, and the `/packages/` catalog return `timing_level`: the finest timing a recitation has
 (`ayah`, `word` or `sentence`; `null` without timings), from `apps/content/timing_level.py`.
-Timings are stored per ayah only, so today it is `ayah` when the recitation has any
-`RecitationAyahTiming` row, else `null`; `word` and `sentence` are reserved for finer timings.
-It is read from an `Exists` annotation (or, on the portal list, from `timed_ayahs_count`), so a
-list adds no query per row. Consumer surfaces count only visible qualities; the portal counts all.
+It is `word` when the recitation has any `RecitationWordTiming` row, else `sentence` with any
+`RecitationSentenceTiming` (breath group), else `ayah` with any `RecitationAyahTiming`, else `null`;
+the finer rows come from alignment files that carry words and breath groups.
+It is read from `Exists` annotations (`timing_level_annotations`; on the portal list the ayah part
+comes from `timed_ayahs_count`), so a list adds no query per row. Consumer surfaces count only visible qualities; the portal counts all.
 
 **Ayah-timing exports.** `sync_asset_recitations_json_file` writes one `AssetVersion`
 per quality, named after the quality slug, so variants do not overwrite each other's JSON.

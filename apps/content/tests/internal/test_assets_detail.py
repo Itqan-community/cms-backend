@@ -11,6 +11,7 @@ from apps.content.models import (
     RecitationAyahTiming,
     RecitationQuality,
     RecitationSurahTrack,
+    RecitationWordTiming,
     StatusChoice,
     UsageEvent,
     VersionStateChoice,
@@ -643,6 +644,19 @@ class DetailAssetAvailableLanguagesTest(BaseTestCase):
         # Assert
         self.assertEqual(200, response.status_code, response.content)
         self.assertEqual("ayah", response.json()["timing_level"])
+
+    def test_detail_assets_where_recitation_has_word_timings_should_report_word_timing_level(self):
+        # Arrange
+        asset = self._timed_recitation()
+        track = RecitationSurahTrack.objects.get(asset=asset)
+        RecitationWordTiming.objects.create(track=track, ayah_key="1:1", order=1, start_ms=0, end_ms=400)
+
+        # Act
+        response = self.client.get(f"/cms-api/assets/{asset.id}/", format="json")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual("word", response.json()["timing_level"])
 
     def test_detail_assets_where_timings_only_in_hidden_quality_should_report_null_timing_level(self):
         # Arrange
