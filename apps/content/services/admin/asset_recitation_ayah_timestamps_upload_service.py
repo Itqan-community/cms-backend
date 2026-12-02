@@ -209,14 +209,21 @@ def _parse_json_bytes(data: bytes) -> ParsedTimingFile:
                 confidence=_optional_float(item.get("similarity")),
             )
         )
-        if item.get("words"):
+        # A "words" array, even an empty one, is the file's word level for the track.
+        if isinstance(item.get("words"), list):
             ayah_words, skipped = _parse_words(surah_number, ayah_number, item["words"])
             words = words if words is not None else []
             words.extend(ayah_words)
             words_skipped += skipped
 
     groups = payload.get("breath_groups")
-    sentences, sentences_skipped = _parse_sentences(groups) if groups else (None, 0)
+    sentences, sentences_skipped = _parse_sentences(groups) if isinstance(groups, list) else (None, 0)
+    # A level whose every row was unusable is treated as absent: the stored rows (no history)
+    # are kept rather than wiped by a file that had nothing to put in their place.
+    if words == [] and words_skipped:
+        words = None
+    if sentences == [] and sentences_skipped:
+        sentences = None
     return ParsedTimingFile(
         surah_number=surah_number,
         ayahs=rows,
