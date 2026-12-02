@@ -84,10 +84,10 @@ def _sec_to_ms(time_in_sec: float) -> int:
 
 
 def _time_ms(item: dict, key: str) -> int | None:
-    """A row's time in ms, or None when it is missing, not a number, or negative (unstorable)."""
+    """A row's time in ms, or None when it is missing, not a number, infinite or negative (unstorable)."""
     try:
         ms = _sec_to_ms(item[key])
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, OverflowError):  # OverflowError: an infinite time
         return None
     return ms if ms >= 0 else None
 
