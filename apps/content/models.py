@@ -1770,6 +1770,9 @@ class RecitationAyahTiming(DeleteFilesOnDeleteMixin, BaseModel):
         help_text="Who last approved or flagged this timing.",
     )
     reviewed_at = models.DateTimeField(null=True, blank=True, help_text="When the timing was last approved or flagged.")
+    confidence = models.FloatField(
+        null=True, blank=True, help_text="Aligner confidence for this ayah (0..1), when the timing file gives one."
+    )
 
     class Meta:
         unique_together = [["track", "ayah_key"]]
@@ -1798,6 +1801,75 @@ class RecitationAyahTiming(DeleteFilesOnDeleteMixin, BaseModel):
                 self.size_bytes = 0
 
         super().save(*args, **kwargs)
+
+
+class RecitationWordTiming(BaseModel):
+    """Timing of one recited word within an ayah of a RecitationSurahTrack.
+
+    ``order`` is the word's place in what was recited (repetitions included), so a reciter who
+    stops and restarts (``repetition_type`` ``waqf_ibtida``) has the restarted words again with
+    later orders. ``position`` is the word's place in the ayah's text when known. No history:
+    a full recitation has ~77k of these and uploads replace them wholesale.
+    """
+
+    track = models.ForeignKey(RecitationSurahTrack, on_delete=models.CASCADE, related_name="word_timings")
+    ayah_key = models.CharField(max_length=20, help_text='Format "surah_number:ayah_number" e.g. "2:255"')
+    order = models.PositiveSmallIntegerField(help_text="1-based place in the recited sequence of the ayah")
+    position = models.PositiveSmallIntegerField(
+        null=True, blank=True, help_text="1-based word position in the ayah's text, when known"
+    )
+    text = models.CharField(max_length=100, blank=True, default="")
+    start_ms = models.PositiveIntegerField(help_text="Start offset in milliseconds")
+    end_ms = models.PositiveIntegerField(help_text="End offset in milliseconds")
+    confidence = models.FloatField(null=True, blank=True, help_text="Aligner confidence (0..1)")
+    repetition_type = models.CharField(
+        max_length=20,
+        blank=True,
+        default="",
+        help_text='Why the word is recited again, e.g. "waqf_ibtida"; empty if not',
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["track", "ayah_key", "order"], name="unique_word_timing_per_track_ayah_order"
+            )
+        ]
+        indexes = [models.Index(fields=["track", "ayah_key"])]
+
+    def __str__(self) -> str:
+        return f"RecitationWordTiming(track={self.track_id}, ayah_key={self.ayah_key}, order={self.order})"
+
+
+class RecitationSentenceTiming(BaseModel):
+    """Timing of one sentence (a breath group: what is recited between two pauses) of a track.
+
+    Usually part of one ayah; ``start_ayah``/``end_ayah`` allow one that runs across ayahs.
+    No history, for the same reason as RecitationWordTiming.
+    """
+
+    track = models.ForeignKey(RecitationSurahTrack, on_delete=models.CASCADE, related_name="sentence_timings")
+    index = models.PositiveSmallIntegerField(help_text="1-based order of the sentence in the track")
+    start_ayah = models.PositiveSmallIntegerField(help_text="Ayah number the sentence starts in")
+    end_ayah = models.PositiveSmallIntegerField(help_text="Ayah number the sentence ends in")
+    text = models.TextField(blank=True, default="")
+    start_ms = models.PositiveIntegerField(help_text="Start offset in milliseconds")
+    end_ms = models.PositiveIntegerField(help_text="End offset in milliseconds")
+    confidence = models.FloatField(null=True, blank=True, help_text="Aligner confidence (0..1)")
+    repetition_type = models.CharField(
+        max_length=20,
+        blank=True,
+        default="",
+        help_text='Why the sentence is recited again, e.g. "waqf_ibtida"; empty if not',
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["track", "index"], name="unique_sentence_timing_per_track_index")
+        ]
+
+    def __str__(self) -> str:
+        return f"RecitationSentenceTiming(track={self.track_id}, index={self.index})"
 
 
 class ContentIssueReport(BaseModel):
