@@ -1,0 +1,573 @@
+{
+ "surah_id": 1,
+ "surah_name": "الفاتحة",
+ "audio_file": "1ـ سورة الفاتحة محمد الوادعي.mp3",
+ "riwaya": "hafsh",
+ "method": "hybrid",
+ "total_ayahs": 7,
+ "total_breath_groups": 7,
+ "ayahs": [
+  {
+   "ayah_number": 1,
+   "start": 6.11,
+   "end": 12.072,
+   "text": "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ",
+   "similarity": 0.98,
+   "words": [
+    {
+     "word": "بِسْمِ",
+     "start": 6.11,
+     "end": 6.63,
+     "ayah_number": 1,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱللَّهِ",
+     "start": 6.63,
+     "end": 7.33,
+     "ayah_number": 1,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱلرَّحْمَـٰنِ",
+     "start": 7.33,
+     "end": 8.39,
+     "ayah_number": 1,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱلرَّحِيمِ",
+     "start": 8.39,
+     "end": 12.072,
+     "ayah_number": 1,
+     "confidence": 1.0
+    }
+   ]
+  },
+  {
+   "ayah_number": 2,
+   "start": 12.072,
+   "end": 17.408,
+   "text": "ٱلْحَمْدُ لِلَّهِ رَبِّ ٱلْعَـٰلَمِينَ",
+   "similarity": 0.98,
+   "words": [
+    {
+     "word": "ٱلْحَمْدُ",
+     "start": 12.072,
+     "end": 12.96,
+     "ayah_number": 2,
+     "confidence": 1.0
+    },
+    {
+     "word": "لِلَّهِ",
+     "start": 12.96,
+     "end": 13.71,
+     "ayah_number": 2,
+     "confidence": 1.0
+    },
+    {
+     "word": "رَبِّ",
+     "start": 13.71,
+     "end": 14.38,
+     "ayah_number": 2,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱلْعَـٰلَمِينَ",
+     "start": 14.38,
+     "end": 17.408,
+     "ayah_number": 2,
+     "confidence": 1.0
+    }
+   ]
+  },
+  {
+   "ayah_number": 3,
+   "start": 17.408,
+   "end": 21.825,
+   "text": "ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ",
+   "similarity": 0.98,
+   "words": [
+    {
+     "word": "ٱلرَّحْمَـٰنِ",
+     "start": 17.408,
+     "end": 18.73,
+     "ayah_number": 3,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱلرَّحِيمِ",
+     "start": 18.73,
+     "end": 21.825,
+     "ayah_number": 3,
+     "confidence": 1.0
+    }
+   ]
+  },
+  {
+   "ayah_number": 4,
+   "start": 21.825,
+   "end": 26.913,
+   "text": "مَـٰلِكِ يَوْمِ ٱلدِّينِ",
+   "similarity": 0.98,
+   "words": [
+    {
+     "word": "مَـٰلِكِ",
+     "start": 21.825,
+     "end": 22.98,
+     "ayah_number": 4,
+     "confidence": 1.0
+    },
+    {
+     "word": "يَوْمِ",
+     "start": 22.98,
+     "end": 23.62,
+     "ayah_number": 4,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱلدِّينِ",
+     "start": 23.62,
+     "end": 26.913,
+     "ayah_number": 4,
+     "confidence": 1.0
+    }
+   ]
+  },
+  {
+   "ayah_number": 5,
+   "start": 26.913,
+   "end": 33.343,
+   "text": "إِيَّاكَ نَعْبُدُ وَإِيَّاكَ نَسْتَعِينُ",
+   "similarity": 0.98,
+   "words": [
+    {
+     "word": "إِيَّاكَ",
+     "start": 26.913,
+     "end": 27.7,
+     "ayah_number": 5,
+     "confidence": 1.0
+    },
+    {
+     "word": "نَعْبُدُ",
+     "start": 27.7,
+     "end": 28.7,
+     "ayah_number": 5,
+     "confidence": 1.0
+    },
+    {
+     "word": "وَإِيَّاكَ",
+     "start": 28.7,
+     "end": 30.04,
+     "ayah_number": 5,
+     "confidence": 1.0
+    },
+    {
+     "word": "نَسْتَعِينُ",
+     "start": 30.04,
+     "end": 33.343,
+     "ayah_number": 5,
+     "confidence": 1.0
+    }
+   ]
+  },
+  {
+   "ayah_number": 6,
+   "start": 33.343,
+   "end": 38.903,
+   "text": "ٱهْدِنَا ٱلصِّرَٰطَ ٱلْمُسْتَقِيمَ",
+   "similarity": 0.98,
+   "words": [
+    {
+     "word": "ٱهْدِنَا",
+     "start": 33.343,
+     "end": 34.24,
+     "ayah_number": 6,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱلصِّرَٰطَ",
+     "start": 34.24,
+     "end": 35.18,
+     "ayah_number": 6,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱلْمُسْتَقِيمَ",
+     "start": 35.18,
+     "end": 38.903,
+     "ayah_number": 6,
+     "confidence": 1.0
+    }
+   ]
+  },
+  {
+   "ayah_number": 7,
+   "start": 38.903,
+   "end": 58.2,
+   "text": "صِرَٰطَ ٱلَّذِينَ أَنْعَمْتَ عَلَيْهِمْ غَيْرِ ٱلْمَغْضُوبِ عَلَيْهِمْ وَلَا ٱلضَّآلِّينَ",
+   "similarity": 0.98,
+   "words": [
+    {
+     "word": "صِرَٰطَ",
+     "start": 38.903,
+     "end": 39.89,
+     "ayah_number": 7,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱلَّذِينَ",
+     "start": 39.89,
+     "end": 40.84,
+     "ayah_number": 7,
+     "confidence": 1.0
+    },
+    {
+     "word": "أَنْعَمْتَ",
+     "start": 40.84,
+     "end": 41.78,
+     "ayah_number": 7,
+     "confidence": 1.0
+    },
+    {
+     "word": "عَلَيْهِمْ",
+     "start": 41.78,
+     "end": 42.61,
+     "ayah_number": 7,
+     "confidence": 1.0
+    },
+    {
+     "word": "غَيْرِ",
+     "start": 42.61,
+     "end": 43.5,
+     "ayah_number": 7,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱلْمَغْضُوبِ",
+     "start": 43.5,
+     "end": 44.39,
+     "ayah_number": 7,
+     "confidence": 1.0
+    },
+    {
+     "word": "عَلَيْهِمْ",
+     "start": 44.39,
+     "end": 45.35,
+     "ayah_number": 7,
+     "confidence": 1.0
+    },
+    {
+     "word": "وَلَا",
+     "start": 45.35,
+     "end": 45.8,
+     "ayah_number": 7,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱلضَّآلِّينَ",
+     "start": 45.8,
+     "end": 58.2,
+     "ayah_number": 7,
+     "confidence": 1.0
+    }
+   ]
+  }
+ ],
+ "breath_groups": [
+  {
+   "group_index": 1,
+   "start_time": 6.11,
+   "end_time": 12.072,
+   "duration": 5.962,
+   "text": "بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ",
+   "words": [
+    {
+     "word": "بِسْمِ",
+     "start": 6.24,
+     "end": 6.63,
+     "ayah_number": 1,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱللَّهِ",
+     "start": 6.63,
+     "end": 7.33,
+     "ayah_number": 1,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱلرَّحْمَـٰنِ",
+     "start": 7.33,
+     "end": 8.39,
+     "ayah_number": 1,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱلرَّحِيمِ",
+     "start": 8.39,
+     "end": 11.955,
+     "ayah_number": 1,
+     "confidence": 1.0
+    }
+   ],
+   "ayah_numbers": [
+    1
+   ],
+   "overlap_text": ""
+  },
+  {
+   "group_index": 2,
+   "start_time": 12.072,
+   "end_time": 17.408,
+   "duration": 5.336,
+   "text": "ٱلْحَمْدُ لِلَّهِ رَبِّ ٱلْعَـٰلَمِينَ",
+   "words": [
+    {
+     "word": "ٱلْحَمْدُ",
+     "start": 12.22,
+     "end": 12.96,
+     "ayah_number": 2,
+     "confidence": 1.0
+    },
+    {
+     "word": "لِلَّهِ",
+     "start": 12.96,
+     "end": 13.71,
+     "ayah_number": 2,
+     "confidence": 1.0
+    },
+    {
+     "word": "رَبِّ",
+     "start": 13.71,
+     "end": 14.38,
+     "ayah_number": 2,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱلْعَـٰلَمِينَ",
+     "start": 14.38,
+     "end": 17.205,
+     "ayah_number": 2,
+     "confidence": 1.0
+    }
+   ],
+   "ayah_numbers": [
+    2
+   ],
+   "overlap_text": ""
+  },
+  {
+   "group_index": 3,
+   "start_time": 17.408,
+   "end_time": 21.825,
+   "duration": 4.417,
+   "text": "ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ",
+   "words": [
+    {
+     "word": "ٱلرَّحْمَـٰنِ",
+     "start": 17.68,
+     "end": 18.73,
+     "ayah_number": 3,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱلرَّحِيمِ",
+     "start": 18.73,
+     "end": 21.48,
+     "ayah_number": 3,
+     "confidence": 1.0
+    }
+   ],
+   "ayah_numbers": [
+    3
+   ],
+   "overlap_text": ""
+  },
+  {
+   "group_index": 4,
+   "start_time": 21.825,
+   "end_time": 26.913,
+   "duration": 5.088,
+   "text": "مَـٰلِكِ يَوْمِ ٱلدِّينِ",
+   "words": [
+    {
+     "word": "مَـٰلِكِ",
+     "start": 22.2,
+     "end": 22.98,
+     "ayah_number": 4,
+     "confidence": 1.0
+    },
+    {
+     "word": "يَوْمِ",
+     "start": 22.98,
+     "end": 23.62,
+     "ayah_number": 4,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱلدِّينِ",
+     "start": 23.62,
+     "end": 26.735,
+     "ayah_number": 4,
+     "confidence": 1.0
+    }
+   ],
+   "ayah_numbers": [
+    4
+   ],
+   "overlap_text": ""
+  },
+  {
+   "group_index": 5,
+   "start_time": 26.913,
+   "end_time": 33.343,
+   "duration": 6.43,
+   "text": "إِيَّاكَ نَعْبُدُ وَإِيَّاكَ نَسْتَعِينُ",
+   "words": [
+    {
+     "word": "إِيَّاكَ",
+     "start": 27.08,
+     "end": 27.7,
+     "ayah_number": 5,
+     "confidence": 1.0
+    },
+    {
+     "word": "نَعْبُدُ",
+     "start": 27.7,
+     "end": 28.7,
+     "ayah_number": 5,
+     "confidence": 1.0
+    },
+    {
+     "word": "وَإِيَّاكَ",
+     "start": 28.7,
+     "end": 30.04,
+     "ayah_number": 5,
+     "confidence": 1.0
+    },
+    {
+     "word": "نَسْتَعِينُ",
+     "start": 30.04,
+     "end": 33.115,
+     "ayah_number": 5,
+     "confidence": 1.0
+    }
+   ],
+   "ayah_numbers": [
+    5
+   ],
+   "overlap_text": ""
+  },
+  {
+   "group_index": 6,
+   "start_time": 33.343,
+   "end_time": 38.903,
+   "duration": 5.559,
+   "text": "ٱهْدِنَا ٱلصِّرَٰطَ ٱلْمُسْتَقِيمَ",
+   "words": [
+    {
+     "word": "ٱهْدِنَا",
+     "start": 33.56,
+     "end": 34.24,
+     "ayah_number": 6,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱلصِّرَٰطَ",
+     "start": 34.24,
+     "end": 35.18,
+     "ayah_number": 6,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱلْمُسْتَقِيمَ",
+     "start": 35.18,
+     "end": 38.595,
+     "ayah_number": 6,
+     "confidence": 1.0
+    }
+   ],
+   "ayah_numbers": [
+    6
+   ],
+   "overlap_text": ""
+  },
+  {
+   "group_index": 7,
+   "start_time": 38.903,
+   "end_time": 58.2,
+   "duration": 19.297,
+   "text": "صِرَٰطَ ٱلَّذِينَ أَنْعَمْتَ عَلَيْهِمْ غَيْرِ ٱلْمَغْضُوبِ عَلَيْهِمْ وَلَا ٱلضَّآلِّينَ",
+   "words": [
+    {
+     "word": "صِرَٰطَ",
+     "start": 39.18,
+     "end": 39.89,
+     "ayah_number": 7,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱلَّذِينَ",
+     "start": 39.89,
+     "end": 40.84,
+     "ayah_number": 7,
+     "confidence": 1.0
+    },
+    {
+     "word": "أَنْعَمْتَ",
+     "start": 40.84,
+     "end": 41.78,
+     "ayah_number": 7,
+     "confidence": 1.0
+    },
+    {
+     "word": "عَلَيْهِمْ",
+     "start": 41.78,
+     "end": 42.61,
+     "ayah_number": 7,
+     "confidence": 1.0
+    },
+    {
+     "word": "غَيْرِ",
+     "start": 42.61,
+     "end": 43.5,
+     "ayah_number": 7,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱلْمَغْضُوبِ",
+     "start": 43.5,
+     "end": 44.39,
+     "ayah_number": 7,
+     "confidence": 1.0
+    },
+    {
+     "word": "عَلَيْهِمْ",
+     "start": 44.39,
+     "end": 45.35,
+     "ayah_number": 7,
+     "confidence": 1.0
+    },
+    {
+     "word": "وَلَا",
+     "start": 45.35,
+     "end": 45.8,
+     "ayah_number": 7,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱلضَّآلِّينَ",
+     "start": 45.8,
+     "end": 53.695,
+     "ayah_number": 7,
+     "confidence": 1.0
+    }
+   ],
+   "ayah_numbers": [
+    7
+   ],
+   "overlap_text": "صرااطل"
+  }
+ ]
+}

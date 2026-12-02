@@ -1,0 +1,167 @@
+"""Uploading Munajjam alignment files keeps their word and sentence (breath group) timings."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from django.core.files.uploadedfile import SimpleUploadedFile
+from model_bakery import baker
+
+from apps.content.models import (
+    Asset,
+    CategoryChoice,
+    RecitationAyahTiming,
+    RecitationQuality,
+    RecitationSentenceTiming,
+    RecitationSurahTrack,
+    RecitationWordTiming,
+    Reciter,
+    Riwayah,
+)
+from apps.content.services.admin.asset_recitation_ayah_timestamps_upload_service import (
+    bulk_upload_recitation_ayah_timestamps,
+)
+from apps.core.tests.base import BaseTestCase
+
+FIXTURES = Path(__file__).parent / "fixtures" / "munajjam"
+
+
+def fixture_file(name: str) -> SimpleUploadedFile:
+    return SimpleUploadedFile(name, (FIXTURES / name).read_bytes(), content_type="application/json")
+
+
+def payload_file(payload: dict, name: str = "upload.json") -> SimpleUploadedFile:
+    return SimpleUploadedFile(name, json.dumps(payload).encode(), content_type="application/json")
+
+
+class TimingLevelsUploadTest(BaseTestCase):
+    def setUp(self) -> None:
+        self.asset = baker.make(
+            Asset,
+            name="test",
+            category=CategoryChoice.RECITATION,
+            reciter=baker.make(Reciter, name="Test Reciter", slug="test-reciter"),
+            riwayah=baker.make(Riwayah, name="Test Riwayah"),
+        )
+        self.quality = RecitationQuality.objects.get(asset=self.asset, is_default=True)
+        self.fatiha = RecitationSurahTrack.objects.create(
+            asset=self.asset, quality=self.quality, surah_number=1, audio_file=SimpleUploadedFile("001.mp3", b"x")
+        )
+        self.baqarah = RecitationSurahTrack.objects.create(
+            asset=self.asset, quality=self.quality, surah_number=2, audio_file=SimpleUploadedFile("002.mp3", b"x")
+        )
+
+    def _upload(self, *files):
+        return bulk_upload_recitation_ayah_timestamps(asset_id=self.asset.id, files=list(files))
+
+    def test_upload_where_file_has_words_and_breath_groups_should_store_all_levels(self):
+        # Arrange / Act
+        stats = self._upload(fixture_file("001.json"))
+
+        # Assert
+        self.assertEqual([], stats["file_errors"])
+        self.assertEqual((29, 7), (stats["words_total"], stats["sentences_total"]))
+        self.assertEqual(7, RecitationAyahTiming.objects.filter(track=self.fatiha).count())
+        self.assertEqual(29, RecitationWordTiming.objects.filter(track=self.fatiha).count())
+        self.assertEqual(7, RecitationSentenceTiming.objects.filter(track=self.fatiha).count())
+        ayah = RecitationAyahTiming.objects.get(track=self.fatiha, ayah_key="1:1")
+        self.assertEqual(0.98, ayah.confidence)
+        first = RecitationWordTiming.objects.get(track=self.fatiha, ayah_key="1:1", order=1)
+        self.assertEqual(
+            ("بِسْمِ", 1, 6_110, 6_630, 1.0, ""),
+            (first.text, first.position, first.start_ms, first.end_ms, first.confidence, first.repetition_type),
+        )
+        sentence = RecitationSentenceTiming.objects.get(track=self.fatiha, index=1)
+        self.assertEqual(
+            (1, 1, 6_110, 12_072), (sentence.start_ayah, sentence.end_ayah, sentence.start_ms, sentence.end_ms)
+        )
+
+    def test_upload_where_reciter_repeats_words_should_keep_order_and_point_to_the_repeated_position(self):
+        # Arrange / Act (2:74: the reciter stops after word 25 and restarts from word 24)
+        self._upload(fixture_file("002_ayah_74.json"))
+
+        # Assert
+        words = {w.order: w for w in RecitationWordTiming.objects.filter(track=self.baqarah, ayah_key="2:74")}
+        self.assertEqual(39, len(words))
+        self.assertEqual(("", 25), (words[25].repetition_type, words[25].position))
+        self.assertEqual(("waqf_ibtida", 24), (words[26].repetition_type, words[26].position))
+        self.assertEqual(("waqf_ibtida", 25), (words[27].repetition_type, words[27].position))
+        self.assertEqual(("", 26), (words[28].repetition_type, words[28].position))
+
+    def test_upload_where_breath_groups_should_number_sentences_in_time_order_and_keep_repetitions(self):
+        # Arrange / Act
+        self._upload(fixture_file("002_ayah_74.json"))
+
+        # Assert
+        sentences = list(RecitationSentenceTiming.objects.filter(track=self.baqarah).order_by("index"))
+        self.assertEqual([1, 2, 3, 4, 5], [s.index for s in sentences])
+        self.assertEqual(["", "", "", "waqf_ibtida", ""], [s.repetition_type for s in sentences])
+        self.assertEqual(sorted(s.start_ms for s in sentences), [s.start_ms for s in sentences])
+
+    def test_upload_where_same_file_uploaded_twice_should_replace_words_and_sentences(self):
+        # Arrange
+        self._upload(fixture_file("001.json"))
+
+        # Act
+        self._upload(fixture_file("001.json"))
+
+        # Assert
+        self.assertEqual(29, RecitationWordTiming.objects.filter(track=self.fatiha).count())
+        self.assertEqual(7, RecitationSentenceTiming.objects.filter(track=self.fatiha).count())
+
+    def test_upload_where_ayah_only_file_moves_an_ayah_should_drop_words_and_sentences(self):
+        # Arrange
+        self._upload(fixture_file("001.json"))
+
+        # Act (finer timings no longer match an ayah that moved)
+        stats = self._upload(payload_file({"surah_id": 1, "ayahs": [{"ayah_number": 1, "start": 6.5, "end": 12.072}]}))
+
+        # Assert
+        self.assertEqual([], stats["file_errors"])
+        self.assertFalse(RecitationWordTiming.objects.filter(track=self.fatiha).exists())
+        self.assertFalse(RecitationSentenceTiming.objects.filter(track=self.fatiha).exists())
+
+    def test_upload_where_ayah_only_file_keeps_the_times_should_keep_words_and_sentences(self):
+        # Arrange
+        self._upload(fixture_file("001.json"))
+
+        # Act
+        self._upload(payload_file({"surah_id": 1, "ayahs": [{"ayah_number": 1, "start": 6.11, "end": 12.072}]}))
+
+        # Assert
+        self.assertEqual(29, RecitationWordTiming.objects.filter(track=self.fatiha).count())
+        self.assertEqual(7, RecitationSentenceTiming.objects.filter(track=self.fatiha).count())
+
+    def test_upload_where_a_word_ends_before_it_starts_should_store_it_for_review(self):
+        # Arrange (real files have a few of these; the editor flags them, the upload keeps them)
+        payload = {
+            "surah_id": 1,
+            "ayahs": [
+                {
+                    "ayah_number": 1,
+                    "start": 1.0,
+                    "end": 3.0,
+                    "words": [
+                        {"word": "بِسْمِ", "start": 1.0, "end": 1.5, "ayah_number": 1},
+                        {"word": "ٱللَّهِ", "start": 1.9, "end": 1.6, "ayah_number": 1},
+                    ],
+                }
+            ],
+        }
+
+        # Act
+        stats = self._upload(payload_file(payload))
+
+        # Assert
+        self.assertEqual([], stats["file_errors"])
+        word = RecitationWordTiming.objects.get(track=self.fatiha, ayah_key="1:1", order=2)
+        self.assertEqual((1_900, 1_600, None), (word.start_ms, word.end_ms, word.confidence))
+
+    def test_upload_where_file_has_no_finer_levels_should_report_zero(self):
+        # Arrange / Act
+        stats = self._upload(payload_file({"surah_id": 1, "ayahs": [{"ayah_number": 1, "start": 1.0, "end": 2.0}]}))
+
+        # Assert
+        self.assertEqual((0, 0), (stats["words_total"], stats["sentences_total"]))
+        self.assertIsNone(RecitationAyahTiming.objects.get(track=self.fatiha, ayah_key="1:1").confidence)
