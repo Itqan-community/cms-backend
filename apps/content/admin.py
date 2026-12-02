@@ -977,20 +977,21 @@ class ContentIssueReportAdmin(AuditedModelAdmin):
     list_display = [
         "id",
         "reporter",
+        "source_app",
         "asset",
         "context_display",
         "status",
         "created_at",
     ]
     list_filter = ["status", "created_at"]
-    search_fields = ["reporter__email", "description", "asset__name"]
+    search_fields = ["reporter__email", "contact_email", "source_app__name", "description", "asset__name"]
     readonly_fields = [
         "context_display",
         "context",
         "created_at",
         "updated_at",
     ]
-    raw_id_fields = ["reporter"]
+    raw_id_fields = ["reporter", "source_app"]
 
     fieldsets = (
         (
@@ -998,6 +999,8 @@ class ContentIssueReportAdmin(AuditedModelAdmin):
             {
                 "fields": (
                     "reporter",
+                    "source_app",
+                    "contact_email",
                     "asset",
                 )
             },
@@ -1013,7 +1016,7 @@ class ContentIssueReportAdmin(AuditedModelAdmin):
     actions = ["mark_as_under_review", "mark_as_resolved", "mark_as_dismissed"]
 
     def get_queryset(self, request):
-        return super().get_queryset(request).select_related("reporter", "asset")
+        return super().get_queryset(request).select_related("reporter", "source_app", "asset")
 
     @admin.display(description=_("Location"))
     def context_display(self, obj: ContentIssueReport) -> str:

@@ -282,6 +282,9 @@ class UsageApp(BaseModel):
     # Public, non-secret: appended to audio/file URLs as `?c=<slug>`.
     slug = models.SlugField(max_length=40, unique=True)
 
+    def __str__(self) -> str:
+        return self.name
+
 
 class SearchSurface(models.TextChoices):
     ASSETS = "assets"
