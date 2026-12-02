@@ -119,12 +119,16 @@ def save_track_timings(request: Request, track_id: int, data: TrackTimingsIn):
         if changed:
             asset_id, quality_id, track_id_ = timings.asset_id, timings.quality_id, timings.track_id
 
-            def after_commit():
-                sync_asset_recitations_json_file(asset_id=asset_id, quality_id=quality_id)
-                invalidate_recitation_quality_cache(asset_id, RecitationQuality.objects.get(pk=quality_id))
-                slice_recitation_track_task.delay(track_id_, ayah_keys=changed)
-
-            transaction.on_commit(after_commit)
+            # The timings are committed by now: each step runs (and fails) on its own so a failed
+            # JSON rebuild neither turns the saved request into a 500 nor skips the cache and slicing.
+            transaction.on_commit(
+                lambda: sync_asset_recitations_json_file(asset_id=asset_id, quality_id=quality_id), robust=True
+            )
+            transaction.on_commit(
+                lambda: invalidate_recitation_quality_cache(asset_id, RecitationQuality.objects.get(pk=quality_id)),
+                robust=True,
+            )
+            transaction.on_commit(lambda: slice_recitation_track_task.delay(track_id_, ayah_keys=changed), robust=True)
 
     return TrackTimingsSaveOut(**timings.__dict__, changed=changed)
 

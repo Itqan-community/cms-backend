@@ -450,6 +450,27 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
             (created.start_ms, created.end_ms, created.duration_ms, created.review_status),
         )
 
+    def test_put_track_timings_where_json_sync_fails_should_still_clear_cache_and_slice(self):
+        # Arrange (the timings are committed before the after-commit work runs)
+        self.authenticate_user(self.staff_user)
+
+        # Act
+        with (
+            patch.object(
+                recitation_timings, sync_asset_recitations_json_file.__name__, side_effect=RuntimeError("r2 down")
+            ),
+            patch.object(recitation_timings, invalidate_recitation_quality_cache.__name__) as invalidate,
+            patch.object(slice_recitation_track_task, slice_recitation_track_task.delay.__name__) as slice_delay,
+            self.assertLogs("django.test", level="ERROR"),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self._put(self._rows(a_2=(10_100, 19_400)))
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        invalidate.assert_called_once()
+        slice_delay.assert_called_once_with(self.track.id, ayah_keys=["2:2"])
+
     def test_put_track_timings_where_reader_without_upload_permission_should_403(self):
         # Arrange
         reader = User.objects.create_user(email="reader@example.com", name="Reader", is_staff=True)
