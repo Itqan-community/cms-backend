@@ -230,8 +230,12 @@ class RecitationTrackTimingsService:
             )
 
     def set_review(self, track_id: int, publisher_q: Q, ayah_keys: list[str], status: str, user) -> dict:
-        """Approve, flag or un-review timed ayahs of one track. Review state is not published."""
-        track = self.get_track(track_id, publisher_q)
+        """Approve, flag or un-review timed ayahs of one track. Review state is not published.
+
+        Must run inside a transaction: the track row is locked like a save locks it, so a review
+        and a save never interleave (a save writes the review status of the rows it changes).
+        """
+        track = self.get_track(track_id, publisher_q, for_update=True)
         rows = self.timing_rows(track)
         by_key = {row.ayah_key: row for row in rows}
         missing = [key for key in dict.fromkeys(ayah_keys) if key not in by_key]
