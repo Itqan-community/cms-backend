@@ -1152,19 +1152,23 @@ per-row signals, since a full recitation has ~6,200 of them; sliced ayah MP3s ar
 time through `apps/content/api/portal/recitation_timings.py`:
 `GET /portal/recitation-tracks/{id}/timings/` (`portal_read_recitation`) lists every ayah of the
 track's surah with its Uthmani text (`apps.quran.Ayah`), its timing (null when untimed), its review
-state and a `revision` (sha1 of the ordered `ayah_key:start_ms:end_ms` rows; review changes keep
-it). `PUT` on the same path (`portal_upload_timing`) upserts the listed ayahs after checking the
+state and a `revision`: an opaque token over the track's ayah, word and sentence timings
+(sentence text included; review changes keep it). Clients send back the token they read; they
+never compute it. `PUT` on the same path (`portal_upload_timing`) upserts the listed ayahs after checking the
 revision (409 `timings_conflict` carries the current one) and validating each row
 (`ayah_not_in_surah` for anything but a canonical key, `duplicate_ayah`, `start_not_before_end`,
 `end_after_track` with 500 ms tolerance (a tolerated end is stored as the track end, since the
 slicer refuses anything past it), `overlap` against the stored rows), all as one 400
 `validation_error` whose `extra` lists `{ayah_key, code}`; a track with no known length is
 refused with 400 `track_duration_unknown`. It locks the track row, writes history with the
-caller as `history_user`, and after commit (each step on its own, `robust=True`) re-syncs the
-quality's recitations JSON under the quality row's lock, clears the quality's public caches and
+caller as `history_user`, and after commit (each step on its own, `robust=True`) queues
+`sync_recitations_json_task` (rebuilds the quality's recitations JSON under the quality row's
+lock, retrying with backoff on failure), clears the quality's public caches and
 queues `slice_recitation_track_task(track_id, ayah_keys=changed)` so only the changed ayahs are
 re-sliced (and only they are validated). Deploy note: workers older than this change reject the
-`ayah_keys` kwarg, so roll out the Celery workers before (or with) the web servers. `RecitationAyahTiming.review_status` (`unreviewed` / `approved` /
+`ayah_keys` kwarg (and don't know `sync_recitations_json_task`), and such a job fails without
+retry, leaving those ayahs' audio stale: finish updating every Celery worker before any web
+server runs this code. `RecitationAyahTiming.review_status` (`unreviewed` / `approved` /
 `flagged`, with `reviewed_by` and `reviewed_at`) is set by
 `POST /portal/recitation-tracks/{id}/timings/review/` (at most 300 timed ayahs per call;
 untimed ones are rejected with `ayah_not_timed`; it takes the same track lock as a save; with the `revision` the reviewer read, a stale one gets 409 `timings_conflict`, so an approval cannot land on times saved since). Review state is portal-only: it is not published
