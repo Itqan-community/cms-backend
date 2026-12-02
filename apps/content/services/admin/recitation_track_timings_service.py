@@ -11,7 +11,13 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from simple_history.utils import bulk_create_with_history, bulk_update_with_history
 
-from apps.content.models import CategoryChoice, RecitationAyahTiming, RecitationSurahTrack
+from apps.content.models import (
+    CategoryChoice,
+    RecitationAyahTiming,
+    RecitationSentenceTiming,
+    RecitationSurahTrack,
+    RecitationWordTiming,
+)
 from apps.content.services.admin.recitation_audio_slicing_service import is_canonical_ayah_key
 from apps.core.mixins.constants import QURAN_SURAHS
 from apps.core.ninja_utils.errors import ItqanError
@@ -34,6 +40,11 @@ class TrackTimingAyah:
     review_status: str | None = None
     reviewed_by: str | None = None
     reviewed_at: datetime | None = None
+    confidence: float | None = None
+
+
+WORD_FIELDS = ("ayah_key", "order", "position", "text", "start_ms", "end_ms", "confidence", "repetition_type")
+SENTENCE_FIELDS = ("index", "start_ayah", "end_ayah", "text", "start_ms", "end_ms", "confidence", "repetition_type")
 
 
 @dataclass
@@ -45,6 +56,10 @@ class TrackTimings:
     duration_ms: int | None
     revision: str
     ayahs: list[TrackTimingAyah] = field(default_factory=list)
+    # Levels the track has, coarsest first: "ayah", "sentence", "word".
+    levels: list[str] = field(default_factory=list)
+    words: list[dict] = field(default_factory=list)
+    sentences: list[dict] = field(default_factory=list)
 
 
 def ayah_number(ayah_key: str) -> int:
@@ -58,11 +73,31 @@ def reviewer_name(user) -> str | None:
     return user.name or user.email
 
 
-def timings_revision(rows) -> str:
-    """Fingerprint of a track's timings (keys and times only; review changes keep it)."""
+def timings_revision(rows, words: list[dict] = (), sentences: list[dict] = ()) -> str:
+    """Fingerprint of a track's timings at every level (keys and times only; review changes keep it).
+
+    `words` and `sentences` are the sorted dicts `word_rows` / `sentence_rows` return; a track
+    without them fingerprints exactly as before they existed.
+    """
     ordered = sorted(rows, key=lambda r: (ayah_number(r.ayah_key), r.ayah_key))
     payload = "".join(f"{r.ayah_key}:{r.start_ms}:{r.end_ms};" for r in ordered)
+    payload += "".join(f"w:{w['ayah_key']}:{w['order']}:{w['start_ms']}:{w['end_ms']};" for w in words)
+    payload += "".join(
+        f"s:{s['index']}:{s['start_ayah']}:{s['end_ayah']}:{s['start_ms']}:{s['end_ms']};" for s in sentences
+    )
     return hashlib.sha1(payload.encode(), usedforsecurity=False).hexdigest()
+
+
+def word_rows(track: RecitationSurahTrack) -> list[dict]:
+    """The track's word timings as dicts, by ayah number then recited order."""
+    rows = list(RecitationWordTiming.objects.filter(track=track).values(*WORD_FIELDS))
+    rows.sort(key=lambda w: (ayah_number(w["ayah_key"]), w["order"]))
+    return rows
+
+
+def sentence_rows(track: RecitationSurahTrack) -> list[dict]:
+    """The track's sentence (breath group) timings as dicts, by index."""
+    return list(RecitationSentenceTiming.objects.filter(track=track).order_by("index").values(*SENTENCE_FIELDS))
 
 
 class RecitationTrackTimingsService:
@@ -84,9 +119,18 @@ class RecitationTrackTimingsService:
         # Full rows (no .only()): history rows copy every field, and deferred ones would load one by one.
         return list(RecitationAyahTiming.objects.filter(track=track).select_related("reviewed_by"))
 
-    def read(self, track: RecitationSurahTrack, rows: list[RecitationAyahTiming] | None = None) -> TrackTimings:
-        """Every ayah of the track's surah with its text, timing (if any) and review state."""
+    def read(
+        self,
+        track: RecitationSurahTrack,
+        rows: list[RecitationAyahTiming] | None = None,
+        words: list[dict] | None = None,
+        sentences: list[dict] | None = None,
+    ) -> TrackTimings:
+        """Every ayah of the track's surah with its text, timing (if any) and review state, plus
+        the track's word and sentence timings."""
         rows = self.timing_rows(track) if rows is None else rows
+        words = word_rows(track) if words is None else words
+        sentences = sentence_rows(track) if sentences is None else sentences
         by_number = {ayah_number(r.ayah_key): r for r in rows}
         texts = dict(
             Ayah.objects.filter(surah_id=track.surah_number)
@@ -106,15 +150,20 @@ class RecitationTrackTimingsService:
                 ayah.review_status = row.review_status
                 ayah.reviewed_by = reviewer_name(row.reviewed_by)
                 ayah.reviewed_at = row.reviewed_at
+                ayah.confidence = row.confidence
             ayahs.append(ayah)
+        levels = [level for level, present in (("ayah", rows), ("sentence", sentences), ("word", words)) if present]
         return TrackTimings(
             track_id=track.id,
             asset_id=track.asset_id,
             quality_id=track.quality_id,
             surah_number=track.surah_number,
             duration_ms=track.duration_ms or None,
-            revision=timings_revision(rows),
+            revision=timings_revision(rows, words, sentences),
             ayahs=ayahs,
+            levels=levels,
+            words=words,
+            sentences=sentences,
         )
 
     def save(
@@ -128,7 +177,8 @@ class RecitationTrackTimingsService:
         """
         track = self.get_track(track_id, publisher_q, for_update=True)
         rows = self.timing_rows(track)
-        current = timings_revision(rows)
+        words, sentences = word_rows(track), sentence_rows(track)
+        current = timings_revision(rows, words, sentences)
         if revision != current:
             raise ItqanError(
                 error_name="timings_conflict",
