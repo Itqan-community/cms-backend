@@ -1,0 +1,643 @@
+{
+ "surah_id": 2,
+ "surah_name": "البقرة",
+ "audio_file": "2ـ سورة البقرة محمد الوادعي.mp3",
+ "riwaya": "hafsh",
+ "method": "hybrid",
+ "total_ayahs": 1,
+ "total_breath_groups": 5,
+ "ayahs": [
+  {
+   "ayah_number": 74,
+   "start": 1422.807,
+   "end": 1465.077,
+   "text": "ثُمَّ قَسَتْ قُلُوبُكُم مِّنۢ بَعْدِ ذَٰلِكَ فَهِىَ كَٱلْحِجَارَةِ أَوْ أَشَدُّ قَسْوَةً ۚ وَإِنَّ مِنَ ٱلْحِجَارَةِ لَمَا يَتَفَجَّرُ مِنْهُ ٱلْأَنْهَـٰرُ ۚ وَإِنَّ مِنْهَا لَمَا يَشَّقَّقُ فَيَخْرُجُ مِنْهُ ٱلْمَآءُ ۚ وَإِنَّ مِنْهَا لَمَا يَهْبِطُ مِنْ خَشْيَةِ ٱللَّهِ ۗ وَمَا ٱللَّهُ بِغَـٰفِلٍ عَمَّا تَعْمَلُونَ",
+   "similarity": 0.98,
+   "words": [
+    {
+     "word": "ثُمَّ",
+     "start": 1422.807,
+     "end": 1424.2,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "قَسَتْ",
+     "start": 1424.2,
+     "end": 1424.844,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "قُلُوبُكُم",
+     "start": 1424.844,
+     "end": 1426.67,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "مِّنۢ",
+     "start": 1426.67,
+     "end": 1427.45,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "بَعْدِ",
+     "start": 1427.45,
+     "end": 1428.01,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "ذَٰلِكَ",
+     "start": 1428.01,
+     "end": 1428.86,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "فَهِىَ",
+     "start": 1428.86,
+     "end": 1429.42,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "كَٱلْحِجَارَةِ",
+     "start": 1429.42,
+     "end": 1430.84,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "أَوْ",
+     "start": 1430.84,
+     "end": 1431.2,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "أَشَدُّ",
+     "start": 1431.2,
+     "end": 1431.96,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "قَسْوَةً ۚ",
+     "start": 1431.96,
+     "end": 1432.78,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "وَإِنَّ",
+     "start": 1433.361,
+     "end": 1434.524,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "مِنَ",
+     "start": 1434.524,
+     "end": 1434.911,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱلْحِجَارَةِ",
+     "start": 1434.911,
+     "end": 1436.118,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "لَمَا",
+     "start": 1436.118,
+     "end": 1436.767,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "يَتَفَجَّرُ",
+     "start": 1436.767,
+     "end": 1438.032,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "مِنْهُ",
+     "start": 1438.032,
+     "end": 1438.544,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱلْأَنْهَـٰرُ ۚ",
+     "start": 1438.544,
+     "end": 1441.245,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "وَإِنَّ",
+     "start": 1441.42,
+     "end": 1442.82,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "مِنْهَا",
+     "start": 1442.82,
+     "end": 1443.53,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "لَمَا",
+     "start": 1443.53,
+     "end": 1444.19,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "يَشَّقَّقُ",
+     "start": 1444.19,
+     "end": 1445.56,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "فَيَخْرُجُ",
+     "start": 1445.56,
+     "end": 1446.64,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "مِنْهُ",
+     "start": 1446.64,
+     "end": 1447.11,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱلْمَآءُ ۚ",
+     "start": 1447.11,
+     "end": 1449.48,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "مِنْهُ",
+     "start": 1450.02,
+     "end": 1450.1,
+     "ayah_number": 74,
+     "confidence": 1.0,
+     "is_repetition": true,
+     "repetition_type": "waqf_ibtida"
+    },
+    {
+     "word": "ٱلْمَآءُ ۚ",
+     "start": 1450.22,
+     "end": 1451.42,
+     "ayah_number": 74,
+     "confidence": 1.0,
+     "is_repetition": true,
+     "repetition_type": "waqf_ibtida"
+    },
+    {
+     "word": "وَإِنَّ",
+     "start": 1451.44,
+     "end": 1451.56,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "مِنْهَا",
+     "start": 1451.64,
+     "end": 1452.4,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "لَمَا",
+     "start": 1452.5,
+     "end": 1453.08,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "يَهْبِطُ",
+     "start": 1453.18,
+     "end": 1454.08,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "مِنْ",
+     "start": 1454.14,
+     "end": 1454.42,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "خَشْيَةِ",
+     "start": 1454.54,
+     "end": 1455.34,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱللَّهِ ۗ",
+     "start": 1455.62,
+     "end": 1457.76,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "وَمَا",
+     "start": 1458.32,
+     "end": 1458.641,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱللَّهُ",
+     "start": 1458.641,
+     "end": 1459.482,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "بِغَـٰفِلٍ",
+     "start": 1459.482,
+     "end": 1460.704,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "عَمَّا",
+     "start": 1460.704,
+     "end": 1462.406,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "تَعْمَلُونَ",
+     "start": 1462.406,
+     "end": 1465.077,
+     "ayah_number": 74,
+     "confidence": 1.0
+    }
+   ]
+  }
+ ],
+ "breath_groups": [
+  {
+   "group_index": 132,
+   "start_time": 1422.807,
+   "end_time": 1433.065,
+   "duration": 10.258,
+   "text": "ثُمَّ قَسَتْ قُلُوبُكُم مِّنۢ بَعْدِ ذَٰلِكَ فَهِىَ كَٱلْحِجَارَةِ أَوْ أَشَدُّ قَسْوَةً ۚ",
+   "words": [
+    {
+     "word": "ثُمَّ",
+     "start": 1423.08,
+     "end": 1424.2,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "قَسَتْ",
+     "start": 1424.2,
+     "end": 1424.844,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "قُلُوبُكُم",
+     "start": 1424.844,
+     "end": 1426.67,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "مِّنۢ",
+     "start": 1426.67,
+     "end": 1427.45,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "بَعْدِ",
+     "start": 1427.45,
+     "end": 1428.01,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "ذَٰلِكَ",
+     "start": 1428.01,
+     "end": 1428.86,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "فَهِىَ",
+     "start": 1428.86,
+     "end": 1429.42,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "كَٱلْحِجَارَةِ",
+     "start": 1429.42,
+     "end": 1430.84,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "أَوْ",
+     "start": 1430.84,
+     "end": 1431.2,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "أَشَدُّ",
+     "start": 1431.2,
+     "end": 1431.96,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "قَسْوَةً ۚ",
+     "start": 1431.96,
+     "end": 1432.78,
+     "ayah_number": 74,
+     "confidence": 1.0
+    }
+   ],
+   "ayah_numbers": [
+    74
+   ],
+   "overlap_text": ""
+  },
+  {
+   "group_index": 133,
+   "start_time": 1433.065,
+   "end_time": 1441.327,
+   "duration": 8.262,
+   "text": "وَإِنَّ مِنَ ٱلْحِجَارَةِ لَمَا يَتَفَجَّرُ مِنْهُ ٱلْأَنْهَـٰرُ ۚ",
+   "words": [
+    {
+     "word": "وَإِنَّ",
+     "start": 1433.361,
+     "end": 1434.524,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "مِنَ",
+     "start": 1434.524,
+     "end": 1434.911,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱلْحِجَارَةِ",
+     "start": 1434.911,
+     "end": 1436.118,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "لَمَا",
+     "start": 1436.118,
+     "end": 1436.767,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "يَتَفَجَّرُ",
+     "start": 1436.767,
+     "end": 1438.032,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "مِنْهُ",
+     "start": 1438.032,
+     "end": 1438.544,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱلْأَنْهَـٰرُ ۚ",
+     "start": 1438.544,
+     "end": 1441.245,
+     "ayah_number": 74,
+     "confidence": 1.0
+    }
+   ],
+   "ayah_numbers": [
+    74
+   ],
+   "overlap_text": ""
+  },
+  {
+   "group_index": 134,
+   "start_time": 1441.327,
+   "end_time": 1449.755,
+   "duration": 8.428,
+   "text": "وَإِنَّ مِنْهَا لَمَا يَشَّقَّقُ فَيَخْرُجُ مِنْهُ ٱلْمَآءُ ۚ",
+   "words": [
+    {
+     "word": "وَإِنَّ",
+     "start": 1441.42,
+     "end": 1442.82,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "مِنْهَا",
+     "start": 1442.82,
+     "end": 1443.53,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "لَمَا",
+     "start": 1443.53,
+     "end": 1444.19,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "يَشَّقَّقُ",
+     "start": 1444.19,
+     "end": 1445.56,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "فَيَخْرُجُ",
+     "start": 1445.56,
+     "end": 1446.64,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "مِنْهُ",
+     "start": 1446.64,
+     "end": 1447.11,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱلْمَآءُ ۚ",
+     "start": 1447.11,
+     "end": 1449.48,
+     "ayah_number": 74,
+     "confidence": 1.0
+    }
+   ],
+   "ayah_numbers": [
+    74
+   ],
+   "overlap_text": ""
+  },
+  {
+   "group_index": 135,
+   "start_time": 1449.755,
+   "end_time": 1458.035,
+   "duration": 8.28,
+   "text": "مِنْهُ ٱلْمَآءُ ۚ وَإِنَّ مِنْهَا لَمَا يَهْبِطُ مِنْ خَشْيَةِ ٱللَّهِ ۗ",
+   "words": [
+    {
+     "word": "مِنْهُ",
+     "start": 1450.02,
+     "end": 1450.1,
+     "ayah_number": 74,
+     "confidence": 1.0,
+     "is_repetition": true,
+     "repetition_type": "waqf_ibtida"
+    },
+    {
+     "word": "ٱلْمَآءُ ۚ",
+     "start": 1450.22,
+     "end": 1451.42,
+     "ayah_number": 74,
+     "confidence": 1.0,
+     "is_repetition": true,
+     "repetition_type": "waqf_ibtida"
+    },
+    {
+     "word": "وَإِنَّ",
+     "start": 1451.44,
+     "end": 1451.56,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "مِنْهَا",
+     "start": 1451.64,
+     "end": 1452.4,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "لَمَا",
+     "start": 1452.5,
+     "end": 1453.08,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "يَهْبِطُ",
+     "start": 1453.18,
+     "end": 1454.08,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "مِنْ",
+     "start": 1454.14,
+     "end": 1454.42,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "خَشْيَةِ",
+     "start": 1454.54,
+     "end": 1455.34,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱللَّهِ ۗ",
+     "start": 1455.62,
+     "end": 1457.76,
+     "ayah_number": 74,
+     "confidence": 1.0
+    }
+   ],
+   "ayah_numbers": [
+    74
+   ],
+   "is_repetition": true,
+   "repetition_type": "waqf_ibtida",
+   "overlap_text": "وءننننمنهاالمااي"
+  },
+  {
+   "group_index": 136,
+   "start_time": 1458.035,
+   "end_time": 1465.077,
+   "duration": 7.042,
+   "text": "وَمَا ٱللَّهُ بِغَـٰفِلٍ عَمَّا تَعْمَلُونَ",
+   "words": [
+    {
+     "word": "وَمَا",
+     "start": 1458.32,
+     "end": 1458.641,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "ٱللَّهُ",
+     "start": 1458.641,
+     "end": 1459.482,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "بِغَـٰفِلٍ",
+     "start": 1459.482,
+     "end": 1460.704,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "عَمَّا",
+     "start": 1460.704,
+     "end": 1462.406,
+     "ayah_number": 74,
+     "confidence": 1.0
+    },
+    {
+     "word": "تَعْمَلُونَ",
+     "start": 1462.406,
+     "end": 1464.864,
+     "ayah_number": 74,
+     "confidence": 1.0
+    }
+   ],
+   "ayah_numbers": [
+    74
+   ],
+   "overlap_text": ""
+  }
+ ]
+}
