@@ -92,27 +92,31 @@ class IssueReportService:
                     status_code=400,
                 ) from None
 
-        existing = self.repo.find_pending_app_report(
-            source_app=source_app,
-            asset=asset,
-            description=clean_description,
-            context=clean_context,
-            contact_email=clean_email,
-            since=timezone.now() - APP_REPORT_DEDUPE_WINDOW,
-        )
-        if existing is not None:
-            logger.info(f"App issue report resent [report_id={existing.pk}, app_id={source_app.pk}]")
-            return existing, False
+        # Reports from one app take turns, so two identical sends at once (a double tap) cannot both
+        # miss the resend check and file twice.
+        with transaction.atomic():
+            self.repo.lock_source_app(source_app)
+            existing = self.repo.find_pending_app_report(
+                source_app=source_app,
+                asset=asset,
+                description=clean_description,
+                context=clean_context,
+                contact_email=clean_email,
+                since=timezone.now() - APP_REPORT_DEDUPE_WINDOW,
+            )
+            if existing is not None:
+                logger.info(f"App issue report resent [report_id={existing.pk}, app_id={source_app.pk}]")
+                return existing, False
 
-        report = self.repo.create_issue_report(
-            reporter=None,
-            asset=asset,
-            description=clean_description,
-            status=ContentIssueReport.StatusChoice.PENDING,
-            context=clean_context,
-            source_app=source_app,
-            contact_email=clean_email,
-        )
+            report = self.repo.create_issue_report(
+                reporter=None,
+                asset=asset,
+                description=clean_description,
+                status=ContentIssueReport.StatusChoice.PENDING,
+                context=clean_context,
+                source_app=source_app,
+                contact_email=clean_email,
+            )
         logger.info(f"App issue report created [report_id={report.pk}, app_id={source_app.pk}, asset_id={asset.pk}]")
         return report, True
 
