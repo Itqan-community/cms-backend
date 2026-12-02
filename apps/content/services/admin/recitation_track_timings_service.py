@@ -3,16 +3,23 @@
 from dataclasses import dataclass, field
 from datetime import datetime
 import hashlib
+import itertools
 import logging
 
 from django.db.models import Q
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
+from simple_history.utils import bulk_create_with_history, bulk_update_with_history
 
 from apps.content.models import CategoryChoice, RecitationAyahTiming, RecitationSurahTrack
+from apps.core.mixins.constants import QURAN_SURAHS
 from apps.core.ninja_utils.errors import ItqanError
 from apps.quran.models import Ayah
 
 logger = logging.getLogger(__name__)
+
+# A saved ayah may end slightly past the measured track length (MP3 duration estimates drift).
+END_AFTER_TRACK_TOLERANCE_MS = 500
 
 
 @dataclass
@@ -72,20 +79,8 @@ class RecitationTrackTimingsService:
         return track
 
     def timing_rows(self, track: RecitationSurahTrack) -> list[RecitationAyahTiming]:
-        return list(
-            RecitationAyahTiming.objects.filter(track=track)
-            .select_related("reviewed_by")
-            .only(
-                "id",
-                "ayah_key",
-                "start_ms",
-                "end_ms",
-                "review_status",
-                "reviewed_at",
-                "reviewed_by__name",
-                "reviewed_by__email",
-            )
-        )
+        # Full rows (no .only()): history rows copy every field, and deferred ones would load one by one.
+        return list(RecitationAyahTiming.objects.filter(track=track).select_related("reviewed_by"))
 
     def read(self, track: RecitationSurahTrack, rows: list[RecitationAyahTiming] | None = None) -> TrackTimings:
         """Every ayah of the track's surah with its text, timing (if any) and review state."""
@@ -97,7 +92,8 @@ class RecitationTrackTimingsService:
             .values_list("number_in_surah", "text")
         )
         # Quran text missing (e.g. a bare dev database): still list the timed ayahs.
-        numbers = sorted(set(texts) | set(by_number))
+        surah_ayahs = QURAN_SURAHS.get(track.surah_number, {}).get("ayahs_count", 0)
+        numbers = sorted(set(range(1, surah_ayahs + 1)) | set(texts) | set(by_number))
         ayahs = []
         for number in numbers:
             row = by_number.get(number)
@@ -118,3 +114,106 @@ class RecitationTrackTimingsService:
             revision=timings_revision(rows),
             ayahs=ayahs,
         )
+
+    def save(
+        self, track_id: int, publisher_q: Q, revision: str, ayahs: list[dict], user
+    ) -> tuple[TrackTimings, list[str]]:
+        """Upsert the listed ayahs' timings after a revision check and validation.
+
+        Must run inside a transaction (the track row is locked so two saves serialize).
+        Returns the fresh timings and the keys whose start/end changed. A changed approved
+        timing goes back to unreviewed; a flagged one stays flagged until someone approves it.
+        """
+        track = self.get_track(track_id, publisher_q, for_update=True)
+        rows = self.timing_rows(track)
+        current = timings_revision(rows)
+        if revision != current:
+            raise ItqanError(
+                error_name="timings_conflict",
+                message=_("Someone else saved this surah's timings. Reload to see them."),
+                status_code=409,
+                extra={"revision": current},
+            )
+
+        self._validate(track, rows, ayahs)
+
+        by_key = {row.ayah_key: row for row in rows}
+        to_update, to_create, changed = [], [], []
+        for item in ayahs:
+            row = by_key.get(item["ayah_key"])
+            if row is None:
+                to_create.append(
+                    RecitationAyahTiming(
+                        track=track,
+                        ayah_key=item["ayah_key"],
+                        start_ms=item["start_ms"],
+                        end_ms=item["end_ms"],
+                        duration_ms=item["end_ms"] - item["start_ms"],
+                    )
+                )
+                changed.append(item["ayah_key"])
+                continue
+            if (row.start_ms, row.end_ms) == (item["start_ms"], item["end_ms"]):
+                continue
+            row.start_ms, row.end_ms = item["start_ms"], item["end_ms"]
+            row.duration_ms = row.end_ms - row.start_ms
+            if row.review_status == RecitationAyahTiming.ReviewStatus.APPROVED:
+                row.review_status = RecitationAyahTiming.ReviewStatus.UNREVIEWED
+                row.reviewed_by = None
+                row.reviewed_at = None
+            row.updated_at = timezone.now()
+            to_update.append(row)
+            changed.append(row.ayah_key)
+
+        if to_update:
+            bulk_update_with_history(
+                to_update,
+                RecitationAyahTiming,
+                ["start_ms", "end_ms", "duration_ms", "review_status", "reviewed_by", "reviewed_at", "updated_at"],
+                default_user=user,
+            )
+        if to_create:
+            bulk_create_with_history(to_create, RecitationAyahTiming, default_user=user)
+
+        changed.sort(key=ayah_number)
+        logger.info(f"Track timings saved [track_id={track.id}, changed={len(changed)}]")
+        return self.read(track), changed
+
+    def _validate(self, track: RecitationSurahTrack, rows: list[RecitationAyahTiming], ayahs: list[dict]) -> None:
+        surah_ayahs = QURAN_SURAHS.get(track.surah_number, {}).get("ayahs_count", 0)
+        errors: list[dict] = []
+        seen: set[str] = set()
+        valid: dict[int, tuple[int, int]] = {}
+        for item in ayahs:
+            key = item["ayah_key"]
+            surah, _sep, number = key.partition(":")
+            if surah != str(track.surah_number) or not number.isdigit() or not 1 <= int(number) <= surah_ayahs:
+                errors.append({"ayah_key": key, "code": "ayah_not_in_surah"})
+                continue
+            if key in seen:
+                errors.append({"ayah_key": key, "code": "duplicate_ayah"})
+                continue
+            seen.add(key)
+            if item["start_ms"] >= item["end_ms"]:
+                errors.append({"ayah_key": key, "code": "start_not_before_end"})
+                continue
+            if track.duration_ms and item["end_ms"] > track.duration_ms + END_AFTER_TRACK_TOLERANCE_MS:
+                errors.append({"ayah_key": key, "code": "end_after_track"})
+                continue
+            valid[int(number)] = (item["start_ms"], item["end_ms"])
+
+        if not errors:
+            merged = {ayah_number(row.ayah_key): (row.start_ms, row.end_ms) for row in rows}
+            merged.update(valid)
+            ordered = sorted(merged.items())
+            for (prev_number, (_prev_start, prev_end)), (number, (start, _end)) in itertools.pairwise(ordered):
+                if start < prev_end and (number in valid or prev_number in valid):
+                    errors.append({"ayah_key": f"{track.surah_number}:{number}", "code": "overlap"})
+
+        if errors:
+            raise ItqanError(
+                error_name="validation_error",
+                message=_("Some ayah timings are not valid."),
+                status_code=400,
+                extra=errors,
+            )
