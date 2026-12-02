@@ -14,24 +14,32 @@ from apps.core.services.email import email_service
 logger = logging.getLogger(__name__)
 
 
+def _app_name(report: ContentIssueReport) -> str:
+    """The app a report came through, for the email's wording; empty for a report made on Fanar."""
+    if report.reporter_id is not None or report.source_app is None:
+        return ""
+    return report.source_app.name
+
+
 class IssueReportNotificationService:
     def notify_status_changed(self, report_id: int, old_status: str, new_status: str) -> None:
         try:
-            report = ContentIssueReport.objects.select_related("reporter", "asset").get(pk=report_id)
+            report = ContentIssueReport.objects.select_related("reporter", "source_app", "asset").get(pk=report_id)
         except ContentIssueReport.DoesNotExist:
             logger.warning(f"ContentIssueReport not found, skipping email [report_id={report_id}]")
             return
 
-        reporter_email = report.reporter.email
+        reporter_email = report.reply_email
         if not reporter_email:
-            logger.warning(f"Reporter has no email, skipping [report_id={report_id}]")
+            logger.info(f"Report has no reply address, skipping [report_id={report_id}]")
             return
 
         old_label = ContentIssueReport.StatusChoice(old_status).label
         new_label = ContentIssueReport.StatusChoice(new_status).label
         asset_name = report.asset.name if report.asset else f"Issue #{report_id}"
         portal_base = getattr(settings, "FRONTEND_BASE_URL", "").rstrip("/")
-        issue_url = f"{portal_base}/issues/{report_id}"
+        # An app's end user has no Fanar account, so there is no issue page to send them to.
+        issue_url = f"{portal_base}/issues/{report_id}" if report.reporter_id is not None else ""
 
         email_service.send_email(
             subject=format_lazy(
@@ -49,6 +57,7 @@ class IssueReportNotificationService:
                 "old_status": old_label,
                 "new_status": new_label,
                 "issue_url": issue_url,
+                "app_name": _app_name(report),
             },
         )
         logger.info(
@@ -59,16 +68,16 @@ class IssueReportNotificationService:
         """Email a new comment to the reporter; the publisher never sees their address."""
         try:
             comment = ContentIssueReportComment.objects.select_related(
-                "report__reporter", "report__asset__publisher"
+                "report__reporter", "report__source_app", "report__asset__publisher"
             ).get(pk=comment_id)
         except ContentIssueReportComment.DoesNotExist:
             logger.warning(f"ContentIssueReportComment not found, skipping email [comment_id={comment_id}]")
             return
 
         report = comment.report
-        reporter_email = report.reporter.email
+        reporter_email = report.reply_email
         if not reporter_email:
-            logger.warning(f"Reporter has no email, skipping [report_id={report.pk}, comment_id={comment_id}]")
+            logger.info(f"Report has no reply address, skipping [report_id={report.pk}, comment_id={comment_id}]")
             return
 
         asset = report.asset
@@ -86,6 +95,7 @@ class IssueReportNotificationService:
                 "context_label": lazy(format_issue_context, str)(report.context) if report.context else "",
                 "comment_body": comment.body,
                 "asset_url": f"{portal_base}/gallery/asset/{asset.pk}" if asset else portal_base,
+                "app_name": _app_name(report),
             },
         )
         logger.info(f"Issue comment notification sent [report_id={report.pk}, comment_id={comment_id}]")
