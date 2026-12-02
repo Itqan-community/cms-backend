@@ -31,6 +31,29 @@ class TrackTimingAyahOut(Schema):
     review_status: Literal["unreviewed", "approved", "flagged"] | None
     reviewed_by: str | None
     reviewed_at: datetime | None
+    confidence: float | None = Field(None, description="Aligner confidence for the ayah (0..1), when the file gave one")
+
+
+class TrackTimingWordOut(Schema):
+    ayah_key: str
+    order: int = Field(..., description="1-based place in what was recited in the ayah (repetitions included)")
+    position: int | None = Field(None, description="1-based word position in the ayah's text, when known")
+    text: str
+    start_ms: int
+    end_ms: int
+    confidence: float | None
+    repetition_type: str = Field(..., description='Why the word is recited again (e.g. "waqf_ibtida"); "" if not')
+
+
+class TrackTimingSentenceOut(Schema):
+    index: int = Field(..., description="1-based order of the sentence (breath group) in the track")
+    start_ayah: int
+    end_ayah: int
+    text: str
+    start_ms: int
+    end_ms: int
+    confidence: float | None
+    repetition_type: str
 
 
 class TrackTimingsOut(Schema):
@@ -40,7 +63,12 @@ class TrackTimingsOut(Schema):
     surah_number: int
     duration_ms: int | None
     revision: str
+    levels: list[Literal["ayah", "sentence", "word"]] = Field(
+        ..., description="Timing levels the track has, coarsest first"
+    )
     ayahs: list[TrackTimingAyahOut]
+    words: list[TrackTimingWordOut] = Field(..., description="Word timings, by ayah then recited order")
+    sentences: list[TrackTimingSentenceOut] = Field(..., description="Sentence (breath group) timings, by index")
 
 
 @router.get(

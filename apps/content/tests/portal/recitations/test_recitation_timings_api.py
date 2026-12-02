@@ -264,7 +264,140 @@ class GetTrackTimingsTest(TrackTimingsBaseTest):
             response = self.client.get(timings_url(self.track.id))
         self.assertEqual(200, response.status_code)
         self.assertEqual(len(small.captured_queries), len(large.captured_queries))
-        self.assertLessEqual(len(large.captured_queries), 8)
+        self.assertLessEqual(len(large.captured_queries), 10)  # + the word and sentence reads
+
+    def _add_finer_levels(self):
+        RecitationAyahTiming.objects.filter(pk=self.timings[2].pk).update(confidence=0.82)
+        RecitationWordTiming.objects.create(
+            track=self.track, ayah_key="2:2", order=2, position=2, text="ٱلۡكِتَٰبُ", start_ms=11_000, end_ms=12_000
+        )
+        RecitationWordTiming.objects.create(
+            track=self.track,
+            ayah_key="2:2",
+            order=3,
+            position=1,
+            text="ذَٰلِكَ",
+            start_ms=12_100,
+            end_ms=12_600,
+            confidence=0.7,
+            repetition_type="waqf_ibtida",
+        )
+        RecitationWordTiming.objects.create(
+            track=self.track, ayah_key="2:2", order=1, position=1, text="ذَٰلِكَ", start_ms=10_000, end_ms=10_900
+        )
+        RecitationWordTiming.objects.create(
+            track=self.track, ayah_key="2:1", order=1, position=1, text="الٓمٓ", start_ms=0, end_ms=9_500
+        )
+        RecitationSentenceTiming.objects.create(
+            track=self.track, index=2, start_ayah=2, end_ayah=2, text="ب", start_ms=10_000, end_ms=19_500
+        )
+        RecitationSentenceTiming.objects.create(
+            track=self.track,
+            index=1,
+            start_ayah=1,
+            end_ayah=1,
+            text="أ",
+            start_ms=0,
+            end_ms=9_500,
+            confidence=0.98,
+            repetition_type="verse_retake",
+        )
+
+    def test_get_track_timings_where_finer_levels_should_list_words_and_sentences_in_order(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_READ_RECITATION)
+        self._add_finer_levels()
+
+        # Act
+        response = self.client.get(timings_url(self.track.id))
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        body = response.json()
+        self.assertEqual(["ayah", "sentence", "word"], body["levels"])
+        self.assertEqual(0.82, body["ayahs"][1]["confidence"])
+        self.assertIsNone(body["ayahs"][0]["confidence"])
+        self.assertEqual(
+            [("2:1", 1), ("2:2", 1), ("2:2", 2), ("2:2", 3)], [(w["ayah_key"], w["order"]) for w in body["words"]]
+        )
+        self.assertEqual(
+            {
+                "ayah_key": "2:2",
+                "order": 3,
+                "position": 1,
+                "text": "ذَٰلِكَ",
+                "start_ms": 12_100,
+                "end_ms": 12_600,
+                "confidence": 0.7,
+                "repetition_type": "waqf_ibtida",
+            },
+            body["words"][3],
+        )
+        self.assertEqual([1, 2], [x["index"] for x in body["sentences"]])
+        self.assertEqual(
+            {
+                "index": 1,
+                "start_ayah": 1,
+                "end_ayah": 1,
+                "text": "أ",
+                "start_ms": 0,
+                "end_ms": 9_500,
+                "confidence": 0.98,
+                "repetition_type": "verse_retake",
+            },
+            body["sentences"][0],
+        )
+
+    def test_get_track_timings_where_only_ayah_timings_should_report_ayah_level_and_empty_lists(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_READ_RECITATION)
+
+        # Act
+        body = self.client.get(timings_url(self.track.id)).json()
+
+        # Assert
+        self.assertEqual((["ayah"], [], []), (body["levels"], body["words"], body["sentences"]))
+
+    def test_get_track_timings_where_a_word_or_sentence_moves_should_change_revision(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_READ_RECITATION)
+        self._add_finer_levels()
+        before = self.client.get(timings_url(self.track.id)).json()["revision"]
+
+        # Act
+        RecitationWordTiming.objects.filter(track=self.track, ayah_key="2:1").update(end_ms=9_400)
+        after_word = self.client.get(timings_url(self.track.id)).json()["revision"]
+        RecitationSentenceTiming.objects.filter(track=self.track, index=2).update(start_ms=10_100)
+        after_sentence = self.client.get(timings_url(self.track.id)).json()["revision"]
+
+        # Assert
+        self.assertEqual(3, len({before, after_word, after_sentence}))
+
+    def test_get_track_timings_where_finer_levels_grow_should_use_constant_queries(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_READ_RECITATION)
+        self._add_finer_levels()
+        self.client.get(timings_url(self.track.id))  # warm auth/permission caches
+
+        # Act / Assert
+        with CaptureQueriesContext(connection) as small:
+            self.client.get(timings_url(self.track.id))
+        for order in range(4, 40):
+            RecitationWordTiming.objects.create(
+                track=self.track, ayah_key="2:2", order=order, start_ms=13_000 + order, end_ms=13_001 + order
+            )
+        RecitationSentenceTiming.objects.create(
+            track=self.track, index=3, start_ayah=3, end_ayah=3, start_ms=20_000, end_ms=29_500
+        )
+        with CaptureQueriesContext(connection) as large:
+            response = self.client.get(timings_url(self.track.id))
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(len(small.captured_queries), len(large.captured_queries))
+        self.assertLessEqual(len(large.captured_queries), 10)
 
 
 class PutTrackTimingsTest(TrackTimingsBaseTest):
