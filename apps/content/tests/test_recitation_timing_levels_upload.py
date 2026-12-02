@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from model_bakery import baker
 
 from apps.content.models import (
@@ -177,3 +179,31 @@ class TimingLevelsUploadTest(BaseTestCase):
         # Assert
         self.assertEqual((0, 0), (stats["words_total"], stats["sentences_total"]))
         self.assertIsNone(RecitationAyahTiming.objects.get(track=self.fatiha, ayah_key="1:1").confidence)
+
+    def _many(self, count: int) -> SimpleUploadedFile:
+        words = [{"word": "w", "start": i / 100, "end": i / 100 + 0.005} for i in range(count)]
+        groups = [
+            {"start_time": i / 100, "end_time": i / 100 + 0.005, "text": "g", "ayah_numbers": [1]} for i in range(count)
+        ]
+        return payload_file(
+            {
+                "surah_id": 1,
+                "ayahs": [{"ayah_number": 1, "start": 0, "end": 10, "words": words}],
+                "breath_groups": groups,
+            }
+        )
+
+    def test_upload_where_many_words_are_replaced_should_not_add_queries_per_row(self):
+        # Arrange (a re-upload replaces the stored rows; deleting them must not go row by row)
+        self._upload(self._many(50))
+        with CaptureQueriesContext(connection) as few:
+            self._upload(self._many(50))
+        self._upload(self._many(500))
+
+        # Act
+        with CaptureQueriesContext(connection) as many:
+            stats = self._upload(self._many(500))
+
+        # Assert
+        self.assertEqual((500, 500), (stats["words_total"], stats["sentences_total"]))
+        self.assertEqual(len(few.captured_queries), len(many.captured_queries))
