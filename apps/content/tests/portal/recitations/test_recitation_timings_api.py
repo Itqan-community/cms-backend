@@ -523,6 +523,20 @@ class ReviewTrackTimingsTest(TrackTimingsBaseTest):
             review_url(self.track.id), data={"ayah_keys": ayah_keys, "status": status}, content_type="application/json"
         )
 
+    def test_review_track_timings_where_called_should_lock_the_track(self):
+        # Arrange (a save locks the track too, so a review never interleaves with one)
+        self.authenticate_user(self.staff_user)
+
+        # Act
+        with CaptureQueriesContext(connection) as queries:
+            response = self._post(["2:1"], "flagged")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        locks = [q["sql"] for q in queries.captured_queries if "FOR UPDATE" in q["sql"]]
+        self.assertEqual(1, len(locks), locks)
+        self.assertIn("content_recitationsurahtrack", locks[0])
+
     def test_review_track_timings_where_approve_should_set_reviewer_and_time(self):
         # Arrange
         self.authenticate_user(self.staff_user)
