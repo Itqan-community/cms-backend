@@ -1,3 +1,21 @@
+## v3.2.0 (2026-12-02)
+
+### Feat
+
+- **usage**: count apps that install with the CLI as integrating apps
+- **issues**: require the word on reports for word-level assets
+- **usage**: backfill old ayah text calls one event per asset
+- **usage**: record the surah of an ayah text call
+- **content**: precompute recitation track waveform peaks for the timestamp editor
+
+### Fix
+
+- **usage**: count each use once in the latest-version share
+- **usage**: count each download or install once in the public gallery counts
+- **issues**: search the asset picker in both languages
+- **usage**: keep a request whose path has non-ASCII digits
+- **usage**: read the surah from a percent-encoded ayah key
+
 ## v3.1.0 (2026-12-01)
 
 ### Feat
