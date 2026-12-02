@@ -142,6 +142,7 @@ class TimingValidationErrorItem(Schema):
         "end_after_track",
         "overlap",
         "word_not_found",
+        "duplicate_word",
         "word_start_not_before_end",
         "word_end_after_track",
         "word_overlap",
