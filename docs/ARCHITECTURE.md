@@ -1171,6 +1171,21 @@ untimed ones are rejected with `ayah_not_timed`; it takes the same track lock as
 and does not gate anything. A saved change sends an approved ayah back to `unreviewed`; a flagged
 one stays flagged. The track list returns `reviewed_ayahs_count` (approved ayahs) per track.
 
+**Word and sentence timings.** Alignment files (Munajjam's format: `ayahs[].words[]` and
+`breath_groups[]`, times in seconds) also fill `RecitationWordTiming` (per track, keyed by
+`ayah_key` + `order`, the word's place in what was recited, so a reciter's restart
+(`repetition_type` `waqf_ibtida`, `verse_retake`) keeps its repeated words; `position` points at
+the word in the ayah's text) and `RecitationSentenceTiming` (breath groups, numbered `index` 1..n
+in time order, `start_ayah`..`end_ayah`). Ayah `similarity` lands in
+`RecitationAyahTiming.confidence`. An upload replaces a level the file carries; a file without it
+keeps the stored rows unless an ayah moved, when they are dropped. Odd rows (a word ending before
+it starts) are kept for the editor to point out. Neither table has history (a full recitation has
+~77k words). The editor's `GET` adds `levels`, `words` and `sentences` and folds them into the
+`revision`; `PUT` takes changed `words` (by ayah and order) and, optionally, the full `sentences`
+list (split / merge renumber it; a sentence with unchanged times keeps its confidence and
+repetition label), validated with `word_*` / `sentence_*` codes that carry `level` and `order` or
+`index`. Words and sentences are portal-only for now: they neither re-slice nor republish.
+
 **Ayah-timing coverage (portal).** The portal recitation list, quality list and track list
 return `ayahs_count`, `timed_ayahs_count` and `timing_status` (`none` / `partial` / `full`)
 per row, built in SQL by `apps/content/timing_coverage.py`. Coverage is counted in ayahs:
