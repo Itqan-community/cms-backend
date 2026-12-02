@@ -116,6 +116,36 @@ class TimingLevelsUploadTest(BaseTestCase):
         locks = [q["sql"] for q in queries.captured_queries if "FOR UPDATE" in q["sql"]]
         self.assertTrue(any("content_recitationsurahtrack" in sql for sql in locks), locks)
 
+    def test_upload_where_an_approved_ayah_moves_should_send_it_back_to_unreviewed(self):
+        # Arrange (as an editor save does: an approval was given to times that are gone)
+        self._upload(fixture_file("001.json"))
+        RecitationAyahTiming.objects.filter(track=self.fatiha, ayah_key__in=["1:1", "1:2"]).update(
+            review_status=RecitationAyahTiming.ReviewStatus.APPROVED
+        )
+        RecitationAyahTiming.objects.filter(track=self.fatiha, ayah_key="1:3").update(
+            review_status=RecitationAyahTiming.ReviewStatus.FLAGGED
+        )
+        moved = payload_file(
+            {
+                "surah_id": 1,
+                "ayahs": [
+                    {"ayah_number": 1, "start": 6.2, "end": 12.072},
+                    {"ayah_number": 3, "start": 20.0, "end": 26.0},
+                ],
+            }
+        )
+
+        # Act
+        self._upload(moved)
+
+        # Assert
+        status = dict(
+            RecitationAyahTiming.objects.filter(track=self.fatiha, ayah_key__in=["1:1", "1:2", "1:3"]).values_list(
+                "ayah_key", "review_status"
+            )
+        )
+        self.assertEqual({"1:1": "unreviewed", "1:2": "approved", "1:3": "flagged"}, status)
+
     def test_upload_where_same_file_uploaded_twice_should_replace_words_and_sentences(self):
         # Arrange
         self._upload(fixture_file("001.json"))

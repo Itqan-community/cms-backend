@@ -316,7 +316,7 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
                 existing = {
                     t.ayah_key: t
                     for t in RecitationAyahTiming.objects.filter(track=track).only(
-                        "id", "ayah_key", "start_ms", "end_ms", "duration_ms", "confidence"
+                        "id", "ayah_key", "start_ms", "end_ms", "duration_ms", "confidence", "review_status"
                     )
                 }
 
@@ -347,6 +347,11 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
                         obj.end_ms = row.end_ms
                         obj.duration_ms = row.duration_ms
                         obj.confidence = row.confidence
+                        # As in an editor save: an approval was given to times that are gone.
+                        if moved and obj.review_status == RecitationAyahTiming.ReviewStatus.APPROVED:
+                            obj.review_status = RecitationAyahTiming.ReviewStatus.UNREVIEWED
+                            obj.reviewed_by = None
+                            obj.reviewed_at = None
                         to_update.append(obj)
                     else:
                         skipped_total += 1
@@ -357,7 +362,15 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
                     bulk_update_with_history(
                         to_update,
                         RecitationAyahTiming,
-                        fields=["start_ms", "end_ms", "duration_ms", "confidence"],
+                        fields=[
+                            "start_ms",
+                            "end_ms",
+                            "duration_ms",
+                            "confidence",
+                            "review_status",
+                            "reviewed_by",
+                            "reviewed_at",
+                        ],
                         batch_size=2000,
                     )
 
