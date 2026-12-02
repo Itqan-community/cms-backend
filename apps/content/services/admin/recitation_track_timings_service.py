@@ -74,7 +74,8 @@ def reviewer_name(user) -> str | None:
 
 
 def timings_revision(rows, words: list[dict] = (), sentences: list[dict] = ()) -> str:
-    """Fingerprint of a track's timings at every level (keys and times only; review changes keep it).
+    """Fingerprint of a track's timings at every level (keys, times and sentence text; review
+    changes keep it).
 
     `words` and `sentences` are the sorted dicts `word_rows` / `sentence_rows` return; a track
     without them fingerprints exactly as before they existed.
@@ -82,8 +83,10 @@ def timings_revision(rows, words: list[dict] = (), sentences: list[dict] = ()) -
     ordered = sorted(rows, key=lambda r: (ayah_number(r.ayah_key), r.ayah_key))
     payload = "".join(f"{r.ayah_key}:{r.start_ms}:{r.end_ms};" for r in ordered)
     payload += "".join(f"w:{w['ayah_key']}:{w['order']}:{w['start_ms']}:{w['end_ms']};" for w in words)
+    # Sentence text is editable, so it counts; its length goes first so no text can fake a boundary.
     payload += "".join(
-        f"s:{s['index']}:{s['start_ayah']}:{s['end_ayah']}:{s['start_ms']}:{s['end_ms']};" for s in sentences
+        f"s:{s['index']}:{s['start_ayah']}:{s['end_ayah']}:{s['start_ms']}:{s['end_ms']}:{len(s['text'])}:{s['text']};"
+        for s in sentences
     )
     return hashlib.sha1(payload.encode(), usedforsecurity=False).hexdigest()
 

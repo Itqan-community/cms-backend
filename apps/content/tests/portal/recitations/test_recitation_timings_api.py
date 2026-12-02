@@ -376,6 +376,20 @@ class GetTrackTimingsTest(TrackTimingsBaseTest):
         # Assert
         self.assertEqual(3, len({before, after_word, after_sentence}))
 
+    def test_get_track_timings_where_a_sentence_text_changes_should_change_revision(self):
+        # Arrange (two editors changing a sentence's text must not overwrite each other)
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_READ_RECITATION)
+        self._add_finer_levels()
+        before = self.client.get(timings_url(self.track.id)).json()["revision"]
+
+        # Act
+        RecitationSentenceTiming.objects.filter(track=self.track, index=1).update(text="أ ب")
+        after = self.client.get(timings_url(self.track.id)).json()["revision"]
+
+        # Assert
+        self.assertNotEqual(before, after)
+
     def test_get_track_timings_where_finer_levels_grow_should_use_constant_queries(self):
         # Arrange
         self.authenticate_user(self.staff_user)
