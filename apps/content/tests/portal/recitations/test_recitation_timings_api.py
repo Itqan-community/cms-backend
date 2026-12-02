@@ -1085,6 +1085,87 @@ class PutFinerTimingsTest(TrackTimingsBaseTest):
         self.assertEqual(200, response.status_code, response.content)
         self.assertEqual(20_100, RecitationSentenceTiming.objects.get(track=self.track, index=3).start_ms)
 
+    def test_put_track_timings_where_stored_sentence_runs_past_the_track_should_come_back_untouched(self):
+        # Arrange (60 000 ms track: sent back as stored, these must be neither refused nor shortened)
+        self.authenticate_user(self.staff_user)
+        for index, (start, end) in ((4, (59_000, 60_200)), (5, (60_000, 60_200))):
+            RecitationSentenceTiming.objects.create(
+                track=self.track, index=index, start_ayah=index, end_ayah=index, text="t", start_ms=start, end_ms=end
+            )
+        stored = [
+            {"start_ayah": 4, "end_ayah": 4, "start_ms": 59_000, "end_ms": 60_200, "text": "t"},
+            {"start_ayah": 5, "end_ayah": 5, "start_ms": 60_000, "end_ms": 60_200, "text": "t"},
+        ]
+        moved = {"start_ayah": 3, "end_ayah": 3, "start_ms": 20_100, "end_ms": 29_500, "text": "s3"}
+
+        # Act
+        response = self._put(sentences=self._sentences(s_3=moved) + stored)
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        ends = list(
+            RecitationSentenceTiming.objects.filter(track=self.track, start_ayah__in=[4, 5])
+            .order_by("start_ayah")
+            .values_list("end_ms", flat=True)
+        )
+        self.assertEqual([60_200, 60_200], ends)
+
+    def test_put_track_timings_where_two_stored_sentences_share_offsets_should_keep_each_ones_metadata(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        RecitationSentenceTiming.objects.create(
+            track=self.track,
+            index=4,
+            start_ayah=4,
+            end_ayah=4,
+            text="a",
+            start_ms=40_000,
+            end_ms=45_000,
+            confidence=0.5,
+            repetition_type="waqf_ibtida",
+        )
+        RecitationSentenceTiming.objects.create(
+            track=self.track,
+            index=5,
+            start_ayah=5,
+            end_ayah=5,
+            text="b",
+            start_ms=40_000,
+            end_ms=45_000,
+            confidence=0.7,
+            repetition_type="",
+        )
+        stored = [
+            {"start_ayah": 4, "end_ayah": 4, "start_ms": 40_000, "end_ms": 45_000, "text": "a"},
+            {"start_ayah": 5, "end_ayah": 5, "start_ms": 40_000, "end_ms": 45_000, "text": "b"},
+        ]
+        moved = {"start_ayah": 3, "end_ayah": 3, "start_ms": 20_100, "end_ms": 29_500, "text": "s3"}
+
+        # Act
+        response = self._put(sentences=self._sentences(s_3=moved) + stored)
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        metadata = {
+            row[0]: row[1:]
+            for row in RecitationSentenceTiming.objects.filter(track=self.track, start_ayah__in=[4, 5]).values_list(
+                "start_ayah", "confidence", "repetition_type"
+            )
+        }
+        self.assertEqual({4: (0.5, "waqf_ibtida"), 5: (0.7, "")}, metadata)
+
+    def test_put_track_timings_where_a_stored_sentence_is_sent_twice_should_400(self):
+        # Arrange (only one copy matches the stored row; the other is an added overlapping duplicate)
+        self.authenticate_user(self.staff_user)
+        sentences = self._sentences() + [self._sentences()[1]]
+
+        # Act
+        response = self._put(sentences=sentences)
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual(["sentence_overlap"], [e["code"] for e in response.json()["extra"]])
+
     def test_put_track_timings_where_word_changed_by_someone_else_should_409(self):
         # Arrange
         self.authenticate_user(self.staff_user)
