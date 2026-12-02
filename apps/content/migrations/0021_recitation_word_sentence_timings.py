@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('content', '0019_recitation_ayah_timing_review'),
+        ('content', '0020_recitation_ayah_timing_review'),
     ]
 
     operations = [

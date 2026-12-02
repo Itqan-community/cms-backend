@@ -8,7 +8,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('simple_history', '0015_recitation_track_waveform_peaks'),
+        ('simple_history', '0016_historicalcontentissuereport_source_app'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
