@@ -423,8 +423,9 @@ class RecitationTrackTimingsService:
 
     @staticmethod
     def _validate_sentences(track: RecitationSurahTrack, current: list[dict], sentences: list[dict]) -> list[dict]:
-        """The full sentence list, in time order: each well formed, inside the track and the surah;
-        a new or moved sentence must not overlap its neighbours (old overlaps don't block a save)."""
+        """The full sentence list, in time order. A new or moved sentence must be well formed,
+        inside the track and the surah, and not overlap its neighbours; a stored one sent back
+        unchanged is not re-checked (an odd uploaded row is a hint, it must not block saving)."""
         surah_ayahs = QURAN_SURAHS.get(track.surah_number, {}).get("ayahs_count", 0)
         stored = {(r["start_ayah"], r["end_ayah"], r["start_ms"], r["end_ms"]) for r in current}
         errors: list[dict] = []
@@ -439,16 +440,18 @@ class RecitationTrackTimingsService:
                 }
             )
 
+        def is_new(item: dict) -> bool:
+            return (item["start_ayah"], item["end_ayah"], item["start_ms"], item["end_ms"]) not in stored
+
         for index, item in enumerate(sentences, start=1):
+            if not is_new(item):
+                continue
             if not 1 <= item["start_ayah"] <= item["end_ayah"] <= surah_ayahs:
                 error(index, item, "sentence_ayahs_invalid")
             elif item["start_ms"] >= item["end_ms"]:
                 error(index, item, "sentence_start_not_before_end")
             elif item["end_ms"] > track.duration_ms + END_AFTER_TRACK_TOLERANCE_MS:
                 error(index, item, "sentence_end_after_track")
-
-        def is_new(item: dict) -> bool:
-            return (item["start_ayah"], item["end_ayah"], item["start_ms"], item["end_ms"]) not in stored
 
         for index, (previous, item) in enumerate(itertools.pairwise(sentences), start=2):
             if item["start_ms"] < previous["end_ms"] and (is_new(item) or is_new(previous)):
