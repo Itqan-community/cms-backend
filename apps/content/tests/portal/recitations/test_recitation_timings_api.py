@@ -763,6 +763,243 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
         )
 
 
+class PutFinerTimingsTest(TrackTimingsBaseTest):
+    """Saving word and sentence (breath group) timings from the editor."""
+
+    def setUp(self):
+        super().setUp()
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPLOAD_TIMING)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_READ_RECITATION)
+        for order, (start, end) in enumerate([(10_000, 10_900), (11_000, 12_000), (12_100, 12_600)], start=1):
+            RecitationWordTiming.objects.create(
+                track=self.track, ayah_key="2:2", order=order, position=order, start_ms=start, end_ms=end
+            )
+        for index, (ayah, start, end) in enumerate([(1, 0, 9_500), (2, 10_000, 19_500), (3, 20_000, 29_500)], start=1):
+            RecitationSentenceTiming.objects.create(
+                track=self.track,
+                index=index,
+                start_ayah=ayah,
+                end_ayah=ayah,
+                text=f"s{index}",
+                start_ms=start,
+                end_ms=end,
+                confidence=0.9,
+                repetition_type="waqf_ibtida" if index == 2 else "",
+            )
+
+    def _revision(self):
+        return self.client.get(timings_url(self.track.id)).json()["revision"]
+
+    def _put(self, *, words=None, sentences=None, revision=None):
+        body = {"revision": revision or self._revision(), "ayahs": []}
+        if words is not None:
+            body["words"] = words
+        if sentences is not None:
+            body["sentences"] = sentences
+        return self.client.put(timings_url(self.track.id), data=body, content_type="application/json")
+
+    def _sentences(self, **changes):
+        rows = {
+            1: {"start_ayah": 1, "end_ayah": 1, "start_ms": 0, "end_ms": 9_500, "text": "s1"},
+            2: {"start_ayah": 2, "end_ayah": 2, "start_ms": 10_000, "end_ms": 19_500, "text": "s2"},
+            3: {"start_ayah": 3, "end_ayah": 3, "start_ms": 20_000, "end_ms": 29_500, "text": "s3"},
+        }
+        for key, value in changes.items():
+            rows[int(key.split("_")[1])] = value
+        return [row for row in rows.values() if row is not None]
+
+    def _word(self, order, start, end, ayah_key="2:2"):
+        return {"ayah_key": ayah_key, "order": order, "start_ms": start, "end_ms": end}
+
+    def _assert_finer_validation(self, response, item):
+        self.assertEqual(400, response.status_code, response.content)
+        body = response.json()
+        self.assertEqual("validation_error", body["error_name"])
+        self.assertIn(item, [{k: v for k, v in e.items() if v is not None} for e in body["extra"]])
+
+    def test_put_track_timings_where_word_moves_should_save_it_and_skip_slicing_and_publishing(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+
+        # Act
+        with (
+            patch.object(recitation_timings, sync_asset_recitations_json_file.__name__) as sync,
+            patch.object(slice_recitation_track_task, slice_recitation_track_task.delay.__name__) as slice_delay,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self._put(words=[self._word(2, 11_050, 12_000)])
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(["2:2"], response.json()["changed"])
+        word = RecitationWordTiming.objects.get(track=self.track, ayah_key="2:2", order=2)
+        self.assertEqual((11_050, 12_000), (word.start_ms, word.end_ms))
+        self.assertEqual(11_050, response.json()["words"][1]["start_ms"])
+        sync.assert_not_called()
+        slice_delay.assert_not_called()
+
+    def test_put_track_timings_where_word_unknown_should_400(self):
+        # Arrange / Act
+        self.authenticate_user(self.staff_user)
+        response = self._put(words=[self._word(9, 13_000, 13_500)])
+
+        # Assert
+        self._assert_finer_validation(
+            response, {"ayah_key": "2:2", "code": "word_not_found", "level": "word", "order": 9}
+        )
+
+    def test_put_track_timings_where_word_start_not_before_end_should_400(self):
+        # Arrange / Act
+        self.authenticate_user(self.staff_user)
+        response = self._put(words=[self._word(2, 11_500, 11_500)])
+
+        # Assert
+        self._assert_finer_validation(
+            response, {"ayah_key": "2:2", "code": "word_start_not_before_end", "level": "word", "order": 2}
+        )
+
+    def test_put_track_timings_where_word_ends_after_track_should_400(self):
+        # Arrange (the word's ayah is checked too, so stretch the ayah's last word only)
+        self.authenticate_user(self.staff_user)
+        RecitationAyahTiming.objects.filter(pk=self.timings[2].pk).update(end_ms=60_000)
+
+        # Act
+        response = self._put(words=[self._word(3, 12_100, 61_000)])
+
+        # Assert
+        self._assert_finer_validation(
+            response, {"ayah_key": "2:2", "code": "word_end_after_track", "level": "word", "order": 3}
+        )
+
+    def test_put_track_timings_where_word_overlaps_its_neighbour_should_400(self):
+        # Arrange / Act
+        self.authenticate_user(self.staff_user)
+        response = self._put(words=[self._word(2, 10_800, 12_000)])
+
+        # Assert
+        self._assert_finer_validation(
+            response, {"ayah_key": "2:2", "code": "word_overlap", "level": "word", "order": 2}
+        )
+
+    def test_put_track_timings_where_word_leaves_its_ayah_should_400(self):
+        # Arrange / Act (ayah 2:2 runs 10 000–19 500; 500 ms of slack either side)
+        self.authenticate_user(self.staff_user)
+        response = self._put(words=[self._word(1, 9_000, 10_900)])
+
+        # Assert
+        self._assert_finer_validation(
+            response, {"ayah_key": "2:2", "code": "word_outside_ayah", "level": "word", "order": 1}
+        )
+
+    def test_put_track_timings_where_sentence_split_should_renumber_and_keep_unchanged_metadata(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        split = [
+            {"start_ayah": 2, "end_ayah": 2, "start_ms": 10_000, "end_ms": 14_000, "text": "s2a"},
+            {"start_ayah": 2, "end_ayah": 2, "start_ms": 14_000, "end_ms": 19_500, "text": "s2b"},
+        ]
+
+        # Act
+        with (
+            patch.object(recitation_timings, sync_asset_recitations_json_file.__name__),
+            patch.object(slice_recitation_track_task, slice_recitation_track_task.delay.__name__) as slice_delay,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self._put(sentences=self._sentences(s_2=None, s_3=None) + split + self._sentences()[2:])
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(["2:2"], response.json()["changed"])
+        rows = list(RecitationSentenceTiming.objects.filter(track=self.track).order_by("index"))
+        self.assertEqual(
+            [
+                (1, 0, 9_500, 0.9, ""),
+                (2, 10_000, 14_000, None, ""),
+                (3, 14_000, 19_500, None, ""),
+                (4, 20_000, 29_500, 0.9, ""),
+            ],
+            [(r.index, r.start_ms, r.end_ms, r.confidence, r.repetition_type) for r in rows],
+        )
+        slice_delay.assert_not_called()
+
+    def test_put_track_timings_where_sentences_unchanged_should_change_nothing(self):
+        # Arrange / Act
+        self.authenticate_user(self.staff_user)
+        response = self._put(sentences=self._sentences())
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual([], response.json()["changed"])
+        self.assertEqual("waqf_ibtida", RecitationSentenceTiming.objects.get(track=self.track, index=2).repetition_type)
+
+    def test_put_track_timings_where_sentences_empty_should_remove_them(self):
+        # Arrange / Act
+        self.authenticate_user(self.staff_user)
+        response = self._put(sentences=[])
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(["2:1", "2:2", "2:3"], response.json()["changed"])
+        self.assertFalse(RecitationSentenceTiming.objects.filter(track=self.track).exists())
+        self.assertNotIn("sentence", response.json()["levels"])
+
+    def test_put_track_timings_where_sentences_invalid_should_report_each_with_its_index(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        sentences = self._sentences(
+            s_2={"start_ayah": 2, "end_ayah": 2, "start_ms": 9_000, "end_ms": 19_500, "text": "s2"},
+            s_3={"start_ayah": 3, "end_ayah": 3, "start_ms": 29_500, "end_ms": 29_500, "text": "s3"},
+        ) + [
+            {"start_ayah": 5, "end_ayah": 4, "start_ms": 40_000, "end_ms": 45_000, "text": "x"},
+            {"start_ayah": 6, "end_ayah": 6, "start_ms": 50_000, "end_ms": 61_000, "text": "y"},
+        ]
+
+        # Act
+        response = self._put(sentences=sentences)
+
+        # Assert
+        for item in (
+            {"ayah_key": "2:2", "code": "sentence_overlap", "level": "sentence", "index": 2},
+            {"ayah_key": "2:3", "code": "sentence_start_not_before_end", "level": "sentence", "index": 3},
+            {"ayah_key": "2:5", "code": "sentence_ayahs_invalid", "level": "sentence", "index": 4},
+            {"ayah_key": "2:6", "code": "sentence_end_after_track", "level": "sentence", "index": 5},
+        ):
+            with self.subTest(code=item["code"]):
+                self._assert_finer_validation(response, item)
+
+    def test_put_track_timings_where_word_changed_by_someone_else_should_409(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        stale = self._revision()
+        RecitationWordTiming.objects.filter(track=self.track, order=1).update(end_ms=10_800)
+
+        # Act
+        response = self._put(words=[self._word(2, 11_050, 12_000)], revision=stale)
+
+        # Assert
+        self.assertEqual(409, response.status_code, response.content)
+
+    def test_put_track_timings_where_more_words_change_should_use_constant_queries(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self._put(words=[self._word(1, 10_000, 10_850)])  # warm caches
+
+        # Act
+        revision = self._revision()
+        with CaptureQueriesContext(connection) as one:
+            self._put(words=[self._word(1, 10_000, 10_800)], revision=revision)
+        revision = self._revision()
+        with CaptureQueriesContext(connection) as three:
+            response = self._put(
+                words=[self._word(1, 10_000, 10_700), self._word(2, 11_000, 11_900), self._word(3, 12_100, 12_500)],
+                revision=revision,
+            )
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(len(one.captured_queries), len(three.captured_queries))
+
+
 def review_url(track_id: int) -> str:
     return f"/portal/recitation-tracks/{track_id}/timings/review/"
 
