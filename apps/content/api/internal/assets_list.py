@@ -15,7 +15,7 @@ from apps.content.models import (
     StatusChoice,
     consumer_visible_q,
 )
-from apps.content.timing_level import TIMING_LEVEL_DESCRIPTION, TimingLevel, has_ayah_timings_exists, timing_level
+from apps.content.timing_level import TIMING_LEVEL_DESCRIPTION, TimingLevel, timing_level_annotations, timing_level_of
 from apps.core.ninja_utils.ordering_base import ordering
 from apps.core.ninja_utils.request import Request
 from apps.core.ninja_utils.router import ItqanRouter
@@ -61,7 +61,7 @@ class ListAssetOut(Schema):
 
     @staticmethod
     def resolve_timing_level(obj: Asset) -> TimingLevel | None:
-        return timing_level(obj.has_ayah_timings)
+        return timing_level_of(obj)
 
 
 class AssetFilter(FilterSchema):
@@ -98,10 +98,8 @@ def list_assets(request: Request, filters: AssetFilter = Query()):
         .filter(in_gallery=True)
         .exclude(status=StatusChoice.DRAFT)
         .filter(consumer_visible_q())
-        .annotate(
-            # Only qualities consumers can see count; a hidden quality's timings are withdrawn.
-            has_ayah_timings=has_ayah_timings_exists(visible_qualities_only=True)
-        )
+        # Only qualities consumers can see count; a hidden quality's timings are withdrawn.
+        .annotate(**timing_level_annotations(visible_qualities_only=True))
     )
     assets = filters.filter(assets)
     # Tag filters and tag search join the tags, so an asset with two matching tags would

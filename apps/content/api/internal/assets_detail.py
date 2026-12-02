@@ -16,7 +16,7 @@ from apps.content.models import (
 )
 from apps.content.services.asset_access import AssetAccessStatus, get_access_status
 from apps.content.tasks import create_usage_event_task
-from apps.content.timing_level import TIMING_LEVEL_DESCRIPTION, TimingLevel, has_ayah_timings_exists, timing_level
+from apps.content.timing_level import TIMING_LEVEL_DESCRIPTION, TimingLevel, timing_level_annotations, timing_level_of
 from apps.core.ninja_utils.request import Request
 from apps.core.ninja_utils.router import ItqanRouter
 from apps.core.ninja_utils.tags import NinjaTag
@@ -88,7 +88,7 @@ class DetailAssetOut(Schema):
 
     @staticmethod
     def resolve_timing_level(obj: Asset) -> TimingLevel | None:
-        return timing_level(obj.has_ayah_timings)
+        return timing_level_of(obj)
 
     @staticmethod
     def resolve_package(obj: Asset) -> DetailAssetPackageOut | None:
@@ -135,7 +135,7 @@ def detail_assets(request: Request, id: int):
     asset = get_object_or_404(
         Asset.objects.select_related("publisher", "reciter", "mushaf_layout")
         .prefetch_related("previews")
-        .annotate(has_ayah_timings=has_ayah_timings_exists(visible_qualities_only=True)),
+        .annotate(**timing_level_annotations(visible_qualities_only=True)),
         request.publisher_q("publisher"),
         in_gallery=True,
         id=id,

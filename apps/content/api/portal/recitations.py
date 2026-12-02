@@ -14,6 +14,8 @@ from apps.content.models import (
     LicenseChoice,
     RecitationAyahTiming,
     RecitationQuality,
+    RecitationSentenceTiming,
+    RecitationWordTiming,
     Riwayah,
     StatusChoice,
     VersionStateChoice,
@@ -24,8 +26,8 @@ from apps.content.timing_coverage import TimingCoverageOut, timing_coverage_subq
 from apps.content.timing_level import (
     TIMING_LEVEL_DESCRIPTION,
     TimingLevel,
-    has_ayah_timings_exists,
-    timing_level,
+    timing_level_annotations,
+    timing_level_of,
 )
 from apps.core.mixins.storage import absolute_file_url
 from apps.core.ninja_utils.errors import ItqanError, NinjaErrorResponse
@@ -109,8 +111,8 @@ class RecitationListOut(TimingCoverageOut):
 
     @staticmethod
     def resolve_timing_level(obj: Asset) -> TimingLevel | None:
-        # The coverage annotation already counts timed ayahs: no extra query.
-        return timing_level((getattr(obj, "timed_ayahs_count", 0) or 0) > 0)
+        # The coverage annotation already counts timed ayahs: no ayah subquery of its own.
+        return timing_level_of(obj, has_ayah_timings=(getattr(obj, "timed_ayahs_count", 0) or 0) > 0)
 
 
 class RecitationDetailOut(Schema):
@@ -155,11 +157,12 @@ class RecitationDetailOut(Schema):
 
     @staticmethod
     def resolve_timing_level(obj: Asset) -> TimingLevel | None:
-        # Annotated on retrieve; write endpoints return one unannotated row, so one query.
-        has_timings = getattr(obj, "has_ayah_timings", None)
-        if has_timings is None:
-            has_timings = RecitationAyahTiming.objects.filter(track__asset=obj).exists()
-        return timing_level(has_timings)
+        # Annotated on retrieve; write endpoints return one unannotated row, so a few queries.
+        if getattr(obj, "has_ayah_timings", None) is None:
+            obj.has_ayah_timings = RecitationAyahTiming.objects.filter(track__asset=obj).exists()
+            obj.has_sentence_timings = RecitationSentenceTiming.objects.filter(track__asset=obj).exists()
+            obj.has_word_timings = RecitationWordTiming.objects.filter(track__asset=obj).exists()
+        return timing_level_of(obj)
 
     @staticmethod
     def resolve_ayah_timings_url(obj: Asset, context: dict) -> str | None:
@@ -332,6 +335,7 @@ def list_recitations(request: Request, filters: RecitationFilter = Query()):
         riwayah_name=F("riwayah__name"),
         # Across every quality: a quality without timings is a gap staff should see.
         **timing_coverage_subqueries(Q(asset=OuterRef("pk"))),
+        **timing_level_annotations(visible_qualities_only=False, with_ayah=False),
     )
     # No multi-valued joins here, so no DISTINCT: it would force the coverage subqueries
     # onto every recitation (and the count) instead of only the rows of the page.
@@ -400,7 +404,7 @@ def retrieve_recitation(request: Request, recitation_slug: str) -> Asset:
             Asset.objects.select_related("publisher", "reciter", "riwayah", "qiraah")
             .prefetch_related("versions", "recitation_qualities")
             .filter(request.publisher_q())
-            .annotate(has_ayah_timings=has_ayah_timings_exists(visible_qualities_only=False))
+            .annotate(**timing_level_annotations(visible_qualities_only=False))
             .get(slug=recitation_slug, category=CategoryChoice.RECITATION)
         )
     except Asset.DoesNotExist as exc:
