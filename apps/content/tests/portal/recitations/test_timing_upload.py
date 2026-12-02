@@ -114,6 +114,7 @@ class TimingUploadSuccessTest(TimingUploadBaseTest):
         self.assertEqual(2, body["created_total"])
         self.assertEqual(0, body["updated_total"])
         self.assertEqual(0, body["skipped_total"])
+        self.assertEqual((0, 0), (body["words_total"], body["sentences_total"]))
         self.assertEqual([], body["missing_tracks"])
         self.assertEqual([], body["file_errors"])
         self.assertIsNotNone(body["synced_file_url"])
