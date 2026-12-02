@@ -27,9 +27,25 @@ class IssueReportOutReporter(Schema):
     email: str | None = Field(None, description="Staff only; publisher members reach the reporter through comments")
 
 
+class IssueReportOutSourceApp(Schema):
+    name: str
+    slug: str
+
+
 class IssueReportOut(Schema):
     id: int
-    reporter: IssueReportOutReporter
+    reporter: IssueReportOutReporter | None = Field(
+        description="Null for a report an app sent through the public API; see source_app"
+    )
+    source_app: IssueReportOutSourceApp | None = Field(
+        None, description="The app that sent the report on behalf of one of its users; null for a report made on Fanar"
+    )
+    contact_email: str | None = Field(
+        None, description="Staff only: the address an app's user left for replies; empty string when none"
+    )
+    can_reply_by_email: bool = Field(
+        description="True when a comment on the thread reaches the reporter by email (an account or a contact address)"
+    )
     asset_id: int
     asset_name: str
     asset_category: str | None
@@ -44,15 +60,31 @@ class IssueReportOut(Schema):
     updated_at: AwareDatetime
 
     @staticmethod
-    def resolve_reporter(obj: ContentIssueReport, context: dict) -> dict[str, Any]:
+    def resolve_reporter(obj: ContentIssueReport, context: dict) -> dict[str, Any] | None:
         """The reporter's address is shown to staff only, so a publisher cannot contact them outside Fanar."""
         request = context["request"]
         reporter = obj.reporter
+        if reporter is None:
+            return None
         return {
             "id": reporter.id,
             "name": reporter.name,
             "email": reporter.email if request.user.is_staff else None,
         }
+
+    @staticmethod
+    def resolve_source_app(obj: ContentIssueReport) -> dict[str, str] | None:
+        app = obj.source_app
+        return {"name": app.name, "slug": app.slug} if app is not None else None
+
+    @staticmethod
+    def resolve_contact_email(obj: ContentIssueReport, context: dict) -> str | None:
+        """Like the reporter's account address, an app user's address is shown to staff only."""
+        return obj.contact_email if context["request"].user.is_staff else None
+
+    @staticmethod
+    def resolve_can_reply_by_email(obj: ContentIssueReport) -> bool:
+        return bool(obj.reply_email)
 
 
 class IssueReportCreateIn(Schema):
@@ -83,6 +115,10 @@ class IssueReportUpdateIn(Schema):
 class IssueReportFilter(FilterSchema):
     status: Annotated[list[ContentIssueReport.StatusChoice] | None, FilterLookup(q="status__in")] = None
     reporter_id: Annotated[int | None, FilterLookup(q="reporter_id")] = None
+    source: Annotated[
+        Literal["fanar", "app"] | None,
+        Field(description="`fanar`: made on Fanar by a signed-in user; `app`: sent by an app"),
+    ] = None
 
 
 class IssueReportAssetMushafLayoutOut(Schema):

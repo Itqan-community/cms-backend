@@ -78,6 +78,9 @@ class IssueReportService:
 
         if "status" in filters_dict:
             filters_dict["status__in"] = filters_dict.pop("status")
+        if "source" in filters_dict:
+            # "app": sent by an app through the public API; "fanar": made on Fanar by a signed-in user.
+            filters_dict["source_app__isnull"] = filters_dict.pop("source") != "app"
 
         return self.repo.list_issue_reports_qs(filters=filters_dict, q_filter=self._asset_scope(publisher_q))
 
