@@ -28,6 +28,12 @@ class IssueReportRepository:
             .first()
         )
 
+    def lock_source_app(self, source_app: UsageApp) -> None:
+        """Hold the app's row until the transaction ends; callers must be inside ``transaction.atomic``."""
+        from apps.usage_tracking.models import UsageApp
+
+        UsageApp.objects.select_for_update().filter(pk=source_app.pk).values_list("pk", flat=True).first()
+
     def find_pending_app_report(
         self,
         *,
