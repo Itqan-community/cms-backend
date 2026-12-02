@@ -137,6 +137,13 @@ class RecitationTrackTimingsService:
                 extra={"revision": current},
             )
 
+        if not track.duration_ms:
+            # Ends can't be checked against the audio, and the slicer refuses such a track.
+            raise ItqanError(
+                error_name="track_duration_unknown",
+                message=_("This track's length is unknown, so its timings can't be saved. Re-upload the audio file."),
+                status_code=400,
+            )
         ayahs = [self._clamp_to_track_end(track, item) for item in ayahs]
         self._validate(track, rows, ayahs)
 
@@ -185,7 +192,7 @@ class RecitationTrackTimingsService:
     @staticmethod
     def _clamp_to_track_end(track: RecitationSurahTrack, item: dict) -> dict:
         duration = track.duration_ms
-        if duration and duration < item["end_ms"] <= duration + END_AFTER_TRACK_TOLERANCE_MS:
+        if duration < item["end_ms"] <= duration + END_AFTER_TRACK_TOLERANCE_MS:
             return {**item, "end_ms": duration}
         return item
 
@@ -208,7 +215,7 @@ class RecitationTrackTimingsService:
             if item["start_ms"] >= item["end_ms"]:
                 errors.append({"ayah_key": key, "code": "start_not_before_end"})
                 continue
-            if track.duration_ms and item["end_ms"] > track.duration_ms + END_AFTER_TRACK_TOLERANCE_MS:
+            if item["end_ms"] > track.duration_ms + END_AFTER_TRACK_TOLERANCE_MS:
                 errors.append({"ayah_key": key, "code": "end_after_track"})
                 continue
             valid[number] = (item["start_ms"], item["end_ms"])
