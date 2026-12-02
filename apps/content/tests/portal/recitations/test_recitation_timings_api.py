@@ -967,6 +967,28 @@ class PutFinerTimingsTest(TrackTimingsBaseTest):
             with self.subTest(code=item["code"]):
                 self._assert_finer_validation(response, item)
 
+    def test_put_track_timings_where_stored_sentences_are_bad_but_unchanged_should_still_save(self):
+        # Arrange (an uploaded file left a sentence ending before it starts and one past the track)
+        self.authenticate_user(self.staff_user)
+        RecitationSentenceTiming.objects.create(
+            track=self.track, index=4, start_ayah=4, end_ayah=4, text="bad", start_ms=40_000, end_ms=39_000
+        )
+        RecitationSentenceTiming.objects.create(
+            track=self.track, index=5, start_ayah=5, end_ayah=5, text="late", start_ms=50_000, end_ms=61_000
+        )
+        stored_bad = [
+            {"start_ayah": 4, "end_ayah": 4, "start_ms": 40_000, "end_ms": 39_000, "text": "bad"},
+            {"start_ayah": 5, "end_ayah": 5, "start_ms": 50_000, "end_ms": 61_000, "text": "late"},
+        ]
+        moved = {"start_ayah": 3, "end_ayah": 3, "start_ms": 20_100, "end_ms": 29_500, "text": "s3"}
+
+        # Act
+        response = self._put(sentences=self._sentences(s_3=moved) + stored_bad)
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(20_100, RecitationSentenceTiming.objects.get(track=self.track, index=3).start_ms)
+
     def test_put_track_timings_where_word_changed_by_someone_else_should_409(self):
         # Arrange
         self.authenticate_user(self.staff_user)
