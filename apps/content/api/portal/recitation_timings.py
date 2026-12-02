@@ -63,10 +63,14 @@ def get_track_timings(request: Request, track_id: int):
     return service.read(track)
 
 
+# The timing columns are 32-bit integers (PositiveIntegerField).
+MAX_TIMING_MS = 2_147_483_647
+
+
 class TrackTimingIn(Schema):
     ayah_key: str = Field(..., max_length=20)
-    start_ms: int = Field(..., ge=0)
-    end_ms: int = Field(..., ge=0)
+    start_ms: int = Field(..., ge=0, le=MAX_TIMING_MS)
+    end_ms: int = Field(..., ge=0, le=MAX_TIMING_MS)
 
 
 class TrackTimingsIn(Schema):
