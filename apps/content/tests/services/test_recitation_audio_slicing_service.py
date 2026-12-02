@@ -273,6 +273,34 @@ class TestRecitationAudioSlicingService(BaseTestCase):
         slice_keys = [key for key in self._bucket_keys() if "/ayah_" in key]
         self.assertEqual(2, len(slice_keys))
 
+    def test_slice_track_where_ayah_keys_given_and_other_row_invalid_should_slice_the_given_ones(self):
+        # Arrange - an old invalid row elsewhere must not block re-slicing an edited ayah
+        self._upload_source_audio()
+        self._add_timing("1:1", start_ms=0, end_ms=1000)
+        self._add_timing("1:2", start_ms=1000, end_ms=6000)  # track duration_ms = 5000
+
+        # Act
+        with patch("subprocess.run", side_effect=self._fake_ffmpeg(b"x")) as mock_run:
+            result = self.service.slice_track(self.track.id, ayah_keys=["1:1"])
+
+        # Assert
+        self.assertEqual(1, result["sliced"])
+        mock_run.assert_called_once()
+
+    def test_slice_track_where_ayah_keys_given_and_one_invalid_should_fail_before_io(self):
+        # Arrange
+        self._upload_source_audio()
+        self._add_timing("1:1", start_ms=0, end_ms=1000)
+        self._add_timing("1:2", start_ms=1000, end_ms=6000)  # track duration_ms = 5000
+
+        # Act / Assert
+        with patch("subprocess.run") as mock_run:
+            with self.assertRaises(ItqanError) as ctx:
+                self.service.slice_track(self.track.id, ayah_keys=["1:1", "1:2"])
+
+        self._assert_slicing_rejected(ctx, "invalid_ayah_timing", 400)
+        mock_run.assert_not_called()
+
     def test_slice_track_where_end_ms_exceeds_track_duration_should_fail_whole_track_with_no_objects(self):
         # Arrange - one valid + one invalid timing: nothing may be written for the valid one
         self._upload_source_audio()
