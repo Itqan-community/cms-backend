@@ -1155,15 +1155,19 @@ track's surah with its Uthmani text (`apps.quran.Ayah`), its timing (null when u
 state and a `revision` (sha1 of the ordered `ayah_key:start_ms:end_ms` rows; review changes keep
 it). `PUT` on the same path (`portal_upload_timing`) upserts the listed ayahs after checking the
 revision (409 `timings_conflict` carries the current one) and validating each row
-(`ayah_not_in_surah`, `duplicate_ayah`, `start_not_before_end`, `end_after_track` with 500 ms
-tolerance, `overlap` against the stored rows), all as one 400 `validation_error` whose `extra`
-lists `{ayah_key, code}`. It locks the track row, writes history with the caller as
-`history_user`, and after commit re-syncs the quality's recitations JSON, clears the quality's
-public caches and queues `slice_recitation_track_task(track_id, ayah_keys=changed)` so only the
-changed ayahs are re-sliced. `RecitationAyahTiming.review_status` (`unreviewed` / `approved` /
+(`ayah_not_in_surah` for anything but a canonical key, `duplicate_ayah`, `start_not_before_end`,
+`end_after_track` with 500 ms tolerance (a tolerated end is stored as the track end, since the
+slicer refuses anything past it), `overlap` against the stored rows), all as one 400
+`validation_error` whose `extra` lists `{ayah_key, code}`; a track with no known length is
+refused with 400 `track_duration_unknown`. It locks the track row, writes history with the
+caller as `history_user`, and after commit (each step on its own, `robust=True`) re-syncs the
+quality's recitations JSON under the quality row's lock, clears the quality's public caches and
+queues `slice_recitation_track_task(track_id, ayah_keys=changed)` so only the changed ayahs are
+re-sliced (and only they are validated). Deploy note: workers older than this change reject the
+`ayah_keys` kwarg, so roll out the Celery workers before (or with) the web servers. `RecitationAyahTiming.review_status` (`unreviewed` / `approved` /
 `flagged`, with `reviewed_by` and `reviewed_at`) is set by
 `POST /portal/recitation-tracks/{id}/timings/review/` (at most 300 timed ayahs per call;
-untimed ones are rejected with `ayah_not_timed`). Review state is portal-only: it is not published
+untimed ones are rejected with `ayah_not_timed`; it takes the same track lock as a save). Review state is portal-only: it is not published
 and does not gate anything. A saved change sends an approved ayah back to `unreviewed`; a flagged
 one stays flagged. The track list returns `reviewed_ayahs_count` (approved ayahs) per track.
 
