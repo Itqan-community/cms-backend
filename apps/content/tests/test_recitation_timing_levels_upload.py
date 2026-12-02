@@ -282,6 +282,34 @@ class TimingLevelsUploadTest(BaseTestCase):
         )
         self.assertTrue(RecitationAyahTiming.objects.filter(track=self.fatiha, ayah_key="1:1").exists())
 
+    def test_upload_where_a_time_is_slightly_negative_should_skip_that_row_not_round_it_to_zero(self):
+        # Arrange (-0.0001 s rounds to 0 ms; it is still a negative time; 0.0004 s stays valid)
+        payload = {
+            "surah_id": 1,
+            "ayahs": [
+                {
+                    "ayah_number": 1,
+                    "start": 0.0,
+                    "end": 3.0,
+                    "words": [{"word": "a", "start": -0.0001, "end": 0.5}, {"word": "b", "start": 0.0004, "end": 1.0}],
+                }
+            ],
+            "breath_groups": [
+                {"start_time": -0.0001, "end_time": 1.0, "text": "x", "ayah_numbers": [1]},
+                {"start_time": 0, "end_time": 2.0, "text": "y", "ayah_numbers": [1]},
+            ],
+        }
+
+        # Act
+        stats = self._upload(payload_file(payload))
+
+        # Assert
+        self.assertEqual(
+            (1, 1, 1, 1),
+            (stats["words_total"], stats["words_skipped"], stats["sentences_total"], stats["sentences_skipped"]),
+        )
+        self.assertEqual(0, RecitationWordTiming.objects.get(track=self.fatiha, ayah_key="1:1", order=2).start_ms)
+
     def test_upload_where_breath_group_spans_two_ayahs_should_keep_both_ends(self):
         # Arrange (the real files have 44 of these)
         payload = {
