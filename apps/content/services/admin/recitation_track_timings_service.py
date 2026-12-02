@@ -98,6 +98,27 @@ def word_rows(track: RecitationSurahTrack) -> list[dict]:
     return rows
 
 
+def sentence_identity(row: dict) -> tuple:
+    """What makes a sent sentence the same as a stored one: ayahs, times and text."""
+    return (row["start_ayah"], row["end_ayah"], row["start_ms"], row["end_ms"], row.get("text", ""))
+
+
+def match_sentences(current: list[dict], sentences: list[dict]) -> list[tuple[dict, dict | None]]:
+    """Pair each sent sentence with the stored one it repeats unchanged, one to one.
+
+    A stored sentence answers for one sent copy only, so a second copy counts as new (and
+    then overlaps its twin). Unmatched (new or edited) sentences are paired with None.
+    """
+    pool: dict[tuple, list[dict]] = {}
+    for row in current:
+        pool.setdefault(sentence_identity(row), []).append(row)
+    pairs = []
+    for item in sentences:
+        bucket = pool.get(sentence_identity(item))
+        pairs.append((item, bucket.pop(0) if bucket else None))
+    return pairs
+
+
 def sentence_rows(track: RecitationSurahTrack) -> list[dict]:
     """The track's sentence (breath group) timings as dicts, by index."""
     return list(RecitationSentenceTiming.objects.filter(track=track).order_by("index").values(*SENTENCE_FIELDS))
@@ -209,9 +230,13 @@ class RecitationTrackTimingsService:
         ayahs = [self._clamp_to_track_end(track, item) for item in ayahs]
         words = [self._clamp_to_track_end(track, item) for item in words or []]
         if sentences is not None:
+            # Matched before clamping: a stored sentence sent back unchanged is kept exactly as it is.
             sentences = sorted(
-                (self._clamp_to_track_end(track, item) for item in sentences),
-                key=lambda item: (item["start_ms"], item["end_ms"]),
+                (
+                    (item if stored else self._clamp_to_track_end(track, item), stored)
+                    for item, stored in match_sentences(current_sentences, sentences)
+                ),
+                key=lambda pair: (pair[0]["start_ms"], pair[0]["end_ms"]),
             )
 
         errors, ayah_times = self._validate(track, rows, ayahs)
@@ -220,7 +245,7 @@ class RecitationTrackTimingsService:
         )
         errors += self._validate_words(track, word_objects, words, ayah_times)
         if sentences is not None:
-            errors += self._validate_sentences(track, current_sentences, sentences)
+            errors += self._validate_sentences(track, sentences)
         if errors:
             raise ItqanError(
                 error_name="validation_error",
@@ -296,27 +321,33 @@ class RecitationTrackTimingsService:
         return {word.ayah_key for word in to_update}
 
     @staticmethod
-    def _save_sentences(track: RecitationSurahTrack, current: list[dict], sentences: list[dict]) -> set[str]:
-        """Replace the track's sentences with `sentences` (already in time order) when they differ.
+    def _save_sentences(
+        track: RecitationSurahTrack, current: list[dict], sentences: list[tuple[dict, dict | None]]
+    ) -> set[str]:
+        """Replace the track's sentences with `sentences` ((sent, matched stored row) pairs, in
+        time order) unless every stored sentence came back unchanged and nothing was added.
 
-        A sentence whose times are unchanged keeps its confidence and repetition label.
-        Returns the ayah keys of every sentence added, removed or changed.
+        An unchanged sentence keeps its own confidence and repetition label. An edited one keeps
+        them only when exactly one stored sentence has its times (an edited text, say).
+        Returns the ayah keys of every sentence added, removed or edited.
         """
-
-        def identity(row: dict) -> tuple:
-            return (row["start_ayah"], row["end_ayah"], row["start_ms"], row["end_ms"], row.get("text", ""))
-
-        before = {identity(row) for row in current}
-        after = {identity(row) for row in sentences}
-        if [identity(row) for row in current] == [identity(row) for row in sentences]:
+        matched = [stored for _item, stored in sentences if stored is not None]
+        if len(matched) == len(current) == len(sentences):
             return set()
 
-        kept = {(row["start_ms"], row["end_ms"]): row for row in current}
+        by_times: dict[tuple[int, int], list[dict]] = {}
+        for row in current:
+            by_times.setdefault((row["start_ms"], row["end_ms"]), []).append(row)
         # No files and no history on sentences: one statement instead of per-row delete signals.
         RecitationSentenceTiming.objects.filter(track=track)._raw_delete(RecitationSentenceTiming.objects.db)
         objects = []
-        for index, item in enumerate(sentences, start=1):
-            previous = kept.get((item["start_ms"], item["end_ms"]))
+        changed_rows: list[dict] = []
+        for index, (item, stored) in enumerate(sentences, start=1):
+            source = stored
+            if source is None:
+                changed_rows.append(item)
+                candidates = by_times.get((item["start_ms"], item["end_ms"]), [])
+                source = candidates[0] if len(candidates) == 1 else None
             objects.append(
                 RecitationSentenceTiming(
                     track=track,
@@ -326,15 +357,17 @@ class RecitationTrackTimingsService:
                     text=item.get("text", ""),
                     start_ms=item["start_ms"],
                     end_ms=item["end_ms"],
-                    confidence=previous["confidence"] if previous else None,
-                    repetition_type=previous["repetition_type"] if previous else "",
+                    confidence=source["confidence"] if source else None,
+                    repetition_type=source["repetition_type"] if source else "",
                 )
             )
         RecitationSentenceTiming.objects.bulk_create(objects, batch_size=2000)
 
+        kept_ids = {id(row) for row in matched}
+        changed_rows += [row for row in current if id(row) not in kept_ids]
         changed: set[str] = set()
-        for start_ayah, end_ayah, *_rest in before ^ after:
-            changed.update(f"{track.surah_number}:{n}" for n in range(start_ayah, end_ayah + 1))
+        for row in changed_rows:
+            changed.update(f"{track.surah_number}:{n}" for n in range(row["start_ayah"], row["end_ayah"] + 1))
         return changed
 
     @staticmethod
@@ -430,12 +463,12 @@ class RecitationTrackTimingsService:
         return errors
 
     @staticmethod
-    def _validate_sentences(track: RecitationSurahTrack, current: list[dict], sentences: list[dict]) -> list[dict]:
-        """The full sentence list, in time order. A new or moved sentence must be well formed,
-        inside the track and the surah, and not overlap its neighbours; a stored one sent back
-        unchanged is not re-checked (an odd uploaded row is a hint, it must not block saving)."""
+    def _validate_sentences(track: RecitationSurahTrack, sentences: list[tuple[dict, dict | None]]) -> list[dict]:
+        """The full sentence list as (sent, matched stored row) pairs, in time order. A new or
+        edited sentence must be well formed, inside the track and the surah, and not overlap its
+        neighbours; a stored one sent back unchanged is not re-checked (an odd uploaded row is a
+        hint, it must not block saving)."""
         surah_ayahs = QURAN_SURAHS.get(track.surah_number, {}).get("ayahs_count", 0)
-        stored = {(r["start_ayah"], r["end_ayah"], r["start_ms"], r["end_ms"]) for r in current}
         errors: list[dict] = []
 
         def error(index: int, item: dict, code: str) -> None:
@@ -448,11 +481,8 @@ class RecitationTrackTimingsService:
                 }
             )
 
-        def is_new(item: dict) -> bool:
-            return (item["start_ayah"], item["end_ayah"], item["start_ms"], item["end_ms"]) not in stored
-
-        for index, item in enumerate(sentences, start=1):
-            if not is_new(item):
+        for index, (item, stored) in enumerate(sentences, start=1):
+            if stored is not None:
                 continue
             if not 1 <= item["start_ayah"] <= item["end_ayah"] <= surah_ayahs:
                 error(index, item, "sentence_ayahs_invalid")
@@ -461,8 +491,8 @@ class RecitationTrackTimingsService:
             elif item["end_ms"] > track.duration_ms + END_AFTER_TRACK_TOLERANCE_MS:
                 error(index, item, "sentence_end_after_track")
 
-        for index, (previous, item) in enumerate(itertools.pairwise(sentences), start=2):
-            if item["start_ms"] < previous["end_ms"] and (is_new(item) or is_new(previous)):
+        for index, ((previous, previous_stored), (item, stored)) in enumerate(itertools.pairwise(sentences), start=2):
+            if item["start_ms"] < previous["end_ms"] and (stored is None or previous_stored is None):
                 error(index, item, "sentence_overlap")
         return errors
 
