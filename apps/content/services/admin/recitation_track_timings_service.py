@@ -406,11 +406,17 @@ class RecitationTrackTimingsService:
 
         merged = {ayah_number(row.ayah_key): (row.start_ms, row.end_ms) for row in rows}
         merged.update(valid)
-        if not errors:
-            ordered = sorted(merged.items())
-            for (prev_number, (_prev_start, prev_end)), (number, (start, _end)) in itertools.pairwise(ordered):
-                if start < prev_end and (number in valid or prev_number in valid):
-                    errors.append({"ayah_key": f"{track.surah_number}:{number}", "code": "overlap"})
+        # Every valid change against every other ayah (not only its neighbour: a long stored ayah
+        # can cover several), even when another row failed; invalid proposals stay out of
+        # `merged`. Two untouched ayahs are never compared: an old overlap doesn't block a save.
+        # Touching ayahs (end == next start) are fine. A surah has at most 286 ayahs.
+        overlapping: set[int] = set()
+        for number in valid:
+            start, end = merged[number]
+            for other, (other_start, other_end) in merged.items():
+                if other != number and start < other_end and other_start < end:
+                    overlapping.add(max(number, other))
+        errors += [{"ayah_key": f"{track.surah_number}:{number}", "code": "overlap"} for number in sorted(overlapping)]
         return errors, merged
 
     @staticmethod
