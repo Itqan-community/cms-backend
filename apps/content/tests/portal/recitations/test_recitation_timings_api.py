@@ -19,6 +19,7 @@ from apps.content.models import (
     StatusChoice,
 )
 from apps.content.services.admin.asset_recitation_json_file_sync_service import sync_asset_recitations_json_file
+from apps.content.services.admin.recitation_track_timings_service import timings_revision
 from apps.content.tasks import slice_recitation_track_task
 from apps.core.permissions import PermissionChoice
 from apps.core.tests.base import BaseTestCase
@@ -195,10 +196,9 @@ class GetTrackTimingsTest(TrackTimingsBaseTest):
 class PutTrackTimingsTest(TrackTimingsBaseTest):
     def setUp(self):
         super().setUp()
-        self.authenticate_user(self.staff_user)
         self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPLOAD_TIMING)
         self.give_permission(self.staff_user, PermissionChoice.PORTAL_READ_RECITATION)
-        self.revision = self.client.get(timings_url(self.track.id)).json()["revision"]
+        self.revision = timings_revision(RecitationAyahTiming.objects.filter(track=self.track))
 
     def _put(self, ayahs, revision=None):
         return self.client.put(
@@ -222,6 +222,7 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
 
     def test_put_track_timings_where_valid_should_update_changed_rows_and_return_new_revision(self):
         # Arrange
+        self.authenticate_user(self.staff_user)
         rows = self._rows(a_2=(10_100, 19_400))
 
         # Act
@@ -240,6 +241,7 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
 
     def test_put_track_timings_where_revision_is_stale_should_409(self):
         # Arrange
+        self.authenticate_user(self.staff_user)
         RecitationAyahTiming.objects.filter(pk=self.timings[1].pk).update(end_ms=9_000)
 
         # Act
@@ -256,6 +258,7 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
 
     def test_put_track_timings_where_overlap_should_400_with_ayah_code(self):
         # Arrange: ayah 3 starts before ayah 2 ends
+        self.authenticate_user(self.staff_user)
         rows = self._rows(a_3=(19_000, 29_500))
 
         # Act
@@ -266,6 +269,7 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
 
     def test_put_track_timings_where_ayah_not_in_surah_should_400(self):
         # Arrange / Act
+        self.authenticate_user(self.staff_user)
         response = self._put([{"ayah_key": "2:287", "start_ms": 30_000, "end_ms": 31_000}])
 
         # Assert
@@ -273,6 +277,7 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
 
     def test_put_track_timings_where_other_surah_key_should_400(self):
         # Arrange / Act
+        self.authenticate_user(self.staff_user)
         response = self._put([{"ayah_key": "3:1", "start_ms": 30_000, "end_ms": 31_000}])
 
         # Assert
@@ -280,6 +285,7 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
 
     def test_put_track_timings_where_duplicate_ayah_should_400(self):
         # Arrange / Act
+        self.authenticate_user(self.staff_user)
         response = self._put(self._rows() + [{"ayah_key": "2:1", "start_ms": 0, "end_ms": 9_500}])
 
         # Assert
@@ -287,6 +293,7 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
 
     def test_put_track_timings_where_start_not_before_end_should_400(self):
         # Arrange / Act
+        self.authenticate_user(self.staff_user)
         response = self._put(self._rows(a_2=(15_000, 15_000)))
 
         # Assert
@@ -294,6 +301,7 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
 
     def test_put_track_timings_where_end_after_track_should_400(self):
         # Arrange / Act (duration 60 000 ms + 500 ms tolerance)
+        self.authenticate_user(self.staff_user)
         response = self._put([{"ayah_key": "2:4", "start_ms": 50_000, "end_ms": 60_501}])
 
         # Assert
@@ -301,6 +309,7 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
 
     def test_put_track_timings_where_end_within_tolerance_should_save(self):
         # Arrange / Act
+        self.authenticate_user(self.staff_user)
         response = self._put([{"ayah_key": "2:4", "start_ms": 50_000, "end_ms": 60_500}])
 
         # Assert
@@ -308,6 +317,7 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
 
     def test_put_track_timings_where_approved_ayah_changes_should_reset_review(self):
         # Arrange
+        self.authenticate_user(self.staff_user)
         RecitationAyahTiming.objects.filter(pk=self.timings[2].pk).update(
             review_status="approved", reviewed_by=self.staff_user, reviewed_at=timezone.now()
         )
@@ -324,6 +334,7 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
 
     def test_put_track_timings_where_flagged_ayah_changes_should_stay_flagged(self):
         # Arrange
+        self.authenticate_user(self.staff_user)
         RecitationAyahTiming.objects.filter(pk=self.timings[2].pk).update(
             review_status="flagged", reviewed_by=self.staff_user, reviewed_at=timezone.now()
         )
@@ -338,6 +349,7 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
 
     def test_put_track_timings_where_unchanged_rows_sent_should_not_touch_them(self):
         # Arrange
+        self.authenticate_user(self.staff_user)
         before = {t.pk: t.updated_at for t in RecitationAyahTiming.objects.filter(track=self.track)}
 
         # Act
@@ -352,6 +364,7 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
 
     def test_put_track_timings_where_saved_should_sync_json_invalidate_cache_and_slice_changed(self):
         # Arrange
+        self.authenticate_user(self.staff_user)
         rows = self._rows(a_2=(10_100, 19_400))
 
         # Act
@@ -372,6 +385,7 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
 
     def test_put_track_timings_where_nothing_changed_should_not_sync_or_slice(self):
         # Arrange / Act
+        self.authenticate_user(self.staff_user)
         with (
             patch.object(recitation_timings, sync_asset_recitations_json_file.__name__) as sync,
             patch.object(slice_recitation_track_task, slice_recitation_track_task.delay.__name__) as slice_delay,
@@ -386,6 +400,7 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
 
     def test_put_track_timings_where_saved_should_record_history_user(self):
         # Arrange / Act
+        self.authenticate_user(self.staff_user)
         response = self._put(self._rows(a_2=(10_100, 19_400)))
 
         # Assert
@@ -396,6 +411,7 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
 
     def test_put_track_timings_where_new_ayah_key_sent_should_create_row(self):
         # Arrange / Act
+        self.authenticate_user(self.staff_user)
         response = self._put([{"ayah_key": "2:4", "start_ms": 30_000, "end_ms": 39_500}])
 
         # Assert
@@ -422,6 +438,7 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
 
     def test_put_track_timings_where_called_should_use_constant_queries(self):
         # Arrange
+        self.authenticate_user(self.staff_user)
         self._put(self._rows(a_2=(10_100, 19_400)))  # warm caches
         revision = self.client.get(timings_url(self.track.id)).json()["revision"]
 
@@ -450,7 +467,6 @@ def review_url(track_id: int) -> str:
 class ReviewTrackTimingsTest(TrackTimingsBaseTest):
     def setUp(self):
         super().setUp()
-        self.authenticate_user(self.staff_user)
         self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPLOAD_TIMING)
         self.give_permission(self.staff_user, PermissionChoice.PORTAL_READ_RECITATION)
 
@@ -461,6 +477,7 @@ class ReviewTrackTimingsTest(TrackTimingsBaseTest):
 
     def test_review_track_timings_where_approve_should_set_reviewer_and_time(self):
         # Arrange
+        self.authenticate_user(self.staff_user)
         before = timezone.now()
 
         # Act
@@ -481,6 +498,7 @@ class ReviewTrackTimingsTest(TrackTimingsBaseTest):
 
     def test_review_track_timings_where_unreviewed_should_clear_reviewer(self):
         # Arrange
+        self.authenticate_user(self.staff_user)
         self._post(["2:1"], "flagged")
 
         # Act
@@ -497,6 +515,7 @@ class ReviewTrackTimingsTest(TrackTimingsBaseTest):
 
     def test_review_track_timings_where_untimed_key_should_400_ayah_not_timed_and_write_nothing(self):
         # Arrange / Act
+        self.authenticate_user(self.staff_user)
         response = self._post(["2:1", "2:4"], "approved")
 
         # Assert
@@ -528,6 +547,7 @@ class ReviewTrackTimingsTest(TrackTimingsBaseTest):
 
     def test_review_track_timings_where_called_should_not_change_revision_or_sync_json(self):
         # Arrange
+        self.authenticate_user(self.staff_user)
         revision = self.client.get(timings_url(self.track.id)).json()["revision"]
 
         # Act
@@ -544,6 +564,7 @@ class ReviewTrackTimingsTest(TrackTimingsBaseTest):
 
     def test_review_track_timings_where_301_keys_should_400(self):
         # Arrange / Act
+        self.authenticate_user(self.staff_user)
         response = self._post([f"2:{n}" for n in range(1, 302)], "approved")
 
         # Assert
@@ -552,6 +573,7 @@ class ReviewTrackTimingsTest(TrackTimingsBaseTest):
 
     def test_review_track_timings_where_empty_keys_should_400(self):
         # Arrange / Act
+        self.authenticate_user(self.staff_user)
         response = self._post([], "approved")
 
         # Assert
@@ -560,6 +582,7 @@ class ReviewTrackTimingsTest(TrackTimingsBaseTest):
 
     def test_review_track_timings_where_saved_should_record_history_user(self):
         # Arrange / Act
+        self.authenticate_user(self.staff_user)
         self._post(["2:3"], "flagged")
 
         # Assert
@@ -568,6 +591,7 @@ class ReviewTrackTimingsTest(TrackTimingsBaseTest):
 
     def test_review_track_timings_where_called_should_use_constant_queries(self):
         # Arrange
+        self.authenticate_user(self.staff_user)
         self._post(["2:1"], "approved")
 
         # Act
