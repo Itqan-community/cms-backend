@@ -862,6 +862,18 @@ class PutFinerTimingsTest(TrackTimingsBaseTest):
             response, {"ayah_key": "2:2", "code": "word_not_found", "level": "word", "order": 9}
         )
 
+    def test_put_track_timings_where_a_word_is_sent_twice_should_400(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+
+        # Act
+        response = self._put(words=[self._word(2, 11_050, 12_000), self._word(2, 11_100, 12_000)])
+
+        # Assert
+        self._assert_finer_validation(
+            response, {"ayah_key": "2:2", "code": "duplicate_word", "level": "word", "order": 2}
+        )
+
     def test_put_track_timings_where_word_start_not_before_end_should_400(self):
         # Arrange / Act
         self.authenticate_user(self.staff_user)
