@@ -70,6 +70,9 @@ class ParsedTimingFile:
     # None when the file has no such level (as opposed to an empty one).
     words: list[WordRow] | None
     sentences: list[SentenceRow] | None
+    # Finer rows left out because a time was missing, not a number, or negative.
+    words_skipped: int = 0
+    sentences_skipped: int = 0
 
 
 # A word's text column holds one word; anything longer is cut.
@@ -78,6 +81,15 @@ WORD_TEXT_MAX = 100
 
 def _sec_to_ms(time_in_sec: float) -> int:
     return int(round(float(time_in_sec) * 1000))
+
+
+def _time_ms(item: dict, key: str) -> int | None:
+    """A row's time in ms, or None when it is missing, not a number, or negative (unstorable)."""
+    try:
+        ms = _sec_to_ms(item[key])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return ms if ms >= 0 else None
 
 
 def _optional_float(value) -> float | None:
@@ -91,9 +103,14 @@ def _repetition_type(item: dict) -> str:
     return str(item.get("repetition_type") or "repetition")[:20]
 
 
-def _parse_words(surah_number: int, ayah_number: int, words: list[dict]) -> list[WordRow]:
-    """Words of one ayah in recited order. A repeated word points at the earlier word it repeats."""
+def _parse_words(surah_number: int, ayah_number: int, words: list[dict]) -> tuple[list[WordRow], int]:
+    """Words of one ayah in recited order, and how many were skipped for unusable times.
+
+    A repeated word points at the earlier word it repeats. A skipped word still takes its
+    order and position, so the others keep theirs.
+    """
     rows: list[WordRow] = []
+    skipped = 0
     position = 0
     position_by_text: dict[str, int] = {}
     for order, word in enumerate(words, start=1):
@@ -105,40 +122,48 @@ def _parse_words(surah_number: int, ayah_number: int, words: list[dict]) -> list
             position += 1
             word_position = position
             position_by_text[text] = position
+        start_ms, end_ms = _time_ms(word, "start"), _time_ms(word, "end")
+        if start_ms is None or end_ms is None:
+            skipped += 1
+            continue
         rows.append(
             WordRow(
                 ayah_key=f"{surah_number}:{ayah_number}",
                 order=order,
                 position=word_position,
                 text=text,
-                start_ms=_sec_to_ms(word["start"]),
-                end_ms=_sec_to_ms(word["end"]),
+                start_ms=start_ms,
+                end_ms=end_ms,
                 confidence=_optional_float(word.get("confidence")),
                 repetition_type=repetition,
             )
         )
-    return rows
+    return rows, skipped
 
 
-def _parse_sentences(groups: list[dict]) -> list[SentenceRow]:
-    """Breath groups as sentences, in time order. A group without ayah numbers is skipped."""
+def _parse_sentences(groups: list[dict]) -> tuple[list[SentenceRow], int]:
+    """Breath groups as sentences, in time order, and how many were skipped (no ayah numbers,
+    or a missing, non-numeric or negative time). A group may span ayahs: min to max."""
     rows: list[SentenceRow] = []
+    skipped = 0
     for group in groups:
         ayah_numbers = [int(n) for n in group.get("ayah_numbers") or []]
-        if not ayah_numbers:
+        start_ms, end_ms = _time_ms(group, "start_time"), _time_ms(group, "end_time")
+        if not ayah_numbers or start_ms is None or end_ms is None:
+            skipped += 1
             continue
         rows.append(
             SentenceRow(
                 start_ayah=min(ayah_numbers),
                 end_ayah=max(ayah_numbers),
                 text=str(group.get("text") or ""),
-                start_ms=_sec_to_ms(group["start_time"]),
-                end_ms=_sec_to_ms(group["end_time"]),
+                start_ms=start_ms,
+                end_ms=end_ms,
                 confidence=_optional_float(group.get("similarity")),
                 repetition_type=_repetition_type(group),
             )
         )
-    return sorted(rows, key=lambda row: (row.start_ms, row.end_ms))
+    return sorted(rows, key=lambda row: (row.start_ms, row.end_ms)), skipped
 
 
 def _parse_json_bytes(data: bytes) -> ParsedTimingFile:
@@ -167,6 +192,7 @@ def _parse_json_bytes(data: bytes) -> ParsedTimingFile:
     ayahs = payload.get("ayahs") or []
     rows: list[AyahRow] = []
     words: list[WordRow] | None = None
+    words_skipped = 0
 
     for item in ayahs:
         ayah_number = int(item["ayah_number"])
@@ -184,11 +210,21 @@ def _parse_json_bytes(data: bytes) -> ParsedTimingFile:
             )
         )
         if item.get("words"):
-            words = (words or []) + _parse_words(surah_number, ayah_number, item["words"])
+            ayah_words, skipped = _parse_words(surah_number, ayah_number, item["words"])
+            words = words if words is not None else []
+            words.extend(ayah_words)
+            words_skipped += skipped
 
     groups = payload.get("breath_groups")
-    sentences = _parse_sentences(groups) if groups else None
-    return ParsedTimingFile(surah_number=surah_number, ayahs=rows, words=words, sentences=sentences)
+    sentences, sentences_skipped = _parse_sentences(groups) if groups else (None, 0)
+    return ParsedTimingFile(
+        surah_number=surah_number,
+        ayahs=rows,
+        words=words,
+        sentences=sentences,
+        words_skipped=words_skipped,
+        sentences_skipped=sentences_skipped,
+    )
 
 
 class ResultDict(TypedDict):
@@ -197,6 +233,8 @@ class ResultDict(TypedDict):
     skipped_total: int
     words_total: int
     sentences_total: int
+    words_skipped: int
+    sentences_skipped: int
     missing_tracks: list[int]
     file_errors: list[str]
 
@@ -242,6 +280,8 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
     skipped_total = 0
     words_total = 0
     sentences_total = 0
+    words_skipped = 0
+    sentences_skipped = 0
     missing_tracks: list[int] = []
     file_errors: list[str] = []
 
@@ -315,10 +355,15 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
                 times_changed = times_changed or bool(to_create)
                 words_total += _replace_finer_timings(track, parsed, times_changed, words=True)
                 sentences_total += _replace_finer_timings(track, parsed, times_changed, words=False)
+                words_skipped += parsed.words_skipped
+                sentences_skipped += parsed.sentences_skipped
 
     except Exception as e:
         logger.error(f"Bulk timestamp upload failed for asset {asset_id}: {e}")
         file_errors.append(str(e))
+        # The whole upload rolled back: nothing counted above was kept.
+        created_total = updated_total = skipped_total = 0
+        words_total = sentences_total = words_skipped = sentences_skipped = 0
 
     logger.info(
         f"Ayah timestamps upload complete [asset_id={asset_id}, created={created_total}, updated={updated_total}, skipped={skipped_total}, missing_tracks={len(missing_tracks)}, errors={len(file_errors)}]"
@@ -329,6 +374,8 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
         "skipped_total": skipped_total,
         "words_total": words_total,
         "sentences_total": sentences_total,
+        "words_skipped": words_skipped,
+        "sentences_skipped": sentences_skipped,
         "missing_tracks": sorted(set(missing_tracks)),
         "file_errors": file_errors,
     }
