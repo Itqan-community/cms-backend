@@ -286,3 +286,69 @@ class TimingLevelsUploadTest(BaseTestCase):
         # Assert
         self.assertEqual((500, 500), (stats["words_total"], stats["sentences_total"]))
         self.assertEqual(len(few.captured_queries), len(many.captured_queries))
+
+    def _fatiha_without(self, level: str) -> SimpleUploadedFile:
+        payload = json.loads((FIXTURES / "001.json").read_bytes())
+        if level == "breath_groups":
+            payload.pop("breath_groups")
+        else:
+            for ayah in payload["ayahs"]:
+                ayah.pop("words")
+        for ayah in payload["ayahs"]:
+            for word in ayah.get("words", []):
+                word["end"] = round(word["end"] - 0.001, 3)  # tell the re-uploaded words apart
+        return payload_file(payload, name="001.json")
+
+    def test_upload_where_file_has_words_but_no_breath_groups_should_replace_words_and_keep_sentences(self):
+        # Arrange
+        self._upload(fixture_file("001.json"))
+
+        # Act
+        stats = self._upload(self._fatiha_without("breath_groups"))
+
+        # Assert
+        self.assertEqual((29, 0), (stats["words_total"], stats["sentences_total"]))
+        self.assertEqual(7, RecitationSentenceTiming.objects.filter(track=self.fatiha).count())
+        self.assertEqual(6_629, RecitationWordTiming.objects.get(track=self.fatiha, ayah_key="1:1", order=1).end_ms)
+
+    def test_upload_where_file_has_breath_groups_but_no_words_should_replace_sentences_and_keep_words(self):
+        # Arrange
+        self._upload(fixture_file("001.json"))
+
+        # Act
+        stats = self._upload(self._fatiha_without("words"))
+
+        # Assert
+        self.assertEqual((0, 7), (stats["words_total"], stats["sentences_total"]))
+        self.assertEqual(29, RecitationWordTiming.objects.filter(track=self.fatiha).count())
+        self.assertEqual(7, RecitationSentenceTiming.objects.filter(track=self.fatiha).count())
+
+    def test_upload_where_several_files_should_fill_each_track(self):
+        # Arrange
+        files = [fixture_file("001.json"), fixture_file("002_ayah_74.json")]
+
+        # Act
+        stats = self._upload(*files)
+
+        # Assert
+        self.assertEqual((29 + 39, 7 + 5), (stats["words_total"], stats["sentences_total"]))
+        self.assertEqual(29, RecitationWordTiming.objects.filter(track=self.fatiha).count())
+        self.assertEqual(39, RecitationWordTiming.objects.filter(track=self.baqarah).count())
+
+    def test_upload_where_a_file_has_no_track_should_report_it_and_import_the_rest(self):
+        # Arrange
+        no_track = payload_file(
+            {
+                "surah_id": 3,
+                "ayahs": [{"ayah_number": 1, "start": 0, "end": 1, "words": [{"word": "a", "start": 0, "end": 1}]}],
+            },
+            name="003.json",
+        )
+
+        # Act
+        stats = self._upload(fixture_file("001.json"), no_track)
+
+        # Assert
+        self.assertEqual([3], stats["missing_tracks"])
+        self.assertEqual(29, stats["words_total"])
+        self.assertFalse(RecitationWordTiming.objects.filter(track__surah_number=3).exists())
