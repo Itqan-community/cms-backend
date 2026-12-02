@@ -254,6 +254,7 @@ cms-backend/
 │   └── urls.py              # Root URL mounting for all APIs
 ├── deployment/
 │   └── docker/              # Dockerfile, compose, Caddyfile, env.template
+├── scripts/                 # Standalone scripts run with `uv run`, outside Django (see each one's docstring)
 ├── pyproject.toml
 ├── uv.lock
 ├── manage.py
@@ -261,6 +262,8 @@ cms-backend/
 ```
 
 Each app contains an `api/` directory with subdirectories per API surface (`internal/`, `public/`, `tenant/`, `portal/`). Each API surface has its own tests.
+
+`scripts/` holds standalone tools that declare their own dependencies (PEP 723), so they add nothing to the project's. For example, `uv run scripts/mukhtasar_xlsx.py --template mokht7_0.xlsx --out mukhtasar.xlsx --languages ar,en` rebuilds Dar Almukhtasar's master spreadsheet from their current assets on Fanar.
 
 
 
