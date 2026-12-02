@@ -1167,7 +1167,7 @@ re-sliced (and only they are validated). Deploy note: workers older than this ch
 `ayah_keys` kwarg, so roll out the Celery workers before (or with) the web servers. `RecitationAyahTiming.review_status` (`unreviewed` / `approved` /
 `flagged`, with `reviewed_by` and `reviewed_at`) is set by
 `POST /portal/recitation-tracks/{id}/timings/review/` (at most 300 timed ayahs per call;
-untimed ones are rejected with `ayah_not_timed`; it takes the same track lock as a save). Review state is portal-only: it is not published
+untimed ones are rejected with `ayah_not_timed`; it takes the same track lock as a save; with the `revision` the reviewer read, a stale one gets 409 `timings_conflict`, so an approval cannot land on times saved since). Review state is portal-only: it is not published
 and does not gate anything. A saved change sends an approved ayah back to `unreviewed`; a flagged
 one stays flagged. The track list returns `reviewed_ayahs_count` (approved ayahs) per track.
 
