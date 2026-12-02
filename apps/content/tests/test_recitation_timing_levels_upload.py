@@ -395,8 +395,8 @@ class TimingLevelsUploadTest(BaseTestCase):
         self.assertEqual(7, RecitationSentenceTiming.objects.filter(track=self.fatiha).count())
         self.assertEqual(12_071, RecitationSentenceTiming.objects.get(track=self.fatiha, index=1).end_ms)
 
-    def test_upload_where_file_sends_empty_word_and_breath_group_arrays_should_clear_both_levels(self):
-        # Arrange (an explicit empty level replaces the stored one; an omitted level keeps it)
+    def test_upload_where_file_sends_empty_word_and_breath_group_arrays_should_keep_both_levels(self):
+        # Arrange (the finer tables have no history: an empty level counts as absent, not a wipe)
         self._upload(fixture_file("001.json"))
         payload = json.loads((FIXTURES / "001.json").read_bytes())
         for ayah in payload["ayahs"]:
@@ -408,8 +408,9 @@ class TimingLevelsUploadTest(BaseTestCase):
 
         # Assert
         self.assertEqual([], stats["file_errors"])
-        self.assertFalse(RecitationWordTiming.objects.filter(track=self.fatiha).exists())
-        self.assertFalse(RecitationSentenceTiming.objects.filter(track=self.fatiha).exists())
+        self.assertEqual((0, 0), (stats["words_total"], stats["sentences_total"]))
+        self.assertEqual(29, RecitationWordTiming.objects.filter(track=self.fatiha).count())
+        self.assertEqual(7, RecitationSentenceTiming.objects.filter(track=self.fatiha).count())
 
     def test_upload_where_every_word_time_is_unusable_should_keep_the_stored_words(self):
         # Arrange (the word table has no history: a file with nothing usable must not wipe it)
