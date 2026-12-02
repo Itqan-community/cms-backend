@@ -311,6 +311,8 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
 
                 created_total += len(to_create)
                 updated_total += len(to_update)
+                # A new ayah row changes the ayah layout just as a moved one does.
+                times_changed = times_changed or bool(to_create)
                 words_total += _replace_finer_timings(track, parsed, times_changed, words=True)
                 sentences_total += _replace_finer_timings(track, parsed, times_changed, words=False)
 

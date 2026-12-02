@@ -122,6 +122,18 @@ class TimingLevelsUploadTest(BaseTestCase):
         self.assertFalse(RecitationWordTiming.objects.filter(track=self.fatiha).exists())
         self.assertFalse(RecitationSentenceTiming.objects.filter(track=self.fatiha).exists())
 
+    def test_upload_where_ayah_only_file_adds_an_ayah_should_drop_words_and_sentences(self):
+        # Arrange (words exist, but ayah 1:7 has no ayah timing yet)
+        self._upload(fixture_file("001.json"))
+        RecitationAyahTiming.objects.filter(track=self.fatiha, ayah_key="1:7").delete()
+
+        # Act
+        self._upload(payload_file({"surah_id": 1, "ayahs": [{"ayah_number": 7, "start": 40.0, "end": 50.0}]}))
+
+        # Assert
+        self.assertFalse(RecitationWordTiming.objects.filter(track=self.fatiha).exists())
+        self.assertFalse(RecitationSentenceTiming.objects.filter(track=self.fatiha).exists())
+
     def test_upload_where_ayah_only_file_keeps_the_times_should_keep_words_and_sentences(self):
         # Arrange
         self._upload(fixture_file("001.json"))
