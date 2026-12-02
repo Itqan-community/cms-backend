@@ -334,6 +334,15 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
     }
 
 
+def _delete_all(model, track: RecitationSurahTrack) -> None:
+    """Delete a track's word or sentence rows in one statement.
+
+    Those tables keep no files and no history, so the per-row `post_delete` signals a normal
+    delete sends (thousands of rows on a long surah) are skipped.
+    """
+    model.objects.filter(track=track)._raw_delete(model.objects.db)
+
+
 def _replace_finer_timings(
     track: RecitationSurahTrack, parsed: ParsedTimingFile, ayah_times_changed: bool, *, words: bool
 ) -> int:
@@ -347,10 +356,10 @@ def _replace_finer_timings(
     rows = parsed.words if words else parsed.sentences
     if rows is None:
         if ayah_times_changed:
-            model.objects.filter(track=track).delete()
+            _delete_all(model, track)
         return 0
 
-    model.objects.filter(track=track).delete()
+    _delete_all(model, track)
     if words:
         objects = [
             RecitationWordTiming(

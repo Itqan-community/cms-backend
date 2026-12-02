@@ -309,7 +309,8 @@ class RecitationTrackTimingsService:
             return set()
 
         kept = {(row["start_ms"], row["end_ms"]): row for row in current}
-        RecitationSentenceTiming.objects.filter(track=track).delete()
+        # No files and no history on sentences: one statement instead of per-row delete signals.
+        RecitationSentenceTiming.objects.filter(track=track)._raw_delete(RecitationSentenceTiming.objects.db)
         objects = []
         for index, item in enumerate(sentences, start=1):
             previous = kept.get((item["start_ms"], item["end_ms"]))
