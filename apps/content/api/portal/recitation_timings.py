@@ -1,7 +1,7 @@
 """The portal timing editor's API: one recitation track's ayah timings and their review state."""
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from django.db import transaction
 from ninja import Field, Schema
@@ -95,7 +95,7 @@ class TimingsConflictExtra(Schema):
     "recitation-tracks/{int:track_id}/timings/",
     response={
         200: TrackTimingsSaveOut,
-        400: NinjaErrorResponse[Literal["validation_error"], list[TimingValidationErrorItem]]
+        400: NinjaErrorResponse[Literal["validation_error"], list[TimingValidationErrorItem] | list[dict[str, Any]]]
         | NinjaErrorResponse[Literal["track_duration_unknown"]],
         401: NinjaErrorResponse[Literal["authentication_error"]],
         403: NinjaErrorResponse[Literal["permission_denied"]],
@@ -111,6 +111,11 @@ def save_track_timings(request: Request, track_id: int, data: TrackTimingsIn):
     refused with 409 `timings_conflict` and the current revision. A changed approved ayah
     goes back to unreviewed. After the save, the quality's recitations JSON is rebuilt,
     the public recitation caches are cleared and the changed ayahs are re-sliced.
+
+    A 400 `validation_error` comes in two shapes. Timings that parse but break the rules carry
+    `extra=[{ayah_key, code}]`. A body that does not match the schema (a missing field, a
+    negative or out-of-range number, more than 300 ayahs) is refused before that, with the
+    project-wide shape: `extra` is the list of schema errors (`type`, `loc`, `msg`).
     """
     service = RecitationTrackTimingsService()
     with transaction.atomic():
