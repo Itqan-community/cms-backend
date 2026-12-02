@@ -73,8 +73,9 @@ class RecitationAudioSlicingService:
     """
     Slice a surah MP3 track into one audio file per ayah using its ayah timings.
 
-    Validation is all-or-nothing: every timing is checked before any download,
-    ffmpeg run or upload, so invalid input never touches storage. Runtime
+    Validation is all-or-nothing: every timing to slice (the whole track, or the requested
+    ayahs) is checked before any download, ffmpeg run or upload, so invalid input never
+    touches storage. Runtime
     failures are not rolled back - a failure partway through the loop leaves the
     already-written ayah objects in place. Those objects are deterministic
     (asset/quality/surah/ayah), so re-running the track overwrites them in place
@@ -126,12 +127,14 @@ class RecitationAudioSlicingService:
         if not timings:
             return {"track_id": track.id, "asset_id": track.asset_id, "sliced": 0, "keys": []}
 
-        self._validate_timings(track, timings)
         if ayah_keys is not None:
+            # Only the requested ayahs are checked: an old invalid row elsewhere on the track
+            # must not block re-slicing the ones just edited.
             wanted = set(ayah_keys)
             timings = [timing for timing in timings if timing.ayah_key in wanted]
             if not timings:
                 return {"track_id": track.id, "asset_id": track.asset_id, "sliced": 0, "keys": []}
+        self._validate_timings(track, timings)
 
         s3 = self._get_s3_client()
         keys: list[str] = []
