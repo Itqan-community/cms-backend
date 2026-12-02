@@ -104,6 +104,18 @@ class TimingLevelsUploadTest(BaseTestCase):
         self.assertEqual(["", "", "", "waqf_ibtida", ""], [s.repetition_type for s in sentences])
         self.assertEqual(sorted(s.start_ms for s in sentences), [s.start_ms for s in sentences])
 
+    def test_upload_where_called_should_lock_the_quality_tracks_like_an_editor_save(self):
+        # Arrange (an editor save locks its track row; the upload must wait for it, not race it)
+        files = [fixture_file("001.json")]
+
+        # Act
+        with CaptureQueriesContext(connection) as queries:
+            self._upload(*files)
+
+        # Assert
+        locks = [q["sql"] for q in queries.captured_queries if "FOR UPDATE" in q["sql"]]
+        self.assertTrue(any("content_recitationsurahtrack" in sql for sql in locks), locks)
+
     def test_upload_where_same_file_uploaded_twice_should_replace_words_and_sentences(self):
         # Arrange
         self._upload(fixture_file("001.json"))

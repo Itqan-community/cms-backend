@@ -276,12 +276,6 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
 
     logger.info(f"Ayah timestamps upload started [asset_id={asset_id}, quality_id={quality.pk}]")
 
-    # Preload tracks for this quality only. Scoping by asset would collapse the
-    # per-surah map across variants and write the timings to an arbitrary one --
-    # echo/delay variants have genuinely different offsets.
-    tracks = RecitationSurahTrack.objects.filter(asset=asset, quality=quality).only("id", "surah_number")
-    track_by_surah = {t.surah_number: t for t in tracks}
-
     created_total = 0
     updated_total = 0
     skipped_total = 0
@@ -294,6 +288,17 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
 
     try:
         with transaction.atomic():
+            # Tracks of this quality only. Scoping by asset would collapse the per-surah map
+            # across variants and write the timings to an arbitrary one -- echo/delay variants
+            # have genuinely different offsets. Locked (in id order, so two uploads can't
+            # deadlock) like the timing editor's save, so an upload and a save can't interleave.
+            tracks = (
+                RecitationSurahTrack.objects.filter(asset=asset, quality=quality)
+                .select_for_update(of=("self",))
+                .order_by("id")
+                .only("id", "surah_number")
+            )
+            track_by_surah = {t.surah_number: t for t in tracks}
             for f in files:
                 try:
                     parsed = _parse_json_bytes(f.read())
