@@ -308,6 +308,20 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
         # Assert
         self._assert_validation(response, "2:4", "end_after_track")
 
+    def test_put_track_timings_where_track_duration_unknown_should_400(self):
+        # Arrange (no length: nothing to check the ends against, and the slicer refuses the track)
+        self.authenticate_user(self.staff_user)
+        RecitationSurahTrack.objects.filter(pk=self.track.pk).update(duration_ms=0)
+
+        # Act
+        response = self._put(self._rows(a_2=(10_100, 19_400)))
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("track_duration_unknown", response.json()["error_name"])
+        self.timings[2].refresh_from_db()
+        self.assertEqual(10_000, self.timings[2].start_ms)
+
     def test_put_track_timings_where_end_within_tolerance_should_clamp_to_track_end(self):
         # Arrange / Act (the slicer refuses an end past the track, so a tolerated end is stored as the track end)
         self.authenticate_user(self.staff_user)
