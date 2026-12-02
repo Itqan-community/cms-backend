@@ -38,7 +38,7 @@ class SyncRecitationsJsonTaskTest(BaseTestCase):
         # Assert
         self.assertTrue(result.successful(), result.result)
         sync.assert_called_once_with(asset_id=self.asset.id, quality_id=self.quality.id)
-        locks = [q["sql"] for q in queries.captured_queries if "FOR UPDATE" in q["sql"]]
+        locks = [q["sql"] for q in queries.captured_queries if "FOR NO KEY UPDATE" in q["sql"]]
         self.assertTrue(any("content_recitationquality" in sql for sql in locks), locks)
 
     def test_sync_recitations_json_task_where_storage_fails_once_should_retry_and_succeed(self):
