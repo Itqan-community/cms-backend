@@ -20,10 +20,9 @@ from apps.content.models import (
     Riwayah,
     StatusChoice,
 )
-from apps.content.services.admin.asset_recitation_json_file_sync_service import sync_asset_recitations_json_file
 from apps.content.services.admin.recitation_audio_slicing_service import timing_eligibility_reason
 from apps.content.services.admin.recitation_track_timings_service import timings_revision
-from apps.content.tasks import slice_recitation_track_task
+from apps.content.tasks import slice_recitation_track_task, sync_recitations_json_task
 from apps.core.permissions import PermissionChoice
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher, PublisherMember
@@ -688,7 +687,7 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
 
         # Act
         with (
-            patch.object(recitation_timings, sync_asset_recitations_json_file.__name__) as sync,
+            patch.object(sync_recitations_json_task, sync_recitations_json_task.delay.__name__) as sync,
             patch.object(recitation_timings, invalidate_recitation_quality_cache.__name__) as invalidate,
             patch.object(slice_recitation_track_task, slice_recitation_track_task.delay.__name__) as slice_delay,
             self.captureOnCommitCallbacks(execute=True),
@@ -708,7 +707,7 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
 
         # Act
         with (
-            patch.object(recitation_timings, sync_asset_recitations_json_file.__name__) as sync,
+            patch.object(sync_recitations_json_task, sync_recitations_json_task.delay.__name__) as sync,
             patch.object(slice_recitation_track_task, slice_recitation_track_task.delay.__name__) as slice_delay,
             self.captureOnCommitCallbacks(execute=True),
         ):
@@ -748,17 +747,16 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
             (created.start_ms, created.end_ms, created.duration_ms, created.review_status),
         )
 
-    def test_put_track_timings_where_saved_should_rebuild_json_under_the_quality_lock(self):
-        # Arrange (two saves on one quality rebuild its JSON one after the other, so the last
-        # rebuild always reads the latest timings)
+    def test_put_track_timings_where_saved_should_queue_the_json_rebuild_on_its_own(self):
+        # Arrange (the rebuild is a retrying task that takes the quality lock itself: see
+        # test_recitation_json_sync_task)
         self.authenticate_user(self.staff_user)
 
         # Act
         with (
-            patch.object(recitation_timings, sync_asset_recitations_json_file.__name__) as sync,
+            patch.object(sync_recitations_json_task, sync_recitations_json_task.delay.__name__) as sync,
             patch.object(recitation_timings, invalidate_recitation_quality_cache.__name__),
             patch.object(slice_recitation_track_task, slice_recitation_track_task.delay.__name__),
-            CaptureQueriesContext(connection) as queries,
             self.captureOnCommitCallbacks(execute=True),
         ):
             response = self._put(self._rows(a_2=(10_100, 19_400)))
@@ -766,12 +764,6 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
         # Assert
         self.assertEqual(200, response.status_code, response.content)
         sync.assert_called_once_with(asset_id=self.asset.id, quality_id=self.quality.id)
-        quality_locks = [
-            q["sql"]
-            for q in queries.captured_queries
-            if "FOR UPDATE" in q["sql"] and "content_recitationquality" in q["sql"].split("FROM", 1)[-1][:60]
-        ]
-        self.assertEqual(1, len(quality_locks), quality_locks)
 
     def test_put_track_timings_where_json_sync_fails_should_still_clear_cache_and_slice(self):
         # Arrange (the timings are committed before the after-commit work runs)
@@ -780,7 +772,9 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
         # Act
         with (
             patch.object(
-                recitation_timings, sync_asset_recitations_json_file.__name__, side_effect=RuntimeError("r2 down")
+                sync_recitations_json_task,
+                sync_recitations_json_task.delay.__name__,
+                side_effect=RuntimeError("broker down"),
             ),
             patch.object(recitation_timings, invalidate_recitation_quality_cache.__name__) as invalidate,
             patch.object(slice_recitation_track_task, slice_recitation_track_task.delay.__name__) as slice_delay,
@@ -891,7 +885,7 @@ class PutFinerTimingsTest(TrackTimingsBaseTest):
 
         # Act
         with (
-            patch.object(recitation_timings, sync_asset_recitations_json_file.__name__) as sync,
+            patch.object(sync_recitations_json_task, sync_recitations_json_task.delay.__name__) as sync,
             patch.object(slice_recitation_track_task, slice_recitation_track_task.delay.__name__) as slice_delay,
             self.captureOnCommitCallbacks(execute=True),
         ):
@@ -1019,7 +1013,7 @@ class PutFinerTimingsTest(TrackTimingsBaseTest):
 
         # Act
         with (
-            patch.object(recitation_timings, sync_asset_recitations_json_file.__name__),
+            patch.object(sync_recitations_json_task, sync_recitations_json_task.delay.__name__),
             patch.object(slice_recitation_track_task, slice_recitation_track_task.delay.__name__) as slice_delay,
             self.captureOnCommitCallbacks(execute=True),
         ):
@@ -1363,7 +1357,7 @@ class ReviewTrackTimingsTest(TrackTimingsBaseTest):
 
         # Act
         with (
-            patch.object(recitation_timings, sync_asset_recitations_json_file.__name__) as sync,
+            patch.object(sync_recitations_json_task, sync_recitations_json_task.delay.__name__) as sync,
             self.captureOnCommitCallbacks(execute=True),
         ):
             response = self._post(["2:1"], "approved")
