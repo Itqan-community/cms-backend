@@ -1798,7 +1798,24 @@ class ContentIssueReport(BaseModel):
         User,
         on_delete=models.CASCADE,
         related_name="content_issue_reports",
-        help_text="User who reported the issue",
+        help_text="User who reported the issue; empty for a report sent by an app through the public API",
+        null=True,
+        blank=True,
+    )
+
+    source_app = models.ForeignKey(
+        "usage_tracking.UsageApp",
+        on_delete=models.SET_NULL,
+        related_name="issue_reports",
+        help_text="App (API key) that sent the report through the public API on behalf of one of its users",
+        null=True,
+        blank=True,
+    )
+
+    contact_email = models.EmailField(
+        blank=True,
+        default="",
+        help_text="Optional address the app's end user left for replies; replies to an app report go here",
     )
 
     asset = models.ForeignKey(
@@ -1840,11 +1857,21 @@ class ContentIssueReport(BaseModel):
         ]
 
     def __str__(self) -> str:
-        return f"ContentIssueReport(reporter={self.reporter_id}, asset={self.asset_id}, status={self.status})"
+        return (
+            f"ContentIssueReport(reporter={self.reporter_id}, source_app={self.source_app_id}, "
+            f"asset={self.asset_id}, status={self.status})"
+        )
 
     @property
     def asset_name(self) -> str:
         return self.asset.name
+
+    @property
+    def reply_email(self) -> str:
+        """Where replies and status changes are emailed: the reporter's account, else the app user's address."""
+        if self.reporter_id is not None:
+            return self.reporter.email or ""
+        return self.contact_email
 
     @property
     def asset_category(self) -> str | None:
