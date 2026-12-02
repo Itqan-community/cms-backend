@@ -234,6 +234,35 @@ def compute_track_waveform_peaks_task(self, track_id: int) -> dict | None:
 
 @shared_task(
     bind=True,
+    autoretry_for=(Exception,),
+    retry_backoff=30,
+    retry_backoff_max=600,
+    retry_jitter=True,
+    max_retries=5,
+)
+def sync_recitations_json_task(self, asset_id: int, quality_id: int) -> None:
+    """
+    Rebuild one quality's recitations JSON after a timing save.
+
+    Runs on its own after the save commits (apart from cache invalidation and slicing), and
+    retries with backoff: a storage outage must not leave the export behind the timings.
+    The quality row is locked while rebuilding, so two saves on one quality can't rebuild
+    concurrently and let the one that read older timings finish last.
+    """
+    logger.info(
+        f"Task started [task=sync_recitations_json_task, task_id={self.request.id}, "
+        f"asset_id={asset_id}, quality_id={quality_id}, retry={self.request.retries}]"
+    )
+    from apps.content.models import RecitationQuality
+    from apps.content.services.admin import asset_recitation_json_file_sync_service as sync_service
+
+    with transaction.atomic():
+        RecitationQuality.objects.select_for_update().filter(pk=quality_id).exists()
+        sync_service.sync_asset_recitations_json_file(asset_id=asset_id, quality_id=quality_id)
+
+
+@shared_task(
+    bind=True,
     max_retries=3,
     soft_time_limit=1500,
     time_limit=1800,
