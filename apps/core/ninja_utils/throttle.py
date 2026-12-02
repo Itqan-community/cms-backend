@@ -223,3 +223,40 @@ class PublisherInquiryAnonRateThrottle(NinjaAnonRateThrottle):
 
     def get_cache_key(self, request: HttpRequest) -> str:
         return self.cache_format % {"scope": self.scope, "ident": self.get_ident(request)}
+
+
+class PublicIssueReportAppRateThrottle(_LoggingThrottleMixin, NinjaUserRateThrottle):
+    """Caps how many issue reports one app (API key) can send through the public API, across all its users."""
+
+    scope = "public_issue_report_app"
+
+    def get_rate(self) -> str:
+        return settings.PUBLIC_ISSUE_REPORT_APP_THROTTLE_RATE
+
+    def get_cache_key(self, request: HttpRequest) -> str | None:
+        _throttle_request_ctx.set(request)
+        api_key_id = getattr(getattr(request, "auth", None), "pk", None)
+        if api_key_id is None:
+            return None  # the endpoint answers 401 without an API key
+        return self.cache_format % {"scope": self.scope, "ident": api_key_id}
+
+
+class PublicIssueReportEndUserRateThrottle(_LoggingThrottleMixin, NinjaUserRateThrottle):
+    """Caps issue reports from one end user of an app.
+
+    The end user is the app's ``X-External-User-Id`` when it sends one, else the caller's IP. An app
+    that relays reports from its own server should send the header, or all its users share one budget.
+    """
+
+    scope = "public_issue_report_end_user"
+
+    def get_rate(self) -> str:
+        return settings.PUBLIC_ISSUE_REPORT_END_USER_THROTTLE_RATE
+
+    def get_cache_key(self, request: HttpRequest) -> str | None:
+        _throttle_request_ctx.set(request)
+        api_key_id = getattr(getattr(request, "auth", None), "pk", None)
+        if api_key_id is None:
+            return None
+        end_user = getattr(request, "external_user_id", None) or f"ip:{self.get_ident(request)}"
+        return self.cache_format % {"scope": self.scope, "ident": f"{api_key_id}:{end_user}"}
