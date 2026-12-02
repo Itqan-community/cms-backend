@@ -69,6 +69,19 @@ class TestRecitationAudioSlicingTasks(BaseTestCase):
         self.assertIsNone(cache.get(recitation_tracks_cache_key(self.asset.id)))
         self.assertIsNone(cache.get(recitation_asset_meta_cache_key(self.asset.id)))
 
+    def test_slice_recitation_track_task_where_ayah_keys_given_should_pass_them_through(self):
+        # Arrange
+        payload = self._slicing_payload()
+
+        # Act
+        with patch(SERVICE_PATH) as mock_service:
+            mock_service.return_value.slice_track.return_value = payload
+            result = slice_recitation_track_task.apply(args=[self.track.id], kwargs={"ayah_keys": ["1:2"]}, throw=False)
+
+        # Assert
+        self.assertEqual("SUCCESS", result.state)
+        mock_service.return_value.slice_track.assert_called_once_with(self.track.id, ayah_keys=["1:2"])
+
     def test_slice_recitation_track_task_where_service_fails_should_not_invalidate_cache(self):
         # Arrange
         self._seed_recitation_cache()
