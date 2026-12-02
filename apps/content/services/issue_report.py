@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+from datetime import timedelta
 import logging
 from typing import TYPE_CHECKING, Any
 
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.db import transaction
 from django.db.models import Q
+from django.utils import timezone
 from django.utils.html import strip_tags
 from django.utils.translation import gettext as _
 
@@ -15,9 +19,14 @@ from apps.core.ninja_utils.errors import ItqanError
 
 logger = logging.getLogger(__name__)
 
+# How long an app's identical resend of a pending report returns the first one instead of a new report.
+APP_REPORT_DEDUPE_WINDOW = timedelta(days=1)
+
 if TYPE_CHECKING:
     from django.db.models import QuerySet
 
+    from apps.content.models import Asset
+    from apps.usage_tracking.models import UsageApp
     from apps.users.models import User
 
 
@@ -34,20 +43,7 @@ class IssueReportService:
         publisher_id: int | None = None,
     ) -> ContentIssueReport:
         """File a report; when ``publisher_id`` is given (the portal's selected publisher) the asset must be its."""
-        clean_description = strip_tags(description).strip()
-
-        if len(clean_description) < 10:
-            raise ItqanError(
-                error_name="description_too_short",
-                message=_("Description must be at least 10 characters long."),
-                status_code=400,
-            )
-        if len(clean_description) > 2000:
-            raise ItqanError(
-                error_name="description_too_long",
-                message=_("Description cannot exceed 2000 characters."),
-                status_code=400,
-            )
+        clean_description = self._clean_description(description)
 
         asset = self.repo.get_asset_by_id(asset_id)
         if not asset or (publisher_id is not None and asset.publisher_id != publisher_id):
@@ -68,6 +64,74 @@ class IssueReportService:
         )
         logger.info(f"Issue report created [report_id={report.pk}, reporter_id={reporter.pk}, asset_id={asset_id}]")
         return report
+
+    def create_app_issue_report(
+        self,
+        source_app: UsageApp,
+        asset: Asset,
+        description: str,
+        context: dict[str, Any] | None = None,
+        contact_email: str = "",
+    ) -> tuple[ContentIssueReport, bool]:
+        """File a report an app sends for one of its users; returns ``(report, created)``.
+
+        A resend of a still-pending report (same app, asset, text, place and address within
+        ``APP_REPORT_DEDUPE_WINDOW``) returns that report instead of filing it twice, so a retried
+        request or a double tap does not reach the publisher as two issues.
+        """
+        clean_description = self._clean_description(description)
+        clean_context = validate_issue_context(asset, context)
+        clean_email = contact_email.strip().lower()
+        if clean_email:
+            try:
+                validate_email(clean_email)
+            except ValidationError:
+                raise ItqanError(
+                    error_name="invalid_contact_email",
+                    message=_("Enter a valid contact email address."),
+                    status_code=400,
+                ) from None
+
+        existing = self.repo.find_pending_app_report(
+            source_app=source_app,
+            asset=asset,
+            description=clean_description,
+            context=clean_context,
+            contact_email=clean_email,
+            since=timezone.now() - APP_REPORT_DEDUPE_WINDOW,
+        )
+        if existing is not None:
+            logger.info(f"App issue report resent [report_id={existing.pk}, app_id={source_app.pk}]")
+            return existing, False
+
+        report = self.repo.create_issue_report(
+            reporter=None,
+            asset=asset,
+            description=clean_description,
+            status=ContentIssueReport.StatusChoice.PENDING,
+            context=clean_context,
+            source_app=source_app,
+            contact_email=clean_email,
+        )
+        logger.info(f"App issue report created [report_id={report.pk}, app_id={source_app.pk}, asset_id={asset.pk}]")
+        return report, True
+
+    @staticmethod
+    def _clean_description(description: str) -> str:
+        clean_description = strip_tags(description).strip()
+        if len(clean_description) < 10:
+            raise ItqanError(
+                error_name="description_too_short",
+                message=_("Description must be at least 10 characters long."),
+                status_code=400,
+            )
+        if len(clean_description) > 2000:
+            raise ItqanError(
+                error_name="description_too_long",
+                message=_("Description cannot exceed 2000 characters."),
+                status_code=400,
+            )
+        return clean_description
 
     def get_issue_reports(
         self,
