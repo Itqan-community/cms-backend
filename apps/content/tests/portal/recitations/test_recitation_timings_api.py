@@ -308,6 +308,16 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
         # Assert
         self._assert_validation(response, "2:4", "end_after_track")
 
+    def test_put_track_timings_where_ms_past_the_column_range_should_400(self):
+        # Arrange / Act (2**31 does not fit the integer column: refuse it before the database)
+        self.authenticate_user(self.staff_user)
+        response = self._put([{"ayah_key": "2:4", "start_ms": 30_000, "end_ms": 2**31}])
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("validation_error", response.json()["error_name"])
+        self.assertNotIn("end_after_track", response.content.decode())
+
     def test_put_track_timings_where_track_duration_unknown_should_400(self):
         # Arrange (no length: nothing to check the ends against, and the slicer refuses the track)
         self.authenticate_user(self.staff_user)
