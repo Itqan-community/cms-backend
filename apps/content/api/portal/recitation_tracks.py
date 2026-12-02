@@ -8,7 +8,7 @@ from apps.content.models import Asset, CategoryChoice, RecitationSurahTrack
 from apps.content.repositories.recitation_track import RecitationTrackRepository
 from apps.content.services.admin.recitation_waveform_peaks_service import WAVEFORM_PEAKS_PER_SECOND
 from apps.content.services.recitation_quality_resolution import find_quality_by_token
-from apps.content.timing_coverage import TimingCoverageOut, with_track_timing_coverage
+from apps.content.timing_coverage import TimingCoverageOut, track_reviewed_ayahs_expression, with_track_timing_coverage
 from apps.core.ninja_utils.errors import ItqanError, NinjaErrorResponse
 from apps.core.ninja_utils.permission_required import permission_required
 from apps.core.ninja_utils.request import Request
@@ -29,6 +29,7 @@ class RecitationTrackOut(TimingCoverageOut):
     filename: str | None
     waveform_peaks_url: str | None
     waveform_peaks_per_second: int
+    reviewed_ayahs_count: int = 0
 
     @staticmethod
     def resolve_audio_url(obj: RecitationSurahTrack) -> str | None:
@@ -94,7 +95,7 @@ def list_tracks(request: Request, recitation_slug: str, quality: str | None = Qu
         RecitationSurahTrack.objects.filter(asset_id=asset.id, **quality_filter)
         .select_related("quality")
         .order_by("surah_number")
-    )
+    ).annotate(reviewed_ayahs_count=track_reviewed_ayahs_expression())
 
 
 class DeleteTracksIn(Schema):
