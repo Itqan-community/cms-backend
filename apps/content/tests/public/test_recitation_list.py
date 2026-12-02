@@ -11,6 +11,7 @@ from apps.content.models import (
     Qiraah,
     RecitationAyahTiming,
     RecitationQuality,
+    RecitationSentenceTiming,
     RecitationSurahTrack,
     Reciter,
     Riwayah,
@@ -235,6 +236,21 @@ class RecitationsListTest(BaseTestCase):
             duration_ms=60_000,
         )
         baker.make(RecitationAyahTiming, track=track, ayah_key="108:1", start_ms=0, end_ms=900)
+        return track
+
+    def test_list_recitations_where_sentence_timings_should_return_sentence_timing_level(self):
+        # Arrange
+        self.authenticate_client(application=self.app)
+        track = self._add_timing(self.asset1)
+        RecitationSentenceTiming.objects.create(track=track, index=1, start_ayah=1, end_ayah=1, start_ms=0, end_ms=900)
+
+        # Act
+        response = self.client.get("/recitations/")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        levels = {row["id"]: row["timing_level"] for row in response.json()["results"]}
+        self.assertEqual("sentence", levels[self.asset1.id])
 
     def test_list_recitations_where_some_timed_should_return_timing_level_per_recitation(self):
         # Arrange

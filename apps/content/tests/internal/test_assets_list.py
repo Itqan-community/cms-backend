@@ -12,6 +12,7 @@ from apps.content.models import (
     RecitationAyahTiming,
     RecitationQuality,
     RecitationSurahTrack,
+    RecitationWordTiming,
     StatusChoice,
 )
 from apps.content.tests.publishing import make_visible
@@ -696,6 +697,20 @@ class ListAssetTest(BaseTestCase):
             size_bytes=100,
         )
         baker.make(RecitationAyahTiming, track=track, ayah_key="1:1", start_ms=0, end_ms=1000, duration_ms=1000)
+        return track
+
+    def test_list_asset_where_recitation_has_word_timings_should_report_word_timing_level(self):
+        # Arrange
+        asset = self._make_recitation("Word Timed Recitation")
+        track = self._add_timing(asset.recitation_qualities.get(is_default=True))
+        RecitationWordTiming.objects.create(track=track, ayah_key="1:1", order=1, start_ms=0, end_ms=400)
+
+        # Act
+        response = self.client.get("/cms-api/assets/", format="json")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual("word", response.json()["results"][0]["timing_level"])
 
     def test_list_asset_where_recitation_has_ayah_timings_should_report_has_ayah_timings_true(self):
         # Arrange
