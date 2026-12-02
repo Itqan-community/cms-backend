@@ -441,3 +441,141 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
             len(three_rows.captured_queries),
             "\n".join(q["sql"][:160] for q in three_rows.captured_queries),
         )
+
+
+def review_url(track_id: int) -> str:
+    return f"/portal/recitation-tracks/{track_id}/timings/review/"
+
+
+class ReviewTrackTimingsTest(TrackTimingsBaseTest):
+    def setUp(self):
+        super().setUp()
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPLOAD_TIMING)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_READ_RECITATION)
+
+    def _post(self, ayah_keys, status):
+        return self.client.post(
+            review_url(self.track.id), data={"ayah_keys": ayah_keys, "status": status}, content_type="application/json"
+        )
+
+    def test_review_track_timings_where_approve_should_set_reviewer_and_time(self):
+        # Arrange
+        before = timezone.now()
+
+        # Act
+        response = self._post(["2:1", "2:2"], "approved")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        body = response.json()
+        self.assertEqual(2, body["reviewed_count"])
+        self.assertEqual(3, body["timed_count"])
+        self.assertEqual(["2:1", "2:2"], [a["ayah_key"] for a in body["ayahs"]])
+        self.assertTrue(
+            all(a["review_status"] == "approved" and a["reviewed_by"] == "Staff User" for a in body["ayahs"])
+        )
+        self.timings[1].refresh_from_db()
+        self.assertEqual(self.staff_user, self.timings[1].reviewed_by)
+        self.assertGreaterEqual(self.timings[1].reviewed_at, before)
+
+    def test_review_track_timings_where_unreviewed_should_clear_reviewer(self):
+        # Arrange
+        self._post(["2:1"], "flagged")
+
+        # Act
+        response = self._post(["2:1"], "unreviewed")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.timings[1].refresh_from_db()
+        self.assertEqual(
+            ("unreviewed", None, None),
+            (self.timings[1].review_status, self.timings[1].reviewed_by, self.timings[1].reviewed_at),
+        )
+        self.assertEqual(0, response.json()["reviewed_count"])
+
+    def test_review_track_timings_where_untimed_key_should_400_ayah_not_timed_and_write_nothing(self):
+        # Arrange / Act
+        response = self._post(["2:1", "2:4"], "approved")
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("ayah_not_timed", response.json()["error_name"])
+        self.assertEqual(["2:4"], response.json()["extra"])
+        self.timings[1].refresh_from_db()
+        self.assertEqual("unreviewed", self.timings[1].review_status)
+
+    def test_review_track_timings_where_other_publisher_should_404(self):
+        # Arrange
+        outsider = User.objects.create_user(email="outsider2@example.com", name="Outsider")
+        baker.make(
+            PublisherMember,
+            publisher=baker.make(Publisher, name="Elsewhere"),
+            user=outsider,
+            group=baker.make("auth.Group", name="Elsewhere uploaders"),
+            status=PublisherMember.StatusChoice.ACTIVE,
+        )
+        self.authenticate_user(outsider)
+        self.give_permission(outsider, PermissionChoice.PORTAL_UPLOAD_TIMING)
+
+        # Act
+        response = self._post(["2:1"], "approved")
+
+        # Assert
+        self.assertEqual(404, response.status_code, response.content)
+        self.assertEqual("track_not_found", response.json()["error_name"])
+
+    def test_review_track_timings_where_called_should_not_change_revision_or_sync_json(self):
+        # Arrange
+        revision = self.client.get(timings_url(self.track.id)).json()["revision"]
+
+        # Act
+        with (
+            patch.object(recitation_timings, sync_asset_recitations_json_file.__name__) as sync,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self._post(["2:1"], "approved")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        sync.assert_not_called()
+        self.assertEqual(revision, self.client.get(timings_url(self.track.id)).json()["revision"])
+
+    def test_review_track_timings_where_301_keys_should_400(self):
+        # Arrange / Act
+        response = self._post([f"2:{n}" for n in range(1, 302)], "approved")
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("validation_error", response.json()["error_name"])
+
+    def test_review_track_timings_where_empty_keys_should_400(self):
+        # Arrange / Act
+        response = self._post([], "approved")
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("validation_error", response.json()["error_name"])
+
+    def test_review_track_timings_where_saved_should_record_history_user(self):
+        # Arrange / Act
+        self._post(["2:3"], "flagged")
+
+        # Assert
+        latest = RecitationAyahTiming.history.filter(id=self.timings[3].pk).order_by("-history_date").first()
+        self.assertEqual(("flagged", self.staff_user.id), (latest.review_status, latest.history_user_id))
+
+    def test_review_track_timings_where_called_should_use_constant_queries(self):
+        # Arrange
+        self._post(["2:1"], "approved")
+
+        # Act
+        with CaptureQueriesContext(connection) as one:
+            self._post(["2:1"], "flagged")
+        with CaptureQueriesContext(connection) as three:
+            response = self._post(["2:1", "2:2", "2:3"], "flagged")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(len(one.captured_queries), len(three.captured_queries))

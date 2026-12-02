@@ -217,3 +217,47 @@ class RecitationTrackTimingsService:
                 status_code=400,
                 extra=errors,
             )
+
+    def set_review(self, track_id: int, publisher_q: Q, ayah_keys: list[str], status: str, user) -> dict:
+        """Approve, flag or un-review timed ayahs of one track. Review state is not published."""
+        track = self.get_track(track_id, publisher_q)
+        rows = self.timing_rows(track)
+        by_key = {row.ayah_key: row for row in rows}
+        missing = [key for key in dict.fromkeys(ayah_keys) if key not in by_key]
+        if missing:
+            raise ItqanError(
+                error_name="ayah_not_timed",
+                message=_("Only timed ayahs of this track can be reviewed."),
+                status_code=400,
+                extra=missing,
+            )
+
+        unreviewed = status == RecitationAyahTiming.ReviewStatus.UNREVIEWED
+        now = timezone.now()
+        targets = [by_key[key] for key in dict.fromkeys(ayah_keys)]
+        for row in targets:
+            row.review_status = status
+            row.reviewed_by = None if unreviewed else user
+            row.reviewed_at = None if unreviewed else now
+            row.updated_at = now
+        bulk_update_with_history(
+            targets,
+            RecitationAyahTiming,
+            ["review_status", "reviewed_by", "reviewed_at", "updated_at"],
+            default_user=user,
+        )
+        logger.info(f"Track timings reviewed [track_id={track.id}, status={status}, count={len(targets)}]")
+        targets.sort(key=lambda row: ayah_number(row.ayah_key))
+        return {
+            "ayahs": [
+                {
+                    "ayah_key": row.ayah_key,
+                    "review_status": row.review_status,
+                    "reviewed_by": reviewer_name(row.reviewed_by),
+                    "reviewed_at": row.reviewed_at,
+                }
+                for row in targets
+            ],
+            "reviewed_count": sum(1 for row in rows if row.review_status == RecitationAyahTiming.ReviewStatus.APPROVED),
+            "timed_count": len(rows),
+        }
