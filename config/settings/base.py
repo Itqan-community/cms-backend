@@ -548,6 +548,9 @@ PUBLIC_API_USER_THROTTLE_RATE = config("PUBLIC_API_USER_THROTTLE_RATE", default=
 PUBLIC_API_ANON_THROTTLE_RATE = config("PUBLIC_API_ANON_THROTTLE_RATE", default="100/min")
 # Per-IP budget for the public "contact us to join" form (cms-api publisher-inquiries/).
 PUBLISHER_INQUIRY_THROTTLE_RATE = config("PUBLISHER_INQUIRY_THROTTLE_RATE", default="5/hour")
+# Issue reports apps send through the public API: per app (API key), and per end user of an app.
+PUBLIC_ISSUE_REPORT_APP_THROTTLE_RATE = config("PUBLIC_ISSUE_REPORT_APP_THROTTLE_RATE", default="300/hour")
+PUBLIC_ISSUE_REPORT_END_USER_THROTTLE_RATE = config("PUBLIC_ISSUE_REPORT_END_USER_THROTTLE_RATE", default="10/hour")
 
 # Ninja configs
 NINJA_PAGINATION_CLASS = "apps.core.ninja_utils.paginations.NinjaPagination"

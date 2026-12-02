@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from django.db.models import Q
 
-from apps.content.models import Asset, ContentIssueReport, ContentIssueReportComment
+from apps.content.models import Asset, ContentIssueReport, ContentIssueReportComment, StatusChoice, consumer_visible_q
 
 if TYPE_CHECKING:
     from django.db.models import QuerySet
 
+    from apps.usage_tracking.models import UsageApp
     from apps.users.models import User
 
 
@@ -17,13 +19,50 @@ class IssueReportRepository:
         # The mushaf layout bounds a page in the report's context.
         return Asset.objects.select_related("mushaf_layout").filter(id=asset_id).first()
 
+    def get_consumer_asset(self, *, asset_id: int | None = None, slug: str | None = None) -> Asset | None:
+        """An asset consumers can get (ready and listed), by id or slug; None for anything else."""
+        lookup = Q(id=asset_id) if asset_id is not None else Q(slug=slug)
+        return (
+            Asset.objects.select_related("mushaf_layout")
+            .filter(lookup, consumer_visible_q(), status=StatusChoice.READY)
+            .first()
+        )
+
+    def find_pending_app_report(
+        self,
+        *,
+        source_app: UsageApp,
+        asset: Asset,
+        description: str,
+        context: dict[str, Any] | None,
+        contact_email: str,
+        since: datetime,
+    ) -> ContentIssueReport | None:
+        """The same app's still-pending report with the same text, place and address, sent after ``since``."""
+        return (
+            ContentIssueReport.objects.filter(
+                source_app=source_app,
+                asset=asset,
+                description=description,
+                contact_email=contact_email,
+                status=ContentIssueReport.StatusChoice.PENDING,
+                created_at__gte=since,
+            )
+            # A JSON null and SQL NULL differ, so a missing context needs its own lookup.
+            .filter(Q(context__isnull=True) if context is None else Q(context=context))
+            .order_by("created_at")
+            .first()
+        )
+
     def create_issue_report(
         self,
-        reporter: User,
+        reporter: User | None,
         asset: Asset,
         description: str,
         status: ContentIssueReport.StatusChoice = ContentIssueReport.StatusChoice.PENDING,
         context: dict[str, Any] | None = None,
+        source_app: UsageApp | None = None,
+        contact_email: str = "",
     ) -> ContentIssueReport:
         return ContentIssueReport.objects.create(
             reporter=reporter,
@@ -31,6 +70,8 @@ class IssueReportRepository:
             description=description,
             status=status,
             context=context,
+            source_app=source_app,
+            contact_email=contact_email,
         )
 
     def list_issue_reports_qs(
