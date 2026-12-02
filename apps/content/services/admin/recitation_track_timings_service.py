@@ -12,6 +12,7 @@ from django.utils.translation import gettext_lazy as _
 from simple_history.utils import bulk_create_with_history, bulk_update_with_history
 
 from apps.content.models import CategoryChoice, RecitationAyahTiming, RecitationSurahTrack
+from apps.content.services.admin.recitation_audio_slicing_service import is_canonical_ayah_key
 from apps.core.mixins.constants import QURAN_SURAHS
 from apps.core.ninja_utils.errors import ItqanError
 from apps.quran.models import Ayah
@@ -58,7 +59,7 @@ def reviewer_name(user) -> str | None:
 
 def timings_revision(rows) -> str:
     """Fingerprint of a track's timings (keys and times only; review changes keep it)."""
-    ordered = sorted(rows, key=lambda r: ayah_number(r.ayah_key))
+    ordered = sorted(rows, key=lambda r: (ayah_number(r.ayah_key), r.ayah_key))
     payload = "".join(f"{r.ayah_key}:{r.start_ms}:{r.end_ms};" for r in ordered)
     return hashlib.sha1(payload.encode(), usedforsecurity=False).hexdigest()
 
@@ -186,10 +187,11 @@ class RecitationTrackTimingsService:
         valid: dict[int, tuple[int, int]] = {}
         for item in ayahs:
             key = item["ayah_key"]
-            surah, _sep, number = key.partition(":")
-            if surah != str(track.surah_number) or not number.isdigit() or not 1 <= int(number) <= surah_ayahs:
+            # Canonical "{surah}:{ayah}" only: "2:01" or "2:٣" would be stored as a second row for that ayah.
+            if not is_canonical_ayah_key(key, track.surah_number) or ayah_number(key) > surah_ayahs:
                 errors.append({"ayah_key": key, "code": "ayah_not_in_surah"})
                 continue
+            number = ayah_number(key)
             if key in seen:
                 errors.append({"ayah_key": key, "code": "duplicate_ayah"})
                 continue
@@ -200,7 +202,7 @@ class RecitationTrackTimingsService:
             if track.duration_ms and item["end_ms"] > track.duration_ms + END_AFTER_TRACK_TOLERANCE_MS:
                 errors.append({"ayah_key": key, "code": "end_after_track"})
                 continue
-            valid[int(number)] = (item["start_ms"], item["end_ms"])
+            valid[number] = (item["start_ms"], item["end_ms"])
 
         if not errors:
             merged = {ayah_number(row.ayah_key): (row.start_ms, row.end_ms) for row in rows}

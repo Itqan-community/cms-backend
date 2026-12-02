@@ -315,6 +315,17 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
         # Assert
         self.assertEqual(200, response.status_code, response.content)
 
+    def test_put_track_timings_where_ayah_key_not_canonical_should_400(self):
+        for key in ("2:01", "2:\u0663", "2:\u00b2", "2:+1", " 2:1", "2:-1", "02:1", "2:1 ", "2:0"):
+            with self.subTest(key=key):
+                # Arrange / Act
+                self.authenticate_user(self.staff_user)
+                response = self._put([{"ayah_key": key, "start_ms": 30_000, "end_ms": 39_500}])
+
+                # Assert
+                self._assert_validation(response, key, "ayah_not_in_surah")
+                self.assertFalse(RecitationAyahTiming.objects.filter(track=self.track, ayah_key=key).exists())
+
     def test_put_track_timings_where_approved_ayah_changes_should_reset_review(self):
         # Arrange
         self.authenticate_user(self.staff_user)
