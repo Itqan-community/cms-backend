@@ -1859,6 +1859,10 @@ msgstr "الموضع:"
 msgid "View the asset"
 msgstr "عرض المورد"
 
+#, python-format
+msgid "You are receiving this email because you reported this issue in %(app_name)s and left this address for replies."
+msgstr "وصلتك هذه الرسالة لأنك أبلغت عن هذه المشكلة في %(app_name)s وتركت هذا العنوان لتلقي الردود."
+
 msgid "You are receiving this email because you opened this issue report."
 msgstr "تصلك هذه الرسالة لأنك من قام بفتح هذا البلاغ."
 

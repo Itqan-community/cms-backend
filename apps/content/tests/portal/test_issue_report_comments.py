@@ -19,6 +19,7 @@ from apps.content.services.issue_report_notifications import IssueReportNotifica
 from apps.content.tasks import send_issue_comment_email
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher, PublisherMember
+from apps.usage_tracking.models import UsageApp
 from apps.users.models import User
 
 
@@ -257,3 +258,59 @@ class IssueReportCommentPortalApiTests(BaseTestCase):
 
         # Assert
         self.assertEqual(0, len(mail.outbox))
+
+    def _app_report(self, contact_email: str = "") -> ContentIssueReport:
+        return ContentIssueReport.objects.create(
+            source_app=UsageApp.objects.create(name="Quran Player", slug="quran-player"),
+            contact_email=contact_email,
+            asset=self.report.asset,
+            description="The ayah audio is cut short.",
+            status="pending",
+        )
+
+    @override_settings(FRONTEND_BASE_URL="https://fanar.example")
+    def test_notify_comment_added_where_report_came_from_an_app_should_email_its_contact_address(self):
+        # Arrange
+        report = self._app_report(contact_email="listener@example.com")
+        comment = ContentIssueReportComment.objects.create(report=report, author=self.member, body="Fixed, thanks.")
+
+        # Act
+        IssueReportNotificationService().notify_comment_added(comment.id)
+
+        # Assert
+        self.assertEqual(1, len(mail.outbox))
+        message = mail.outbox[0]
+        html = message.alternatives[0][0]
+        self.assertEqual(["listener@example.com"], message.to)
+        self.assertIn("Fixed, thanks.", html)
+        self.assertIn("Quran Player", html)
+        # The app's user has no Fanar account, so the email sends them nowhere on Fanar.
+        self.assertNotIn("https://fanar.example", html)
+
+    def test_notify_comment_added_where_app_report_has_no_contact_address_should_send_nothing(self):
+        # Arrange
+        report = self._app_report()
+        comment = ContentIssueReportComment.objects.create(report=report, author=self.member, body="Fixed, thanks.")
+
+        # Act
+        IssueReportNotificationService().notify_comment_added(comment.id)
+
+        # Assert
+        self.assertEqual(0, len(mail.outbox))
+
+    @override_settings(FRONTEND_BASE_URL="https://fanar.example")
+    def test_notify_status_changed_where_report_came_from_an_app_should_email_its_contact_address_without_a_link(
+        self,
+    ):
+        # Arrange
+        report = self._app_report(contact_email="listener@example.com")
+
+        # Act
+        IssueReportNotificationService().notify_status_changed(report.id, "pending", "resolved")
+
+        # Assert
+        self.assertEqual(1, len(mail.outbox))
+        html = mail.outbox[0].alternatives[0][0]
+        self.assertEqual(["listener@example.com"], mail.outbox[0].to)
+        self.assertIn("Quran Player", html)
+        self.assertNotIn("https://fanar.example/issues/", html)

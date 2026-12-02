@@ -12,9 +12,12 @@
 {% endif %}
 <p style="margin:0 0 24px;"><strong>{% trans "Status change:" %}</strong> {{ old_status }} → {{ new_status }}</p>
 
-<p style="margin:0 0 24px; text-align:center;">
+{% if not app_name %}<p style="margin:0 0 24px; text-align:center;">
   <a href="{{ issue_url }}" style="display:inline-block; background-color:#2c5952; color:#ffffff; font-size:15px; font-weight:600; text-decoration:none; padding:12px 28px; border-radius:6px;">{% trans "View your issue" %}</a>
 </p>
+{% endif %}
 
-<p style="margin:0; color:#6e8782; font-size:14px;">{% trans "You are receiving this email because you opened this issue report." %}</p>
+{% if app_name %}<p style="margin:0; color:#6e8782; font-size:14px;">{% blocktrans %}You are receiving this email because you reported this issue in {{ app_name }} and left this address for replies.{% endblocktrans %}</p>
+{% else %}<p style="margin:0; color:#6e8782; font-size:14px;">{% trans "You are receiving this email because you opened this issue report." %}</p>
+{% endif %}
 {% endblock content %}
