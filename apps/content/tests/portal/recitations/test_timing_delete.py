@@ -14,7 +14,9 @@ from apps.content.models import (
     Qiraah,
     RecitationAyahTiming,
     RecitationQuality,
+    RecitationSentenceTiming,
     RecitationSurahTrack,
+    RecitationWordTiming,
     Reciter,
     Riwayah,
     StatusChoice,
@@ -100,6 +102,26 @@ class TimingDeleteSuccessTest(TimingDeleteBaseTest):
         self.assertFalse(RecitationAyahTiming.objects.filter(track=self.echo_track).exists())
         self.assertEqual(4, RecitationAyahTiming.objects.filter(track__quality=self.default_quality).count())
         self.assertTrue(RecitationSurahTrack.objects.filter(pk=self.echo_track.pk).exists())
+
+    def test_delete_timing_where_track_has_words_and_sentences_should_delete_them_too(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPLOAD_TIMING)
+        for track in (self.echo_track, self.default_track):
+            RecitationWordTiming.objects.create(track=track, ayah_key="1:1", order=1, start_ms=0, end_ms=500)
+            RecitationSentenceTiming.objects.create(
+                track=track, index=1, start_ayah=1, end_ayah=1, start_ms=0, end_ms=1000
+            )
+
+        # Act
+        response = self.client.delete(f"{URL}?asset_id={self.asset.id}&quality_id={self.echo_quality.id}")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertFalse(RecitationWordTiming.objects.filter(track=self.echo_track).exists())
+        self.assertFalse(RecitationSentenceTiming.objects.filter(track=self.echo_track).exists())
+        self.assertTrue(RecitationWordTiming.objects.filter(track=self.default_track).exists())
+        self.assertTrue(RecitationSentenceTiming.objects.filter(track=self.default_track).exists())
 
     def test_delete_timing_where_quality_omitted_should_delete_default_qualitys_timings(self):
         # Arrange
