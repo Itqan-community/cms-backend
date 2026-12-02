@@ -238,7 +238,7 @@ def compute_track_waveform_peaks_task(self, track_id: int) -> dict | None:
     soft_time_limit=1500,
     time_limit=1800,
 )
-def slice_recitation_track_task(self, track_id: int) -> dict:
+def slice_recitation_track_task(self, track_id: int, ayah_keys: list[str] | None = None) -> dict:
     """
     Slice one recitation surah track into per-ayah audio files.
 
@@ -258,6 +258,7 @@ def slice_recitation_track_task(self, track_id: int) -> dict:
 
     Args:
         track_id: RecitationSurahTrack primary key.
+        ayah_keys: Slice only these ayahs (e.g. the ones a timing edit changed); None slices every ayah.
 
     Returns:
         The slicing service result: track_id, asset_id, sliced count and keys.
@@ -268,7 +269,10 @@ def slice_recitation_track_task(self, track_id: int) -> dict:
     from apps.core.ninja_utils.errors import ItqanError
 
     try:
-        result = RecitationAudioSlicingService().slice_track(track_id)
+        service = RecitationAudioSlicingService()
+        result = (
+            service.slice_track(track_id) if ayah_keys is None else service.slice_track(track_id, ayah_keys=ayah_keys)
+        )
     except ItqanError as exc:
         if exc.error_name == "storage_error" and self.request.retries < self.max_retries:
             logger.warning(
