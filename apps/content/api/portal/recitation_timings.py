@@ -127,3 +127,44 @@ def save_track_timings(request: Request, track_id: int, data: TrackTimingsIn):
             transaction.on_commit(after_commit)
 
     return TrackTimingsSaveOut(**timings.__dict__, changed=changed)
+
+
+class TrackTimingsReviewIn(Schema):
+    ayah_keys: list[str] = Field(..., min_length=1, max_length=300)
+    status: Literal["approved", "flagged", "unreviewed"]
+
+
+class TrackTimingReviewOut(Schema):
+    ayah_key: str
+    review_status: Literal["unreviewed", "approved", "flagged"]
+    reviewed_by: str | None
+    reviewed_at: datetime | None
+
+
+class TrackTimingsReviewOut(Schema):
+    ayahs: list[TrackTimingReviewOut]
+    reviewed_count: int
+    timed_count: int
+
+
+@router.post(
+    "recitation-tracks/{int:track_id}/timings/review/",
+    response={
+        200: TrackTimingsReviewOut,
+        400: NinjaErrorResponse[Literal["ayah_not_timed"], list[str]] | NinjaErrorResponse[Literal["validation_error"]],
+        401: NinjaErrorResponse[Literal["authentication_error"]],
+        403: NinjaErrorResponse[Literal["permission_denied"]],
+        404: NinjaErrorResponse[Literal["track_not_found"]],
+    },
+)
+@permission_required([permission_class(PermissionChoice.PORTAL_UPLOAD_TIMING)])
+def review_track_timings(request: Request, track_id: int, data: TrackTimingsReviewIn):
+    """Mark timed ayahs approved, flagged or unreviewed (at most 300 per call).
+
+    Review state is a QA tracker for the portal only: it changes neither the timings'
+    revision nor anything published.
+    """
+    with transaction.atomic():
+        return RecitationTrackTimingsService().set_review(
+            track_id, request.publisher_q("asset__publisher"), data.ayah_keys, data.status, request.user
+        )
