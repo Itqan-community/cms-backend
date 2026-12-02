@@ -12,7 +12,9 @@ from apps.content.models import (
     LicenseChoice,
     Qiraah,
     RecitationAyahTiming,
+    RecitationSentenceTiming,
     RecitationSurahTrack,
+    RecitationWordTiming,
     Reciter,
     Riwayah,
     StatusChoice,
@@ -228,13 +230,18 @@ class RecitationRepository(BaseRecitationRepository):
 
     def delete_ayah_timings(self, asset_id: int, quality_id: int) -> tuple[int, list[str]]:
         """
-        Delete every ayah timing of one quality of a recitation.
+        Delete every ayah timing of one quality of a recitation, with its word and sentence
+        timings (they only make sense against the ayah timings).
 
         Returns how many rows were removed and the storage names of their sliced ayah MP3s,
         which the caller removes after commit. A full recitation has ~6,200 rows, so this
         skips the per-row ``post_delete`` signals (one audit insert and one storage call
         each): the history tombstones are written in one bulk insert instead.
         """
+        for finer in (RecitationWordTiming, RecitationSentenceTiming):
+            # No files and no history on these: a raw delete skips the per-row signals.
+            finer.objects.filter(track__asset_id=asset_id, track__quality_id=quality_id)._raw_delete(finer.objects.db)
+
         timings = list(
             RecitationAyahTiming.objects.filter(track__asset_id=asset_id, track__quality_id=quality_id).order_by("id")
         )
