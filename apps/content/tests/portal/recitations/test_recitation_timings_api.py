@@ -474,6 +474,31 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
             (created.start_ms, created.end_ms, created.duration_ms, created.review_status),
         )
 
+    def test_put_track_timings_where_saved_should_rebuild_json_under_the_quality_lock(self):
+        # Arrange (two saves on one quality rebuild its JSON one after the other, so the last
+        # rebuild always reads the latest timings)
+        self.authenticate_user(self.staff_user)
+
+        # Act
+        with (
+            patch.object(recitation_timings, sync_asset_recitations_json_file.__name__) as sync,
+            patch.object(recitation_timings, invalidate_recitation_quality_cache.__name__),
+            patch.object(slice_recitation_track_task, slice_recitation_track_task.delay.__name__),
+            CaptureQueriesContext(connection) as queries,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self._put(self._rows(a_2=(10_100, 19_400)))
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        sync.assert_called_once_with(asset_id=self.asset.id, quality_id=self.quality.id)
+        quality_locks = [
+            q["sql"]
+            for q in queries.captured_queries
+            if "FOR UPDATE" in q["sql"] and "content_recitationquality" in q["sql"].split("FROM", 1)[-1][:60]
+        ]
+        self.assertEqual(1, len(quality_locks), quality_locks)
+
     def test_put_track_timings_where_json_sync_fails_should_still_clear_cache_and_slice(self):
         # Arrange (the timings are committed before the after-commit work runs)
         self.authenticate_user(self.staff_user)

@@ -91,6 +91,17 @@ class TimingsConflictExtra(Schema):
     revision: str
 
 
+def _sync_recitations_json(asset_id: int, quality_id: int) -> None:
+    """Rebuild the quality's recitations JSON while holding its row lock.
+
+    Saves on two tracks of one quality would otherwise rebuild concurrently, and the one that
+    finished last (not the one that read the latest timings) would win.
+    """
+    with transaction.atomic():
+        RecitationQuality.objects.select_for_update().filter(pk=quality_id).exists()
+        sync_asset_recitations_json_file(asset_id=asset_id, quality_id=quality_id)
+
+
 @router.put(
     "recitation-tracks/{int:track_id}/timings/",
     response={
@@ -131,9 +142,7 @@ def save_track_timings(request: Request, track_id: int, data: TrackTimingsIn):
 
             # The timings are committed by now: each step runs (and fails) on its own so a failed
             # JSON rebuild neither turns the saved request into a 500 nor skips the cache and slicing.
-            transaction.on_commit(
-                lambda: sync_asset_recitations_json_file(asset_id=asset_id, quality_id=quality_id), robust=True
-            )
+            transaction.on_commit(lambda: _sync_recitations_json(asset_id, quality_id), robust=True)
             transaction.on_commit(
                 lambda: invalidate_recitation_quality_cache(asset_id, RecitationQuality.objects.get(pk=quality_id)),
                 robust=True,
