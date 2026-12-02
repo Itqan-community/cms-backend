@@ -1129,10 +1129,39 @@ class ReviewTrackTimingsTest(TrackTimingsBaseTest):
         self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPLOAD_TIMING)
         self.give_permission(self.staff_user, PermissionChoice.PORTAL_READ_RECITATION)
 
-    def _post(self, ayah_keys, status):
-        return self.client.post(
-            review_url(self.track.id), data={"ayah_keys": ayah_keys, "status": status}, content_type="application/json"
-        )
+    def _post(self, ayah_keys, status, revision=None):
+        data = {"ayah_keys": ayah_keys, "status": status}
+        if revision is not None:
+            data["revision"] = revision
+        return self.client.post(review_url(self.track.id), data=data, content_type="application/json")
+
+    def test_review_track_timings_where_revision_is_stale_should_409(self):
+        # Arrange (the reviewer read the timings, then someone saved new ones)
+        self.authenticate_user(self.staff_user)
+        read = self.client.get(timings_url(self.track.id)).json()["revision"]
+        RecitationAyahTiming.objects.filter(pk=self.timings[1].pk).update(end_ms=9_000)
+
+        # Act
+        response = self._post(["2:1"], "approved", revision=read)
+
+        # Assert
+        self.assertEqual(409, response.status_code, response.content)
+        self.assertEqual("timings_conflict", response.json()["error_name"])
+        self.timings[1].refresh_from_db()
+        self.assertEqual("unreviewed", self.timings[1].review_status)
+
+    def test_review_track_timings_where_revision_is_current_should_review(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        read = self.client.get(timings_url(self.track.id)).json()["revision"]
+
+        # Act
+        response = self._post(["2:1"], "approved", revision=read)
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.timings[1].refresh_from_db()
+        self.assertEqual("approved", self.timings[1].review_status)
 
     def test_review_track_timings_where_called_should_lock_the_track(self):
         # Arrange (a save locks the track too, so a review never interleaves with one)

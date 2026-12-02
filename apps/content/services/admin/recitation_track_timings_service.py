@@ -466,14 +466,28 @@ class RecitationTrackTimingsService:
                 error(index, item, "sentence_overlap")
         return errors
 
-    def set_review(self, track_id: int, publisher_q: Q, ayah_keys: list[str], status: str, user) -> dict:
+    def set_review(
+        self, track_id: int, publisher_q: Q, ayah_keys: list[str], status: str, user, revision: str | None = None
+    ) -> dict:
         """Approve, flag or un-review timed ayahs of one track. Review state is not published.
 
         Must run inside a transaction: the track row is locked like a save locks it, so a review
         and a save never interleave (a save writes the review status of the rows it changes).
+        With `revision` (the one the reviewer read), the review is refused with 409 when the
+        track's timings changed since: an approval must cover the times the reviewer saw. The
+        check is track-wide, like a save's.
         """
         track = self.get_track(track_id, publisher_q, for_update=True)
         rows = self.timing_rows(track)
+        if revision is not None:
+            current = timings_revision(rows, word_rows(track), sentence_rows(track))
+            if revision != current:
+                raise ItqanError(
+                    error_name="timings_conflict",
+                    message=_("Someone else saved this surah's timings. Reload to see them."),
+                    status_code=409,
+                    extra={"revision": current},
+                )
         by_key = {row.ayah_key: row for row in rows}
         missing = [key for key in dict.fromkeys(ayah_keys) if key not in by_key]
         if missing:

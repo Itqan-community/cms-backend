@@ -235,6 +235,8 @@ def save_track_timings(request: Request, track_id: int, data: TrackTimingsIn):
 class TrackTimingsReviewIn(Schema):
     ayah_keys: list[str] = Field(..., min_length=1, max_length=300)
     status: Literal["approved", "flagged", "unreviewed"]
+    # The revision the reviewer read; when sent, a stale one is refused with 409.
+    revision: str | None = Field(None, max_length=64)
 
 
 class TrackTimingReviewOut(Schema):
@@ -258,6 +260,7 @@ class TrackTimingsReviewOut(Schema):
         401: NinjaErrorResponse[Literal["authentication_error"]],
         403: NinjaErrorResponse[Literal["permission_denied"]],
         404: NinjaErrorResponse[Literal["track_not_found"]],
+        409: NinjaErrorResponse[Literal["timings_conflict"], TimingsConflictExtra],
     },
 )
 @permission_required([permission_class(PermissionChoice.PORTAL_UPLOAD_TIMING)])
@@ -265,9 +268,15 @@ def review_track_timings(request: Request, track_id: int, data: TrackTimingsRevi
     """Mark timed ayahs approved, flagged or unreviewed (at most 300 per call).
 
     Review state is a QA tracker for the portal only: it changes neither the timings'
-    revision nor anything published.
+    revision nor anything published. Send the `revision` you read so an approval cannot land
+    on times someone else saved since (409 `timings_conflict`).
     """
     with transaction.atomic():
         return RecitationTrackTimingsService().set_review(
-            track_id, request.publisher_q("asset__publisher"), data.ayah_keys, data.status, request.user
+            track_id,
+            request.publisher_q("asset__publisher"),
+            data.ayah_keys,
+            data.status,
+            request.user,
+            revision=data.revision,
         )
