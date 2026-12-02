@@ -1,10 +1,13 @@
 from unittest.mock import patch
 
 from django.contrib.auth.models import Group
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from apps.content.models import Asset, CategoryChoice, ContentIssueReport, Qiraah, Reciter, StatusChoice
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher, PublisherMember
+from apps.usage_tracking.models import UsageApp
 from apps.users.models import User
 
 _NOTIFY = "apps.content.services.issue_report_notifications.IssueReportNotificationService.notify_status_changed"
@@ -487,3 +490,113 @@ class IssueReportAssetSearchTests(BaseTestCase):
         # Assert
         self.assertEqual(200, response.status_code, response.content)
         self.assertEqual([], response.json()["results"])
+
+
+class IssueReportPortalAppSourceTests(BaseTestCase):
+    """Reports an app sent through the public API: no user, the app as the source, maybe a contact address."""
+
+    def setUp(self):
+        super().setUp()
+        self.publisher = Publisher.objects.create(name="Own Publisher")
+        self.member = User.objects.create_user(email="member@example.com", password="password123")
+        PublisherMember.objects.create(
+            user=self.member,
+            publisher=self.publisher,
+            group=Group.objects.create(name="Own Publisher role"),
+            status=PublisherMember.StatusChoice.ACTIVE,
+        )
+        self.staff_user = User.objects.create_user(email="staff@example.com", password="password123", is_staff=True)
+        asset = Asset.objects.create(
+            name="Own asset",
+            publisher=self.publisher,
+            status=StatusChoice.READY,
+            category=CategoryChoice.RECITATION,
+            file_size="10 MB",
+            format="mp3",
+            reciter=Reciter.objects.create(name="Test Reciter"),
+            qiraah=Qiraah.objects.create(name="Test Qiraah"),
+        )
+        self.app_report = ContentIssueReport.objects.create(
+            source_app=UsageApp.objects.create(name="Quran Player", slug="quran-player"),
+            contact_email="listener@example.com",
+            asset=asset,
+            description="The ayah audio is cut short.",
+            status="pending",
+        )
+        self.user_report = ContentIssueReport.objects.create(
+            reporter=self.member, asset=asset, description="Report made on Fanar.", status="pending"
+        )
+
+    def test_get_issue_report_where_member_opens_an_app_report_should_name_the_app_and_hide_the_address(self):
+        # Arrange
+        self.authenticate_user(self.member, HTTP_X_TENANT=str(self.publisher.id))
+
+        # Act
+        response = self.client.get(f"/portal/issue-reports/{self.app_report.id}/")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        data = response.json()
+        self.assertIsNone(data["reporter"])
+        self.assertEqual({"name": "Quran Player", "slug": "quran-player"}, data["source_app"])
+        self.assertIsNone(data["contact_email"])
+        self.assertTrue(data["can_reply_by_email"])
+
+    def test_get_issue_report_where_staff_opens_an_app_report_should_show_the_contact_address(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+
+        # Act
+        response = self.client.get(f"/portal/issue-reports/{self.app_report.id}/")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual("listener@example.com", response.json()["contact_email"])
+
+    def test_get_issue_report_where_app_user_left_no_address_should_say_replies_reach_no_one(self):
+        # Arrange
+        self.app_report.contact_email = ""
+        self.app_report.save()
+        self.authenticate_user(self.staff_user)
+
+        # Act
+        response = self.client.get(f"/portal/issue-reports/{self.app_report.id}/")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertFalse(response.json()["can_reply_by_email"])
+
+    def test_list_issue_reports_where_source_is_app_should_return_only_app_reports(self):
+        # Arrange
+        self.authenticate_user(self.member, HTTP_X_TENANT=str(self.publisher.id))
+
+        # Act
+        apps_only = self.client.get("/portal/issue-reports/?source=app")
+        fanar_only = self.client.get("/portal/issue-reports/?source=fanar")
+
+        # Assert
+        self.assertEqual(200, apps_only.status_code, apps_only.content)
+        self.assertEqual([self.app_report.id], [row["id"] for row in apps_only.json()["results"]])
+        self.assertEqual([self.user_report.id], [row["id"] for row in fanar_only.json()["results"]])
+
+    def test_list_issue_reports_where_page_mixes_app_and_user_reports_should_not_add_queries_per_row(self):
+        # Arrange
+        self.authenticate_user(self.member, HTTP_X_TENANT=str(self.publisher.id))
+        self.client.get("/portal/issue-reports/")  # warm per-process caches, which the first call fills
+        with CaptureQueriesContext(connection) as two_rows:
+            self.client.get("/portal/issue-reports/")
+        for index in range(4):
+            ContentIssueReport.objects.create(
+                source_app=UsageApp.objects.create(name=f"App {index}", slug=f"app-{index}"),
+                asset=self.app_report.asset,
+                description="Another app report.",
+                status="pending",
+            )
+
+        # Act
+        with CaptureQueriesContext(connection) as six_rows:
+            response = self.client.get("/portal/issue-reports/")
+
+        # Assert
+        self.assertEqual(6, response.json()["count"])
+        self.assertEqual(len(two_rows.captured_queries), len(six_rows.captured_queries))

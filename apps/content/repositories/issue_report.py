@@ -36,7 +36,7 @@ class IssueReportRepository:
     def list_issue_reports_qs(
         self, filters: dict[str, Any] | None = None, q_filter: Q | None = None
     ) -> QuerySet[ContentIssueReport]:
-        qs = ContentIssueReport.objects.select_related("reporter", "asset").order_by("-created_at")
+        qs = ContentIssueReport.objects.select_related("reporter", "source_app", "asset").order_by("-created_at")
 
         if filters:
             qs = qs.filter(**filters)
@@ -47,7 +47,7 @@ class IssueReportRepository:
         return qs
 
     def get_issue_report_by_id(self, report_id: int, q_filter: Q | None = None) -> ContentIssueReport | None:
-        qs = ContentIssueReport.objects.select_related("reporter", "asset", "asset__mushaf_layout")
+        qs = ContentIssueReport.objects.select_related("reporter", "source_app", "asset", "asset__mushaf_layout")
         if q_filter:
             qs = qs.filter(q_filter)
         try:
