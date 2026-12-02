@@ -3,9 +3,14 @@
 from datetime import datetime
 from typing import Literal
 
-from ninja import Schema
+from django.db import transaction
+from ninja import Field, Schema
 
+from apps.content.cache import invalidate_recitation_quality_cache
+from apps.content.models import RecitationQuality
+from apps.content.services.admin.asset_recitation_json_file_sync_service import sync_asset_recitations_json_file
 from apps.content.services.admin.recitation_track_timings_service import RecitationTrackTimingsService
+from apps.content.tasks import slice_recitation_track_task
 from apps.core.ninja_utils.errors import NinjaErrorResponse
 from apps.core.ninja_utils.permission_required import permission_required
 from apps.core.ninja_utils.request import Request
@@ -56,3 +61,69 @@ def get_track_timings(request: Request, track_id: int):
     service = RecitationTrackTimingsService()
     track = service.get_track(track_id, request.publisher_q("asset__publisher"))
     return service.read(track)
+
+
+class TrackTimingIn(Schema):
+    ayah_key: str = Field(..., max_length=20)
+    start_ms: int = Field(..., ge=0)
+    end_ms: int = Field(..., ge=0)
+
+
+class TrackTimingsIn(Schema):
+    revision: str
+    ayahs: list[TrackTimingIn] = Field(..., max_length=300)
+
+
+class TrackTimingsSaveOut(TrackTimingsOut):
+    changed: list[str]
+
+
+class TimingValidationErrorItem(Schema):
+    ayah_key: str
+    code: Literal["ayah_not_in_surah", "duplicate_ayah", "start_not_before_end", "end_after_track", "overlap"]
+
+
+class TimingsConflictExtra(Schema):
+    revision: str
+
+
+@router.put(
+    "recitation-tracks/{int:track_id}/timings/",
+    response={
+        200: TrackTimingsSaveOut,
+        400: NinjaErrorResponse[Literal["validation_error"], list[TimingValidationErrorItem]],
+        401: NinjaErrorResponse[Literal["authentication_error"]],
+        403: NinjaErrorResponse[Literal["permission_denied"]],
+        404: NinjaErrorResponse[Literal["track_not_found"]],
+        409: NinjaErrorResponse[Literal["timings_conflict"], TimingsConflictExtra],
+    },
+)
+@permission_required([permission_class(PermissionChoice.PORTAL_UPLOAD_TIMING)])
+def save_track_timings(request: Request, track_id: int, data: TrackTimingsIn):
+    """Save the listed ayahs' timings for one track (ayahs left out stay as they are).
+
+    Send the `revision` from the last read: if someone saved in between, the request is
+    refused with 409 `timings_conflict` and the current revision. A changed approved ayah
+    goes back to unreviewed. After the save, the quality's recitations JSON is rebuilt,
+    the public recitation caches are cleared and the changed ayahs are re-sliced.
+    """
+    service = RecitationTrackTimingsService()
+    with transaction.atomic():
+        timings, changed = service.save(
+            track_id,
+            request.publisher_q("asset__publisher"),
+            data.revision,
+            [item.dict() for item in data.ayahs],
+            request.user,
+        )
+        if changed:
+            asset_id, quality_id, track_id_ = timings.asset_id, timings.quality_id, timings.track_id
+
+            def after_commit():
+                sync_asset_recitations_json_file(asset_id=asset_id, quality_id=quality_id)
+                invalidate_recitation_quality_cache(asset_id, RecitationQuality.objects.get(pk=quality_id))
+                slice_recitation_track_task.delay(track_id_, ayah_keys=changed)
+
+            transaction.on_commit(after_commit)
+
+    return TrackTimingsSaveOut(**timings.__dict__, changed=changed)
