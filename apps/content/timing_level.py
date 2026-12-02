@@ -1,28 +1,32 @@
 """
 Timing level of a recitation: how fine-grained its timings are.
 
-Timings are stored per ayah (`RecitationAyahTiming`): the uploaded timing JSON is read
-for each ayah's `start` / `end` only, and nothing finer is kept. So the level a
-recitation can have today is `ayah` (it has at least one ayah timing) or none.
-`word` and `sentence` are part of the contract so clients can show them once finer
-timings are stored; nothing produces them yet.
+Ayah timings (`RecitationAyahTiming`) come from every timing upload. Alignment files that also
+carry breath groups or words fill `RecitationSentenceTiming` / `RecitationWordTiming`, and the
+level is the finest one present: `word`, then `sentence`, then `ayah`, else none.
 
-The level is read from an `Exists` annotation (`has_ayah_timings`) on the asset row,
-so a list adds one correlated subquery to its main query instead of a query per row.
+The level is read from `Exists` annotations on the asset row (`timing_level_annotations`), so
+a list adds correlated subqueries to its main query instead of a query per row.
 """
 
 from typing import Literal
 
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, Model, OuterRef
 
-from apps.content.models import RecitationAyahTiming
+from apps.content.models import RecitationAyahTiming, RecitationSentenceTiming, RecitationWordTiming
 
 TimingLevel = Literal["ayah", "word", "sentence"]
 
 TIMING_LEVEL_DESCRIPTION = (
-    "Finest timing the recitation has: `ayah`, `word` or `sentence`; null without timings. "
-    "Only `ayah` is produced today."
+    "Finest timing the recitation has: `word`, `sentence` (breath groups) or `ayah`; null without timings."
 )
+
+
+def _timings_exists(model: type[Model], *, visible_qualities_only: bool) -> Exists:
+    timings = model.objects.filter(track__asset=OuterRef("pk"))
+    if visible_qualities_only:
+        timings = timings.filter(track__quality__is_visible=True)
+    return Exists(timings)
 
 
 def has_ayah_timings_exists(*, visible_qualities_only: bool) -> Exists:
@@ -31,12 +35,38 @@ def has_ayah_timings_exists(*, visible_qualities_only: bool) -> Exists:
     Consumer surfaces pass ``visible_qualities_only=True``: a hidden quality's timings are
     withdrawn from consumers. The portal counts every quality.
     """
-    timings = RecitationAyahTiming.objects.filter(track__asset=OuterRef("pk"))
-    if visible_qualities_only:
-        timings = timings.filter(track__quality__is_visible=True)
-    return Exists(timings)
+    return _timings_exists(RecitationAyahTiming, visible_qualities_only=visible_qualities_only)
 
 
-def timing_level(has_ayah_timings: bool | None) -> TimingLevel | None:
-    """The level for an asset annotated with `has_ayah_timings`."""
+def timing_level_annotations(*, visible_qualities_only: bool, with_ayah: bool = True) -> dict[str, Exists]:
+    """Annotations `timing_level_of` reads: `has_ayah_timings` (unless the caller already counts
+    ayah timings), `has_sentence_timings` and `has_word_timings`."""
+    annotations = {
+        "has_sentence_timings": _timings_exists(
+            RecitationSentenceTiming, visible_qualities_only=visible_qualities_only
+        ),
+        "has_word_timings": _timings_exists(RecitationWordTiming, visible_qualities_only=visible_qualities_only),
+    }
+    if with_ayah:
+        annotations["has_ayah_timings"] = has_ayah_timings_exists(visible_qualities_only=visible_qualities_only)
+    return annotations
+
+
+def timing_level(
+    has_ayah_timings: bool | None, has_sentence_timings: bool | None = False, has_word_timings: bool | None = False
+) -> TimingLevel | None:
+    """The finest level present."""
+    if has_word_timings:
+        return "word"
+    if has_sentence_timings:
+        return "sentence"
     return "ayah" if has_ayah_timings else None
+
+
+def timing_level_of(obj: object, *, has_ayah_timings: bool | None = None) -> TimingLevel | None:
+    """The level of an asset annotated with `timing_level_annotations`."""
+    if has_ayah_timings is None:
+        has_ayah_timings = getattr(obj, "has_ayah_timings", None)
+    return timing_level(
+        has_ayah_timings, getattr(obj, "has_sentence_timings", False), getattr(obj, "has_word_timings", False)
+    )
