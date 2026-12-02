@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('simple_history', '0016_historicalrecitationayahtiming_review_status_and_more'),
+        ('simple_history', '0017_historicalrecitationayahtiming_review_status_and_more'),
     ]
 
     operations = [
