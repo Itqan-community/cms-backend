@@ -1,8 +1,12 @@
+from unittest.mock import patch
+
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from model_bakery import baker
 
+from apps.content.api.portal import recitation_timings
+from apps.content.cache import invalidate_recitation_quality_cache
 from apps.content.models import (
     Asset,
     CategoryChoice,
@@ -14,6 +18,8 @@ from apps.content.models import (
     Riwayah,
     StatusChoice,
 )
+from apps.content.services.admin.asset_recitation_json_file_sync_service import sync_asset_recitations_json_file
+from apps.content.tasks import slice_recitation_track_task
 from apps.core.permissions import PermissionChoice
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher, PublisherMember
@@ -99,7 +105,8 @@ class GetTrackTimingsTest(TrackTimingsBaseTest):
         self.assertEqual(self.quality.id, body["quality_id"])
         self.assertEqual(2, body["surah_number"])
         self.assertEqual(60_000, body["duration_ms"])
-        self.assertEqual(5, len(body["ayahs"]))
+        self.assertEqual(286, len(body["ayahs"]))  # every ayah of Al-Baqarah, timed or not
+        self.assertEqual("", body["ayahs"][5]["text"])  # no Quran text row seeded for 2:6
         first, fourth = body["ayahs"][0], body["ayahs"][3]
         self.assertEqual(
             {"ayah_key": "2:1", "number": 1, "text": self.AYAH_TEXTS[0], "start_ms": 0, "end_ms": 9_500},
@@ -183,3 +190,254 @@ class GetTrackTimingsTest(TrackTimingsBaseTest):
         self.assertEqual(200, response.status_code)
         self.assertEqual(len(small.captured_queries), len(large.captured_queries))
         self.assertLessEqual(len(large.captured_queries), 8)
+
+
+class PutTrackTimingsTest(TrackTimingsBaseTest):
+    def setUp(self):
+        super().setUp()
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPLOAD_TIMING)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_READ_RECITATION)
+        self.revision = self.client.get(timings_url(self.track.id)).json()["revision"]
+
+    def _put(self, ayahs, revision=None):
+        return self.client.put(
+            timings_url(self.track.id),
+            data={"revision": revision or self.revision, "ayahs": ayahs},
+            content_type="application/json",
+        )
+
+    def _rows(self, **changes):
+        rows = {n: {"ayah_key": f"2:{n}", "start_ms": (n - 1) * 10_000, "end_ms": n * 10_000 - 500} for n in (1, 2, 3)}
+        for key, (start, end) in changes.items():
+            number = int(key.split("_")[1])
+            rows[number] = {"ayah_key": f"2:{number}", "start_ms": start, "end_ms": end}
+        return list(rows.values())
+
+    def _assert_validation(self, response, ayah_key, code):
+        self.assertEqual(400, response.status_code, response.content)
+        body = response.json()
+        self.assertEqual("validation_error", body["error_name"])
+        self.assertIn({"ayah_key": ayah_key, "code": code}, body["extra"])
+
+    def test_put_track_timings_where_valid_should_update_changed_rows_and_return_new_revision(self):
+        # Arrange
+        rows = self._rows(a_2=(10_100, 19_400))
+
+        # Act
+        response = self._put(rows)
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        body = response.json()
+        self.assertEqual(["2:2"], body["changed"])
+        self.assertNotEqual(self.revision, body["revision"])
+        self.timings[2].refresh_from_db()
+        self.assertEqual(
+            (10_100, 19_400, 9_300), (self.timings[2].start_ms, self.timings[2].end_ms, self.timings[2].duration_ms)
+        )
+        self.assertEqual(10_100, body["ayahs"][1]["start_ms"])
+
+    def test_put_track_timings_where_revision_is_stale_should_409(self):
+        # Arrange
+        RecitationAyahTiming.objects.filter(pk=self.timings[1].pk).update(end_ms=9_000)
+
+        # Act
+        response = self._put(self._rows(a_2=(10_100, 19_400)))
+
+        # Assert
+        self.assertEqual(409, response.status_code, response.content)
+        body = response.json()
+        self.assertEqual("timings_conflict", body["error_name"])
+        current = self.client.get(timings_url(self.track.id)).json()["revision"]
+        self.assertEqual({"revision": current}, body["extra"])
+        self.timings[2].refresh_from_db()
+        self.assertEqual(10_000, self.timings[2].start_ms)
+
+    def test_put_track_timings_where_overlap_should_400_with_ayah_code(self):
+        # Arrange: ayah 3 starts before ayah 2 ends
+        rows = self._rows(a_3=(19_000, 29_500))
+
+        # Act
+        response = self._put(rows)
+
+        # Assert
+        self._assert_validation(response, "2:3", "overlap")
+
+    def test_put_track_timings_where_ayah_not_in_surah_should_400(self):
+        # Arrange / Act
+        response = self._put([{"ayah_key": "2:287", "start_ms": 30_000, "end_ms": 31_000}])
+
+        # Assert
+        self._assert_validation(response, "2:287", "ayah_not_in_surah")
+
+    def test_put_track_timings_where_other_surah_key_should_400(self):
+        # Arrange / Act
+        response = self._put([{"ayah_key": "3:1", "start_ms": 30_000, "end_ms": 31_000}])
+
+        # Assert
+        self._assert_validation(response, "3:1", "ayah_not_in_surah")
+
+    def test_put_track_timings_where_duplicate_ayah_should_400(self):
+        # Arrange / Act
+        response = self._put(self._rows() + [{"ayah_key": "2:1", "start_ms": 0, "end_ms": 9_500}])
+
+        # Assert
+        self._assert_validation(response, "2:1", "duplicate_ayah")
+
+    def test_put_track_timings_where_start_not_before_end_should_400(self):
+        # Arrange / Act
+        response = self._put(self._rows(a_2=(15_000, 15_000)))
+
+        # Assert
+        self._assert_validation(response, "2:2", "start_not_before_end")
+
+    def test_put_track_timings_where_end_after_track_should_400(self):
+        # Arrange / Act (duration 60 000 ms + 500 ms tolerance)
+        response = self._put([{"ayah_key": "2:4", "start_ms": 50_000, "end_ms": 60_501}])
+
+        # Assert
+        self._assert_validation(response, "2:4", "end_after_track")
+
+    def test_put_track_timings_where_end_within_tolerance_should_save(self):
+        # Arrange / Act
+        response = self._put([{"ayah_key": "2:4", "start_ms": 50_000, "end_ms": 60_500}])
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+
+    def test_put_track_timings_where_approved_ayah_changes_should_reset_review(self):
+        # Arrange
+        RecitationAyahTiming.objects.filter(pk=self.timings[2].pk).update(
+            review_status="approved", reviewed_by=self.staff_user, reviewed_at=timezone.now()
+        )
+
+        # Act
+        response = self._put(self._rows(a_2=(10_100, 19_400)))
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.timings[2].refresh_from_db()
+        self.assertEqual("unreviewed", self.timings[2].review_status)
+        self.assertIsNone(self.timings[2].reviewed_by)
+        self.assertIsNone(self.timings[2].reviewed_at)
+
+    def test_put_track_timings_where_flagged_ayah_changes_should_stay_flagged(self):
+        # Arrange
+        RecitationAyahTiming.objects.filter(pk=self.timings[2].pk).update(
+            review_status="flagged", reviewed_by=self.staff_user, reviewed_at=timezone.now()
+        )
+
+        # Act
+        response = self._put(self._rows(a_2=(10_100, 19_400)))
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.timings[2].refresh_from_db()
+        self.assertEqual("flagged", self.timings[2].review_status)
+
+    def test_put_track_timings_where_unchanged_rows_sent_should_not_touch_them(self):
+        # Arrange
+        before = {t.pk: t.updated_at for t in RecitationAyahTiming.objects.filter(track=self.track)}
+
+        # Act
+        response = self._put(self._rows())
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual([], response.json()["changed"])
+        self.assertEqual(self.revision, response.json()["revision"])
+        after = {t.pk: t.updated_at for t in RecitationAyahTiming.objects.filter(track=self.track)}
+        self.assertEqual(before, after)
+
+    def test_put_track_timings_where_saved_should_sync_json_invalidate_cache_and_slice_changed(self):
+        # Arrange
+        rows = self._rows(a_2=(10_100, 19_400))
+
+        # Act
+        with (
+            patch.object(recitation_timings, sync_asset_recitations_json_file.__name__) as sync,
+            patch.object(recitation_timings, invalidate_recitation_quality_cache.__name__) as invalidate,
+            patch.object(slice_recitation_track_task, slice_recitation_track_task.delay.__name__) as slice_delay,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self._put(rows)
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        sync.assert_called_once_with(asset_id=self.asset.id, quality_id=self.quality.id)
+        invalidate.assert_called_once()
+        self.assertEqual(self.asset.id, invalidate.call_args.args[0])
+        slice_delay.assert_called_once_with(self.track.id, ayah_keys=["2:2"])
+
+    def test_put_track_timings_where_nothing_changed_should_not_sync_or_slice(self):
+        # Arrange / Act
+        with (
+            patch.object(recitation_timings, sync_asset_recitations_json_file.__name__) as sync,
+            patch.object(slice_recitation_track_task, slice_recitation_track_task.delay.__name__) as slice_delay,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self._put(self._rows())
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        sync.assert_not_called()
+        slice_delay.assert_not_called()
+
+    def test_put_track_timings_where_saved_should_record_history_user(self):
+        # Arrange / Act
+        response = self._put(self._rows(a_2=(10_100, 19_400)))
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        latest = RecitationAyahTiming.history.filter(id=self.timings[2].pk).order_by("-history_date").first()
+        self.assertEqual(self.staff_user.id, latest.history_user_id)
+        self.assertEqual(10_100, latest.start_ms)
+
+    def test_put_track_timings_where_new_ayah_key_sent_should_create_row(self):
+        # Arrange / Act
+        response = self._put([{"ayah_key": "2:4", "start_ms": 30_000, "end_ms": 39_500}])
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(["2:4"], response.json()["changed"])
+        created = RecitationAyahTiming.objects.get(track=self.track, ayah_key="2:4")
+        self.assertEqual(
+            (30_000, 39_500, 9_500, "unreviewed"),
+            (created.start_ms, created.end_ms, created.duration_ms, created.review_status),
+        )
+
+    def test_put_track_timings_where_reader_without_upload_permission_should_403(self):
+        # Arrange
+        reader = User.objects.create_user(email="reader@example.com", name="Reader", is_staff=True)
+        self.authenticate_user(reader)
+        self.give_permission(reader, PermissionChoice.PORTAL_READ_RECITATION)
+
+        # Act
+        response = self._put(self._rows(a_2=(10_100, 19_400)))
+
+        # Assert
+        self.assertEqual(403, response.status_code, response.content)
+        self.assertEqual("permission_denied", response.json()["error_name"])
+
+    def test_put_track_timings_where_called_should_use_constant_queries(self):
+        # Arrange
+        self._put(self._rows(a_2=(10_100, 19_400)))  # warm caches
+        revision = self.client.get(timings_url(self.track.id)).json()["revision"]
+
+        # Act
+        with CaptureQueriesContext(connection) as two_rows:
+            self._put(self._rows(a_1=(100, 9_400), a_2=(10_200, 19_300)), revision=revision)
+        revision = self.client.get(timings_url(self.track.id)).json()["revision"]
+        with CaptureQueriesContext(connection) as three_rows:
+            response = self._put(
+                self._rows(a_1=(200, 9_300), a_2=(10_300, 19_200), a_3=(20_100, 29_400)), revision=revision
+            )
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(
+            len(two_rows.captured_queries),
+            len(three_rows.captured_queries),
+            "\n".join(q["sql"][:160] for q in three_rows.captured_queries),
+        )
