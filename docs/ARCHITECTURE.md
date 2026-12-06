@@ -305,7 +305,7 @@ An **Asset** is a **derivation** of a Resource. It represents content that has b
 
 - Linked to a parent Resource
 - Inherits or specifies its own license
-- Has a globally unique **slug** — the itqan CLI package name (`itqan add <slug>`) and the
+- Has a globally unique **slug** — the quran-pm CLI package name (`quran add <slug>`) and the
   prefix of downloaded file names. It is set **once, when the asset is created**, and never
   changes afterwards. It follows a fixed template per category:
   `recitation-<reciter>-<riwayah>`, `<first tag>-<words>` for text assets
@@ -331,7 +331,7 @@ An **Asset** is a **derivation** of a Resource. It represents content that has b
 - Has a **status**, `draft` or `ready` (`Asset.status`). Every type's portal create, PUT and
   PATCH take `status` (create defaults to `ready`), so a publisher can mark any asset as a
   draft. A draft stays listed, viewable and editable in the portal, but every consumer surface
-  hides it (gallery, public, tenant and developer APIs, the itqan CLI, recommendations), and
+  hides it (gallery, public, tenant and developer APIs, the quran-pm CLI, recommendations), and
   publishing one of its versions neither emails subscribers nor runs Dependabot.
 - For recitation assets: linked to a **Reciter** and **Riwayah**, and owns one or more
   **RecitationQuality** variants (see [Recitation-Specific Components](#recitation-specific-components))
@@ -502,11 +502,11 @@ from the parsed entries, so consumers download exactly what was reviewed.
   translation / tafsir / mushaf / font with no available, published language is left
   out of the gallery (`assets/`) and recommendations (`consumer_visible_q`).
   The gallery's asset detail (`assets/{id}/`) also returns `package`: the asset's
-  slug and the languages the itqan CLI can install, by the package catalog's rules
+  slug and the languages the quran-pm CLI can install, by the package catalog's rules
   (`PackageRegistryService.installable_languages`), or null when it can't install
   the asset. It runs on every page view, so it reads each language's published
   version in one query and only falls back to the version history for a language
-  whose published version can't be installed. The CMS shows the matching `itqan add` command from it.
+  whose published version can't be installed. The CMS shows the matching `quran add` command from it.
   `assets/{id}/file-structure/?language=` (anonymous, same asset visibility) describes a
   translation's / tafsir's download for one language (default: the source): `format`
   (`csv`), `template`, the CSV `header`, the text `columns` (key + en/ar labels) and up
@@ -536,7 +536,7 @@ from the parsed entries, so consumers download exactly what was reviewed.
   committed (`version_not_publishable`), fully approved (`version_not_approved`)
   version; any approved version may be published, so an older one is a rollback, which
   needs a `reason` (`rollback_reason_required`): each released version rolled back past
-  stores it as its `withdrawal_reason`, which the itqan CLI shows. A
+  stores it as its `withdrawal_reason`, which the quran-pm CLI shows. A
   version is *approved* when, for every unit, its latest change at or before that
   version is approved (units with no change rows predate tracking and count as
   approved); the version list exposes `is_published`, `is_approved`,
@@ -780,7 +780,7 @@ Every `Asset` carries four booleans, all `true` by default, that decide on which
 | --- | --- | --- |
 | `in_gallery` | CMS website (`/cms-api/`) | assets list, detail, download, previews, file structure, recitation list/tracks, reciter list/detail, request-access, usage counts |
 | `in_public_api` | Developers API (`/`) | recitation list/detail/ayah/range/tracks, ayah text (`/ayahs/{ayah_key}/`), reciter and riwayah counts, samples, recommendations (similar, trending, personalized, editorial, and their precompute) |
-| `in_cli` | `itqan` CLI registry (`/packages/`) | catalog, resolve, download, and Dependabot dispatch |
+| `in_cli` | `quran` CLI (quran-pm) registry (`/packages/`) | catalog, resolve, download, and Dependabot dispatch |
 | `in_tenants` | Tenant API (`/tenant/`) | recitation list, recitation tracks, reciter/riwayah/qiraah lists |
 
 Restricted assets (`is_open_access=False`) need an approved access request on every surface that serves their content: the public track list, range and ayah endpoints, ayah text, the CLI registry, and the tenant track list (`/tenant/recitation-tracks/{id}/`), all through `enforce_asset_access_on_public_api` (401 `authentication_required` without a signed-in user or API key, 403 `access_denied` without a grant).
@@ -975,14 +975,18 @@ flowchart LR
   the next run. A run stops taking new files after a 20-minute budget (the task's soft limit is
   25), leaving the rest for the next run. Only `GET` requests count (CORS preflights and `HEAD`
   probes are dropped).
+- **Logpush custom fields** (zone-level, shared by the staging and production jobs): request
+  headers `x-client-name`, `x-client-version`, `x-external-user-id`, `x-quran-pm-install-id` and
+  the older `x-itqan-install-id` (both install headers are read, the new one first), and the
+  response header `x-itqan-app`.
 - **Rollup rebuilds** (`TrafficRepository.rebuild_hours`, shared by the import, the fold-in and
   `rebuild_traffic_rollups`): one transaction per day rebuilds that day's hours and then the day
   once, holding a transaction-level advisory lock on the day, so two jobs rebuilding the same day
   take turns instead of inserting the same rollup rows twice. Jobs pass a deadline and stop
   between days once it has passed.
   Network errors leave a file pending; only corrupt gzip files are recorded with `error`.
-- **Channel** (first match): `gallery` (`?download=` links), `cli` (`itqan-cli/` user agent or
-  install header), `app_identified` (a known app slug), `web` (browsers), `app_unidentified`
+- **Channel** (first match): `gallery` (`?download=` links), `cli` (`quran-pm/` or the older `itqan-cli/` user
+  agent, or an install header), `app_identified` (a known app slug), `web` (browsers), `app_unidentified`
   (Android/iOS media players and HTTP libraries), `script` (curl, python, node…), `other`. Bots
   are kept but flagged and excluded.
 - **App attribution:** `UsageApp` gives each API key an integer id and a public slug (kept when
@@ -990,7 +994,8 @@ flowchart LR
   responses, sets `X-Itqan-App: <slug>` (captured by a Logpush custom response-header field) and
   makes caching private. The importer maps `c` / `x-itqan-app` to `UsageApp` ids.
 - **Django-side events:** package resolves write one `cli_install` or `cli_update` traffic event
-  per package (`source=django`). `cli_update`: the installation (`X-Itqan-Install-Id`) last got
+  per package (`source=django`). `cli_update`: the installation (`X-Quran-Pm-Install-Id`, or `X-Itqan-Install-Id` from
+  itqan-cli releases before the rename; the same id under either header is one installation) last got
   another version of the same asset and language, looked up in the events still kept
   (`traffic_event_install_idx`); first installs, repeats and clients without an install id are
   `cli_install`. `fold_in_django_events_task` (minute 15) copies gallery views and presigned
@@ -1004,7 +1009,7 @@ flowchart LR
   record the client IP from `X-Forwarded-For` (Caddy forwards `CF-Connecting-IP`) and the country from
   `CF-IPCountry` (`metadata.country`; events recorded before it was kept fold in as `XX`).
 - **File URLs:** consumer-facing links to open-access files use the storage custom domain
-  (`public_media_url`), so the edge caches and counts them; this covers the `itqan` CLI's package
+  (`public_media_url`), so the edge caches and counts them; this covers the `quran` CLI's package
   downloads (`/packages/resolve/…`, `/packages/download/…`). Restricted assets keep presigned
   bucket URLs, which the edge never sees. Rules: `.agents/rules/cms-backend.mdc` → "Serving file URLs".
 - **Routes:** public-API paths are matched against the developer API's own OpenAPI schema;
@@ -1026,7 +1031,7 @@ flowchart LR
 One engine (`apps/usage_tracking/services/usage_reports.py`, queries in
 `repositories/usage_reports.py`) serves four scopes. Additive metrics (`plays`, `downloads`,
 `installs`, `updates`, `api_calls`, `public_api_calls`, `views`, `usage`, `requests`, `bytes`, `listening_seconds`) read `TrafficDaily` (`TrafficHourly` for
-hourly series and hour-of-week); `usage` sums the sessions of every kind except the itqan CLI's
+hourly series and hour-of-week); `usage` sums the sessions of every kind except the quran-pm CLI's
 registry calls (`/packages/…`) and the files a CLI install downloads, so each use counts once;
 `public_api_calls` is `api_calls` without those registry calls; unique metrics (`unique_listeners`, `unique_downloaders`,
 `unique_end_users`) count distinct identities in `TrafficEvent` (end users as app + id pairs, because each

@@ -25,7 +25,7 @@ For #426 (auth, opt-in, discovery) the App needs exactly:
 | Permission | Access | Used for |
 |---|---|---|
 | Metadata | Read | Repository metadata (`GET /repos/{owner}/{repo}`, default branch) |
-| Contents | Read | `itqan-assets.yaml` / `itqan-assets.lock` at the repository root |
+| Contents | Read | `quran-assets.yaml` / `quran-assets.lock` (or the older `itqan-assets.*` pair) at the repository root |
 
 **Pull Requests write permission is NOT required for #426** and must not
 be requested yet. Discovery is read-only (only `GET`s; the single `POST`
@@ -76,8 +76,9 @@ Operational rules:
    `opted_out` repository is never revived by suspension traffic.
 6. Discovery (`ManifestDiscoveryService`) requires the flag on and
    `status == opted_in`, resolves the real default branch, and reads only
-   the two root files (`itqan-assets.yaml`, `itqan-assets.lock`),
-   classifying them per `docs/ASSET_MANIFEST.md` §5. No writes, no PRs.
+   the two root files (`quran-assets.yaml`, `quran-assets.lock`; when
+   neither exists, the older `itqan-assets.yaml`, `itqan-assets.lock` that
+   itqan-cli wrote), classifying them per `docs/ASSET_MANIFEST.md` §5. No writes, no PRs.
 
 Webhook deliveries are idempotent (repeated deliveries change nothing),
 unsupported events/actions are acknowledged and ignored, and everything
@@ -142,8 +143,11 @@ fields to work around this.
 
 ## 8. Column notes in the manifest
 
-For a translation or tafsir, a bump PR also keeps the entry's `# itqan:columns` comment block
-current (format: `docs/ASSET_MANIFEST.md`, "Column comment block"). An out-of-range bump
+A bump PR edits the pair discovery found: a repository on the old `itqan-assets.*` names gets
+its old files updated, never a new `quran-assets.*` pair. If both pairs exist, the new one wins.
+
+For a translation or tafsir, a bump PR also keeps the entry's `# quran-pm:columns` comment block
+(`# itqan:columns` in an `itqan-assets.yaml`; either marker is replaced) current (format: `docs/ASSET_MANIFEST.md`, "Column comment block"). An out-of-range bump
 rewrites it with the manifest; an in-range bump, which otherwise touches only the lockfile,
 also commits the manifest when the new version's columns differ from what the block says
 (a minor version may add a column). That commit changes only the block's lines — every other

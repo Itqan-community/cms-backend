@@ -103,7 +103,7 @@ curl -i {{API_BASE}}/reciters/ -H 'If-None-Match: "3f2a…"'
    - `Deprecation: @<unix-timestamp>`: وقت إعلان إيقاف السلوك القديم ([RFC 9745](https://www.rfc-editor.org/rfc/rfc9745))
    - `Sunset: <HTTP-date>`: وقت توقفه عن العمل ([RFC 8594](https://www.rfc-editor.org/rfc/rfc8594))
    - `Link: <docs page>; rel="deprecation"`: الصفحة التي تشرح التغيير
-3. **أداة itqan أولاً.** يصدر إصدار من أداة سطر الأوامر itqan يتعامل مع السلوك الجديد قبل إزالة القديم.
+3. **أداة quran-pm أولاً.** يصدر إصدار من أداة سطر الأوامر quran-pm يتعامل مع السلوك الجديد قبل إزالة القديم.
 4. **الإزالة.** بعد تاريخ `Sunset` يزول السلوك القديم.
 
 ```http
