@@ -42,7 +42,7 @@ logger = logging.getLogger(__name__)
 
 GITHUB_ACCEPT_HEADER = "application/vnd.github+json"
 GITHUB_API_VERSION = "2022-11-28"
-GITHUB_USER_AGENT = "itqan-dependabot"
+GITHUB_USER_AGENT = "fanar-dependabot"
 
 
 @dataclass(frozen=True)
