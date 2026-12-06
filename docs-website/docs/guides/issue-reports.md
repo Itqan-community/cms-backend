@@ -14,7 +14,7 @@ Your users don't need a Fanar account. Your app is the sender, so the call needs
 
 ```bash
 curl -X POST {{API_BASE}}/issue-reports/ \
-  -H "X-API-Key: $ITQAN_API_KEY" \
+  -H "X-API-Key: $FANAR_API_KEY" \
   -H "X-External-User-Id: user-8f3a" \
   -H "Content-Type: application/json" \
   -d '{
