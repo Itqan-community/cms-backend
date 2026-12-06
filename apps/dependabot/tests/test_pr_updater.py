@@ -18,6 +18,8 @@ import pytest
 from apps.content.models import Asset, AssetLanguage, AssetVersion, CategoryChoice, VersionStateChoice
 from apps.dependabot.models import WatchedRepository
 from apps.dependabot.services.github_client import (
+    LEGACY_LOCKFILE_PATH,
+    LEGACY_MANIFEST_PATH,
     LOCKFILE_PATH,
     MANIFEST_PATH,
     GitHubContentsClient,
@@ -206,8 +208,8 @@ def test_in_range_bump_updates_lockfile_only_and_opens_pr():
     assert "update quran-uthmani-hafs to 1.3.0" in result.pr.title
 
     # Lockfile only was updated in git tree
-    assert "itqan-assets.lock" in committed_files["body"]
-    assert "itqan-assets.yaml" not in committed_files["body"]
+    assert "quran-assets.lock" in committed_files["body"]
+    assert "quran-assets.yaml" not in committed_files["body"]
 
 
 def test_out_of_range_bump_updates_both_and_opens_pr():
@@ -310,8 +312,8 @@ assets:
     assert "bump quran-uthmani-hafs from 1.2.5 to 1.3.0" in result.pr.title
 
     # Both manifest and lockfile were updated
-    assert "itqan-assets.lock" in committed_files["body"]
-    assert "itqan-assets.yaml" in committed_files["body"]
+    assert "quran-assets.lock" in committed_files["body"]
+    assert "quran-assets.yaml" in committed_files["body"]
 
 
 def test_supersedes_existing_pr_instead_of_stacking_duplicates():
@@ -667,15 +669,18 @@ def test_process_repository_skips_when_newer_pr_already_open():
     assert len(commit_calls) == 0
 
 
-def _columns_handler(manifest: str, lockfile: str, committed_files: dict):
-    """A GitHub stub serving ``manifest`` / ``lockfile`` and recording the committed tree."""
+def _columns_handler(manifest: str, lockfile: str, committed_files: dict, files: dict[str, str] | None = None):
+    """A GitHub stub serving ``manifest`` / ``lockfile`` (or ``files``, path -> content; any
+    other path is absent) and recording the committed tree."""
+    files = files if files is not None else {MANIFEST_PATH: manifest, LOCKFILE_PATH: lockfile}
 
     def handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
         if url == f"https://api.github.com/repos/{OWNER}/{REPO}":
             return httpx.Response(200, json={"default_branch": "main"})
-        for path, content, sha in ((MANIFEST_PATH, manifest, "a" * 40), (LOCKFILE_PATH, lockfile, "b" * 40)):
-            if f"/contents/{path}" in url:
+        for path, content in files.items():
+            sha = ("b" if path.endswith(".lock") else "a") * 40
+            if url.split("?")[0].endswith(f"/contents/{path}"):
                 encoded = base64.b64encode(content.encode("utf-8")).decode("ascii")
                 return httpx.Response(
                     200,
@@ -722,7 +727,7 @@ def _columns_handler(manifest: str, lockfile: str, committed_files: dict):
     return handler
 
 
-def _run_tafsir_bump(manifest: str, lockfile: str, structure) -> dict:
+def _run_tafsir_bump(manifest: str, lockfile: str, structure, files: dict[str, str] | None = None) -> dict:
     from unittest.mock import patch
 
     from apps.content.services.asset_columns import version_structure
@@ -730,7 +735,9 @@ def _run_tafsir_bump(manifest: str, lockfile: str, structure) -> dict:
 
     committed_files: dict = {}
     client = GitHubContentsClient(
-        http_client=httpx.Client(transport=httpx.MockTransport(_columns_handler(manifest, lockfile, committed_files))),
+        http_client=httpx.Client(
+            transport=httpx.MockTransport(_columns_handler(manifest, lockfile, committed_files, files))
+        ),
         token_service=StubTokenService(),
     )
     version = _make_asset_and_version(name="1.3.0")
@@ -764,15 +771,15 @@ def test_out_of_range_bump_where_tafsir_has_two_columns_should_write_columns_blo
 def test_in_range_bump_where_minor_added_a_column_should_also_commit_manifest_block():
     committed = _run_tafsir_bump(SAMPLE_MANIFEST, SAMPLE_LOCKFILE, _qa_structure("question", "answer"))
 
-    assert "itqan-assets.yaml" in committed["body"]
+    assert "quran-assets.yaml" in committed["body"]
     assert "itqan:columns CSV, one row per ayah: surah, ayah, question, answer" in committed["body"]
 
 
 def test_in_range_bump_where_columns_unchanged_should_stay_lockfile_only():
     committed = _run_tafsir_bump(SAMPLE_MANIFEST, SAMPLE_LOCKFILE, _qa_structure("text"))
 
-    assert "itqan-assets.lock" in committed["body"]
-    assert "itqan-assets.yaml" not in committed["body"]
+    assert "quran-assets.lock" in committed["body"]
+    assert "quran-assets.yaml" not in committed["body"]
 
 
 def test_in_range_bump_where_tafsir_single_column_should_not_fetch_or_commit_manifest():
@@ -780,7 +787,7 @@ def test_in_range_bump_where_tafsir_single_column_should_not_fetch_or_commit_man
 
     committed = _run_tafsir_bump(unquoted, SAMPLE_LOCKFILE, _qa_structure("text"))
 
-    assert "itqan-assets.yaml" not in committed["body"]
+    assert "quran-assets.yaml" not in committed["body"]
 
 
 def test_in_range_bump_where_version_unquoted_and_column_added_should_keep_version_line():
@@ -791,7 +798,7 @@ def test_in_range_bump_where_version_unquoted_and_column_added_should_keep_versi
     committed = _run_tafsir_bump(unquoted, SAMPLE_LOCKFILE, _qa_structure("question", "answer"))
 
     tree = json.loads(committed["body"])["tree"]
-    manifest = next(item["content"] for item in tree if item["path"] == "itqan-assets.yaml")
+    manifest = next(item["content"] for item in tree if item["path"] == "quran-assets.yaml")
     assert "    version: ^1.2.0\n" in manifest
     assert "itqan:columns CSV, one row per ayah" in manifest
 
@@ -808,8 +815,8 @@ def test_in_range_bump_where_manifest_invalid_should_fall_back_to_lockfile_only(
     ):
         committed = _run_tafsir_bump(SAMPLE_MANIFEST, SAMPLE_LOCKFILE, _qa_structure("question", "answer"))
 
-    assert "itqan-assets.lock" in committed["body"]
-    assert "itqan-assets.yaml" not in committed["body"]
+    assert "quran-assets.lock" in committed["body"]
+    assert "quran-assets.yaml" not in committed["body"]
 
 
 def test_in_range_bump_where_manifest_read_fails_should_fall_back_to_lockfile_only():
@@ -832,5 +839,122 @@ def test_in_range_bump_where_manifest_read_fails_should_fall_back_to_lockfile_on
         committed = _run_tafsir_bump(SAMPLE_MANIFEST, SAMPLE_LOCKFILE, _qa_structure("question", "answer"))
 
     assert len(manifest_reads) == 2
-    assert "itqan-assets.lock" in committed["body"]
-    assert "itqan-assets.yaml" not in committed["body"]
+    assert "quran-assets.lock" in committed["body"]
+    assert "quran-assets.yaml" not in committed["body"]
+
+
+# --- Manifest file names: quran-assets.* (quran-pm) and the pre-rename itqan-assets.* ---
+
+
+def _committed_paths(committed: dict) -> list[str]:
+    import json
+
+    return sorted(item["path"] for item in json.loads(committed["body"])["tree"])
+
+
+def _committed_content(committed: dict, path: str) -> str:
+    import json
+
+    return next(item["content"] for item in json.loads(committed["body"])["tree"] if item["path"] == path)
+
+
+TWO_COLUMN_MANIFEST = f'schema_version: 1\n\nassets:\n  {SLUG}:\n    version: "~1.2.0"\n'
+TWO_COLUMN_LOCKFILE = (
+    f'lockfile_version: 1\nmanifest_schema_version: 1\n\nassets:\n  "{SLUG}":\n'
+    f'    constraint: "~1.2.0"\n    version: "1.2.5"\n'
+)
+
+
+def test_in_range_bump_where_repo_uses_itqan_assets_should_update_the_old_lockfile_only():
+    # Arrange
+    files = {LEGACY_MANIFEST_PATH: SAMPLE_MANIFEST, LEGACY_LOCKFILE_PATH: SAMPLE_LOCKFILE}
+
+    # Act
+    committed = _run_tafsir_bump(SAMPLE_MANIFEST, SAMPLE_LOCKFILE, _qa_structure("text"), files=files)
+
+    # Assert
+    assert _committed_paths(committed) == [LEGACY_LOCKFILE_PATH]
+
+
+def test_out_of_range_bump_where_repo_uses_itqan_assets_should_keep_old_names():
+    # Arrange
+    files = {LEGACY_MANIFEST_PATH: TWO_COLUMN_MANIFEST, LEGACY_LOCKFILE_PATH: TWO_COLUMN_LOCKFILE}
+
+    # Act
+    committed = _run_tafsir_bump("", "", _qa_structure("question", "answer"), files=files)
+
+    # Assert
+    assert _committed_paths(committed) == [LEGACY_LOCKFILE_PATH, LEGACY_MANIFEST_PATH]
+    assert "  # itqan:columns CSV, one row per ayah" in _committed_content(committed, LEGACY_MANIFEST_PATH)
+
+
+def test_out_of_range_bump_where_repo_has_both_pairs_should_update_quran_assets():
+    # Arrange
+    files = {
+        MANIFEST_PATH: TWO_COLUMN_MANIFEST,
+        LOCKFILE_PATH: TWO_COLUMN_LOCKFILE,
+        LEGACY_MANIFEST_PATH: TWO_COLUMN_MANIFEST,
+        LEGACY_LOCKFILE_PATH: TWO_COLUMN_LOCKFILE,
+    }
+
+    # Act
+    committed = _run_tafsir_bump("", "", _qa_structure("question", "answer"), files=files)
+
+    # Assert
+    assert _committed_paths(committed) == [LOCKFILE_PATH, MANIFEST_PATH]
+
+
+def test_discover_where_only_itqan_assets_exist_should_return_old_pair():
+    # Arrange
+    client = GitHubContentsClient(
+        http_client=httpx.Client(
+            transport=httpx.MockTransport(
+                _columns_handler(
+                    "", "", {}, {LEGACY_MANIFEST_PATH: SAMPLE_MANIFEST, LEGACY_LOCKFILE_PATH: SAMPLE_LOCKFILE}
+                )
+            )
+        ),
+        token_service=StubTokenService(),
+    )
+    discovery = ManifestDiscoveryService(contents_client=client, watched_service=MagicMock())
+
+    # Act
+    result = discovery.discover_watched(_make_watched_repo())
+
+    # Assert
+    assert (result.state, result.manifest_path, result.lockfile_path) == (
+        "FRESH",
+        LEGACY_MANIFEST_PATH,
+        LEGACY_LOCKFILE_PATH,
+    )
+
+
+def test_discover_where_no_manifest_files_should_report_new_pair_absent():
+    # Arrange
+    client = GitHubContentsClient(
+        http_client=httpx.Client(transport=httpx.MockTransport(_columns_handler("", "", {}, {}))),
+        token_service=StubTokenService(),
+    )
+    discovery = ManifestDiscoveryService(contents_client=client, watched_service=MagicMock())
+
+    # Act
+    result = discovery.discover_watched(_make_watched_repo())
+
+    # Assert
+    assert (result.manifest_path, result.lockfile_path, result.manifest_sha) == (MANIFEST_PATH, LOCKFILE_PATH, None)
+
+
+def test_discover_where_only_quran_lockfile_exists_should_not_fall_back_to_old_pair():
+    # Arrange
+    files = {LOCKFILE_PATH: SAMPLE_LOCKFILE, LEGACY_MANIFEST_PATH: SAMPLE_MANIFEST}
+    client = GitHubContentsClient(
+        http_client=httpx.Client(transport=httpx.MockTransport(_columns_handler("", "", {}, files))),
+        token_service=StubTokenService(),
+    )
+    discovery = ManifestDiscoveryService(contents_client=client, watched_service=MagicMock())
+
+    # Act
+    result = discovery.discover_watched(_make_watched_repo())
+
+    # Assert
+    assert (result.manifest_path, result.lockfile_path, result.manifest_sha) == (MANIFEST_PATH, LOCKFILE_PATH, None)
