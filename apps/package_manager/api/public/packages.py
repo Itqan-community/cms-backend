@@ -23,6 +23,7 @@ from apps.package_manager.services.package_registry import (
     PackageRegistryService,
     PackageRequest,
     ResolvedPackage,
+    asset_not_found,
 )
 from apps.usage_tracking.services.install_events import record_installs
 
@@ -363,16 +364,19 @@ def request_package_access(request: Request, slug: str, data: PackageAccessReque
 def resolve_package_manifest(request: Request, body: PackageManifestEntryIn):
     service = PackageRegistryService()
 
-    # Access check BEFORE any version resolution — iterate every slug, look up
-    # the Asset, enforce access, and collect the pre-fetched objects so that
-    # resolve_manifest can reuse them without a second query per slug.
+    # Access check BEFORE any version resolution: look every slug's Asset up in one
+    # query, then enforce access slug by slug (the first failing slug decides the error)
+    # and hand the objects to resolve_manifest so it does not query them again.
     package_requests = body.to_requests()
+    found = service.find_assets(r.slug for r in package_requests.values())
     pre_fetched_assets: dict[str, Asset] = {}
     user = getattr(request, "user", None)
     for package_request in package_requests.values():
         if package_request.slug in pre_fetched_assets:
             continue
-        asset = service.find_asset(package_request.slug)
+        asset = found.get(package_request.slug)
+        if asset is None:
+            raise asset_not_found(package_request.slug)
         enforce_asset_access_on_public_api(user, asset)
         pre_fetched_assets[package_request.slug] = asset
 
