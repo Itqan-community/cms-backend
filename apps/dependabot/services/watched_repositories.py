@@ -212,7 +212,7 @@ class WatchedRepositoryService:
         if not watched.is_opted_in:
             raise ItqanError(
                 "dependabot_repository_not_found",
-                f"Repository {owner}/{repository_name} is not opted in to Itqan asset updates.",
+                f"Repository {owner}/{repository_name} is not opted in to Fanar Dependabot updates.",
                 404,
             )
         return watched
@@ -257,7 +257,7 @@ class WatchedRepositoryService:
         if watched is None:
             raise ItqanError(
                 "dependabot_repository_not_found",
-                f"Repository {owner}/{repository_name} is not opted in to Itqan asset updates.",
+                f"Repository {owner}/{repository_name} is not opted in to Fanar Dependabot updates.",
                 404,
             )
         return watched
