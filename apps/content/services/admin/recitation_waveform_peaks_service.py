@@ -124,6 +124,13 @@ class RecitationWaveformPeaksService:
         try:
             with track.audio_file.open("rb") as source, open(target, "wb") as out:
                 shutil.copyfileobj(source, out)
+        except FileNotFoundError as exc:
+            # The track points at an object that is not in storage: retrying cannot help.
+            raise ItqanError(
+                error_name="source_audio_missing",
+                message=_("The source audio of track {track_id} is missing from storage.").format(track_id=track.id),
+                status_code=404,
+            ) from exc
         except (ClientError, BotoCoreError, OSError) as exc:
             logger.warning("Failed to read source audio from storage for track %s", track.id, exc_info=True)
             raise ItqanError(
