@@ -486,6 +486,9 @@ EMAIL_HOST_USER = config("EMAIL_HOST_USER", default="")
 EMAIL_HOST_PASSWORD = config("EMAIL_HOST_PASSWORD", default="")
 EMAIL_USE_TLS = config("EMAIL_USE_TLS", cast=bool, default=True)
 EMAIL_USE_SSL = config("EMAIL_USE_SSL", cast=bool, default=False)
+# Seconds before a stalled SMTP connect/send gives up. Without it a hung mail server holds a
+# Celery task until the hard time limit kills it, so its Sentry cron check-in never closes.
+EMAIL_TIMEOUT = config("EMAIL_TIMEOUT", cast=int, default=20)
 _EMAIL_SENDER_NAME = config("EMAIL_SENDER_NAME", default="Fanar")
 _EMAIL_SENDER_EMAIL = config("EMAIL_SENDER_EMAIL", default="noreply@itqan.dev")
 DEFAULT_FROM_EMAIL = f"{_EMAIL_SENDER_NAME} <{_EMAIL_SENDER_EMAIL}>" if _EMAIL_SENDER_NAME else _EMAIL_SENDER_EMAIL
