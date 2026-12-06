@@ -8,6 +8,7 @@ from apps.dependabot.services.manifest_parse import (
     parse_manifest_document,
 )
 from apps.dependabot.services.manifest_update import (
+    refresh_columns_comment,
     serialize_updated_lockfile,
     update_manifest_content,
 )
@@ -209,3 +210,43 @@ def test_refresh_columns_comment_where_manifest_uses_crlf_should_write_block_wit
 
     assert b"  # itqan:columns   question: Question\r\n  qa:\r\n" in updated
     assert updated.count(b"\n") == updated.count(b"\r\n")
+
+
+def test_update_manifest_content_where_old_and_new_marker_lines_should_replace_both():
+    # Arrange
+    manifest = (
+        b"schema_version: 1\n\nassets:\n"
+        b"  # pinned for the quiz screen\n"
+        b"  # itqan:columns CSV, one row per ayah: surah, ayah, question\n"
+        b"  # quran-pm:columns   question: Question\n"
+        b'  qa:\n    version: "^1.0.0"\n'
+    )
+    new_block = ["  # quran-pm:columns CSV, one row per ayah: surah, ayah, question, answer"]
+
+    # Act
+    updated = update_manifest_content(manifest, "qa", "^1.0.0", columns_comment=lambda indent: new_block).decode()
+
+    # Assert
+    assert updated == (
+        "schema_version: 1\n\nassets:\n"
+        "  # pinned for the quiz screen\n"
+        "  # quran-pm:columns CSV, one row per ayah: surah, ayah, question, answer\n"
+        '  qa:\n    version: "^1.0.0"\n'
+    )
+
+
+def test_refresh_columns_comment_where_quran_pm_block_and_legacy_marker_requested_should_rewrite_it():
+    # Arrange
+    manifest = (
+        b"schema_version: 1\n\nassets:\n"
+        b"  # quran-pm:columns CSV, one row per ayah: surah, ayah, question, answer\n"
+        b'  qa:\n    version: "^1.0.0"\n'
+    )
+    legacy_block = ["  # itqan:columns CSV, one row per ayah: surah, ayah, question, answer"]
+
+    # Act
+    updated = refresh_columns_comment(manifest, "qa", lambda indent: legacy_block).decode()
+
+    # Assert
+    assert "quran-pm:columns" not in updated
+    assert "  # itqan:columns CSV, one row per ayah: surah, ayah, question, answer\n  qa:\n" in updated

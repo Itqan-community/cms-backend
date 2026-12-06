@@ -28,7 +28,7 @@ from apps.dependabot.services.manifest_update import (
     serialize_updated_lockfile,
     update_manifest_content,
 )
-from apps.package_manager.services.columns_comment import render_columns_comment
+from apps.package_manager.services.columns_comment import marker_for, render_columns_comment
 from apps.package_manager.services.package_registry import (
     _parse_candidate_version,
     constraint_satisfied,
@@ -172,7 +172,10 @@ class PrUpdaterService:
         structure = version_structure(asset_version) if asset_version.asset.category in REVIEWED_CATEGORIES else None
         # Edit the pair the repository has (never add quran-assets.* next to itqan-assets.*).
         manifest_path, lockfile_path = discovery.manifest_path, discovery.lockfile_path
-        columns_comment = (lambda indent: render_columns_comment(structure, indent)) if structure is not None else None
+        marker = marker_for(manifest_path)
+        columns_comment = (
+            (lambda indent: render_columns_comment(structure, indent, marker)) if structure is not None else None
+        )
         if is_in_range:
             new_lockfile_bytes = serialize_updated_lockfile(
                 discovery.lockfile,

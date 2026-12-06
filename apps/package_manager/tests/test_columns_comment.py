@@ -1,6 +1,6 @@
 from apps.content.services.asset_columns import ColumnInfo, VersionStructure
 from apps.core.tests.base import BaseTestCase
-from apps.package_manager.services.columns_comment import render_columns_comment
+from apps.package_manager.services.columns_comment import LEGACY_MARKER, marker_for, render_columns_comment
 
 QA = VersionStructure(
     template="ayah",
@@ -18,9 +18,9 @@ class RenderColumnsCommentTests(BaseTestCase):
         self.assertEqual(
             lines,
             [
-                "  # itqan:columns CSV, one row per ayah: surah, ayah, question, answer",
-                "  # itqan:columns   question: Question / السؤال",
-                "  # itqan:columns   answer: Answer / الجواب",
+                "  # quran-pm:columns CSV, one row per ayah: surah, ayah, question, answer",
+                "  # quran-pm:columns   question: Question / السؤال",
+                "  # quran-pm:columns   answer: Answer / الجواب",
             ],
         )
 
@@ -48,8 +48,8 @@ class RenderColumnsCommentTests(BaseTestCase):
         self.assertEqual(
             lines,
             [
-                "    # itqan:columns CSV, one row per word: word_id, surah, ayah, word, gloss, note",
-                "    # itqan:columns   gloss: المعنى",
+                "    # quran-pm:columns CSV, one row per word: word_id, surah, ayah, word, gloss, note",
+                "    # quran-pm:columns   gloss: المعنى",
             ],
         )
 
@@ -70,5 +70,29 @@ class RenderColumnsCommentTests(BaseTestCase):
         # Assert
         self.assertEqual(
             lines[1:],
-            ['  # itqan:columns   question: Q evil: version: "1.0.0"', "  # itqan:columns   answer: A B"],
+            ['  # quran-pm:columns   question: Q evil: version: "1.0.0"', "  # quran-pm:columns   answer: A B"],
         )
+
+    def test_render_columns_comment_where_legacy_marker_should_use_it_on_every_line(self):
+        # Arrange / Act
+        lines = render_columns_comment(QA, "  ", LEGACY_MARKER)
+
+        # Assert
+        self.assertEqual(
+            lines,
+            [
+                "  # itqan:columns CSV, one row per ayah: surah, ayah, question, answer",
+                "  # itqan:columns   question: Question / السؤال",
+                "  # itqan:columns   answer: Answer / الجواب",
+            ],
+        )
+
+
+class MarkerForTests(BaseTestCase):
+    def test_marker_for_where_manifest_named_itqan_assets_should_return_old_marker(self):
+        # Act / Assert
+        self.assertEqual(marker_for("itqan-assets.yaml"), "# itqan:columns")
+
+    def test_marker_for_where_manifest_named_quran_assets_should_return_new_marker(self):
+        # Act / Assert
+        self.assertEqual(marker_for("quran-assets.yaml"), "# quran-pm:columns")
