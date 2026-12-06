@@ -298,44 +298,71 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
         body.iter_chunks.assert_called_once_with(chunk_size=service._DOWNLOAD_CHUNK_SIZE)
         body.close.assert_called_once_with()
 
-    def test_finish_upload_where_track_already_exists_should_delete_r2_object_and_raise_itqan_error(self):
-        # A duplicate finish_upload for the same asset+surah must delete the newly uploaded R2
-        # object (to avoid orphaned storage) and raise ItqanError with status 409.
-        # Arrange
-        asset, quality = self._make_asset_with_default_quality()
-        key = f"uploads/assets/{asset.id}/recitations/{quality.id}/001.mp3"
-        filename = "anything_001.mp3"
-
-        # Pre-create a track so the second insert trips the unique constraint
-        baker.make(RecitationSurahTrack, asset=asset, quality=quality, surah_number=1, audio_file=key)
-
+    def _finish_duplicate(self, asset, quality, key: str) -> tuple[Mock, ItqanError]:
         s3 = Mock()
         s3.complete_multipart_upload.return_value = {}
         service = AssetRecitationAudioTracksDirectUploadService()
+        with patch.object(service, "_get_s3_client", return_value=s3), self.assertRaises(ItqanError) as ctx:
+            service.finish_upload(
+                key=key,
+                upload_id="upload-1",
+                parts=[{"ETag": "etag-1", "PartNumber": 1}],
+                asset_id=asset.id,
+                filename="anything_001.mp3",
+                size_bytes=1024,
+                duration_ms=5000,
+                quality_id=quality.id,
+            )
+        return s3, ctx.exception
 
-        # Act & Assert
-        with patch.object(service, "_get_s3_client", return_value=s3):
-            with self.assertRaises(ItqanError) as ctx:
-                service.finish_upload(
-                    key=key,
-                    upload_id="upload-1",
-                    parts=[{"ETag": "etag-1", "PartNumber": 1}],
-                    asset_id=asset.id,
-                    filename=filename,
-                    size_bytes=1024,
-                    duration_ms=5000,
-                )
+    def test_finish_upload_where_track_already_exists_should_keep_its_object_and_raise_duplicate_track(self):
+        # Arrange (the existing track stores the same fixed key the losing upload wrote to)
+        asset, quality = self._make_asset_with_default_quality()
+        key = f"uploads/assets/{asset.id}/recitations/{quality.id}/001.mp3"
+        baker.make(RecitationSurahTrack, asset=asset, quality=quality, surah_number=1, audio_file=key)
 
-        error = ctx.exception
-        self.assertEqual("duplicate_track", error.error_name)
-        self.assertEqual(409, error.status_code)
+        # Act
+        s3, error = self._finish_duplicate(asset, quality, key)
 
-        # The orphaned R2 object must be deleted
-        r2_key = f"media/{key}"
-        s3.delete_object.assert_called_once_with(Bucket=settings.CLOUDFLARE_R2_BUCKET, Key=r2_key)
-
-        # No second DB row created
+        # Assert
+        self.assertEqual(("duplicate_track", 409), (error.error_name, error.status_code))
+        s3.delete_object.assert_not_called()
         self.assertEqual(1, RecitationSurahTrack.objects.filter(asset_id=asset.id, surah_number=1).count())
+
+    def test_finish_upload_where_existing_track_has_another_key_should_delete_the_orphan_object(self):
+        # Arrange (an older track uses the legacy flat key, so the new object belongs to no track)
+        asset, quality = self._make_asset_with_default_quality()
+        legacy_key = f"uploads/assets/{asset.id}/recitations/001.mp3"
+        baker.make(RecitationSurahTrack, asset=asset, quality=quality, surah_number=1, audio_file=legacy_key)
+        key = f"uploads/assets/{asset.id}/recitations/{quality.id}/001.mp3"
+
+        # Act
+        s3, error = self._finish_duplicate(asset, quality, key)
+
+        # Assert
+        self.assertEqual("duplicate_track", error.error_name)
+        s3.delete_object.assert_called_once_with(Bucket=settings.CLOUDFLARE_R2_BUCKET, Key=f"media/{key}")
+
+    def test_start_upload_where_surah_already_has_a_track_should_raise_duplicate_track_before_writing(self):
+        # Arrange
+        asset, quality = self._make_asset_with_default_quality()
+        baker.make(
+            RecitationSurahTrack,
+            asset=asset,
+            quality=quality,
+            surah_number=1,
+            audio_file=f"uploads/assets/{asset.id}/recitations/{quality.id}/001.mp3",
+        )
+        s3 = Mock()
+        service = AssetRecitationAudioTracksDirectUploadService()
+
+        # Act
+        with patch.object(service, "_get_s3_client", return_value=s3), self.assertRaises(ItqanError) as ctx:
+            service.start_upload(asset_id=asset.id, filename="001.mp3", quality_id=quality.id)
+
+        # Assert
+        self.assertEqual(("duplicate_track", 409), (ctx.exception.error_name, ctx.exception.status_code))
+        s3.create_multipart_upload.assert_not_called()
 
     def test_abort_upload_should_abort_r2_multipart(self):
         # Arrange
