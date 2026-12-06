@@ -58,7 +58,7 @@ class DetailAssetPackageLanguageOut(Schema):
 
 
 class DetailAssetPackageOut(Schema):
-    slug: str = Field(..., description="The asset's name for the quran-pm CLI, as in `quran add <slug>`.")
+    slug: str = Field(..., description="The asset's name for the quran-pm CLI, as in `quran-pm add <slug>`.")
     languages: list[DetailAssetPackageLanguageOut] = Field(
         ..., description="Languages the CLI can install, source first; others need `--language <code>`."
     )

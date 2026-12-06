@@ -305,7 +305,7 @@ An **Asset** is a **derivation** of a Resource. It represents content that has b
 
 - Linked to a parent Resource
 - Inherits or specifies its own license
-- Has a globally unique **slug** — the quran-pm CLI package name (`quran add <slug>`) and the
+- Has a globally unique **slug** — the quran-pm CLI package name (`quran-pm add <slug>`) and the
   prefix of downloaded file names. It is set **once, when the asset is created**, and never
   changes afterwards. It follows a fixed template per category:
   `recitation-<reciter>-<riwayah>`, `<first tag>-<words>` for text assets
@@ -506,7 +506,7 @@ from the parsed entries, so consumers download exactly what was reviewed.
   (`PackageRegistryService.installable_languages`), or null when it can't install
   the asset. It runs on every page view, so it reads each language's published
   version in one query and only falls back to the version history for a language
-  whose published version can't be installed. The CMS shows the matching `quran add` command from it.
+  whose published version can't be installed. The CMS shows the matching `quran-pm add` command from it.
   `assets/{id}/file-structure/?language=` (anonymous, same asset visibility) describes a
   translation's / tafsir's download for one language (default: the source): `format`
   (`csv`), `template`, the CSV `header`, the text `columns` (key + en/ar labels) and up
@@ -780,7 +780,7 @@ Every `Asset` carries four booleans, all `true` by default, that decide on which
 | --- | --- | --- |
 | `in_gallery` | CMS website (`/cms-api/`) | assets list, detail, download, previews, file structure, recitation list/tracks, reciter list/detail, request-access, usage counts |
 | `in_public_api` | Developers API (`/`) | recitation list/detail/ayah/range/tracks, ayah text (`/ayahs/{ayah_key}/`), reciter and riwayah counts, samples, recommendations (similar, trending, personalized, editorial, and their precompute) |
-| `in_cli` | `quran` CLI (quran-pm) registry (`/packages/`) | catalog, resolve, download, and Dependabot dispatch |
+| `in_cli` | `quran-pm` CLI (quran-pm) registry (`/packages/`) | catalog, resolve, download, and Dependabot dispatch |
 | `in_tenants` | Tenant API (`/tenant/`) | recitation list, recitation tracks, reciter/riwayah/qiraah lists |
 
 Restricted assets (`is_open_access=False`) need an approved access request on every surface that serves their content: the public track list, range and ayah endpoints, ayah text, the CLI registry, and the tenant track list (`/tenant/recitation-tracks/{id}/`), all through `enforce_asset_access_on_public_api` (401 `authentication_required` without a signed-in user or API key, 403 `access_denied` without a grant).
@@ -794,7 +794,7 @@ flowchart TB
 
     AV -->|in_gallery| D1["CMS website<br/>list, detail, download"]
     AV -->|in_public_api| D2["Developers API<br/>programmatic access, recommendations"]
-    AV -->|in_cli| D3["Package manager<br/>quran install (requires a SemVer version name)"]
+    AV -->|in_cli| D3["Package manager<br/>quran-pm install (requires a SemVer version name)"]
     AV -->|in_tenants| D4["Tenant API<br/>publisher domains"]
 ```
 
@@ -1009,7 +1009,7 @@ flowchart LR
   record the client IP from `X-Forwarded-For` (Caddy forwards `CF-Connecting-IP`) and the country from
   `CF-IPCountry` (`metadata.country`; events recorded before it was kept fold in as `XX`).
 - **File URLs:** consumer-facing links to open-access files use the storage custom domain
-  (`public_media_url`), so the edge caches and counts them; this covers the `quran` CLI's package
+  (`public_media_url`), so the edge caches and counts them; this covers the `quran-pm` CLI's package
   downloads (`/packages/resolve/…`, `/packages/download/…`). Restricted assets keep presigned
   bucket URLs, which the edge never sees. Rules: `.agents/rules/cms-backend.mdc` → "Serving file URLs".
 - **Routes:** public-API paths are matched against the developer API's own OpenAPI schema;

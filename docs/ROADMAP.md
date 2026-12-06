@@ -193,7 +193,7 @@ The dependency-management experience developers already know from `pip` / pub.de
 - **Manifest file** — a project declares its Itqan assets with pinned versions
   (à la `requirements.txt` / `pubspec.yaml`). `AssetVersion` already uses semver.
 - **Registry API** — resolve a manifest to concrete `AssetVersion`s and fetch artifacts.
-- **CLI installer** ([quran-pm](https://github.com/Itqan-community/itqan-cli), formerly itqan-cli; old `itqan-assets.*` files still work) — `quran install` / `quran sync`, the `pip install -r` / `uv sync` /
+- **CLI installer** ([quran-pm](https://github.com/Itqan-community/itqan-cli), formerly itqan-cli; old `itqan-assets.*` files still work) — `quran-pm install` / `quran-pm sync`, the `pip install -r` / `uv sync` /
   `npm install` equivalent: reads the manifest, resolves pins, and materializes assets
   into an `assets/` folder. Idempotent, lockfile-driven, CI-friendly.
 - **Dependabot-style updater** — a new `AssetVersion` opens a PR bumping the pin in
@@ -216,7 +216,7 @@ The dependency-management experience developers already know from `pip` / pub.de
 | [#416](https://github.com/Itqan-community/cms-backend/issues/416) | Define asset manifest format + version-pinning spec |
 | [#425](https://github.com/Itqan-community/cms-backend/issues/425) | Define packaged asset artifact format |
 | [#417](https://github.com/Itqan-community/cms-backend/issues/417) | Package registry API: resolve & fetch pinned versions |
-| [#422](https://github.com/Itqan-community/cms-backend/issues/422) | CLI installer: `quran install` |
+| [#422](https://github.com/Itqan-community/cms-backend/issues/422) | CLI installer: `quran-pm install` |
 | [#426](https://github.com/Itqan-community/cms-backend/issues/426) | Updater — GitHub App auth, repo opt-in & manifest discovery |
 | [#427](https://github.com/Itqan-community/cms-backend/issues/427) | Updater — open/refresh PRs on new `AssetVersion` |
 

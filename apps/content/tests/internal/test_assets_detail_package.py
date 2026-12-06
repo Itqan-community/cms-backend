@@ -1,4 +1,4 @@
-"""`package` on the gallery's asset detail: what the CMS shows for `quran add`."""
+"""`package` on the gallery's asset detail: what the CMS shows for `quran-pm add`."""
 
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
