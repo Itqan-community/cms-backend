@@ -486,3 +486,17 @@ class TimingLevelsUploadTest(BaseTestCase):
         self.assertEqual([3], stats["missing_tracks"])
         self.assertEqual(29, stats["words_total"])
         self.assertFalse(RecitationWordTiming.objects.filter(track__surah_number=3).exists())
+
+    def test_upload_where_file_is_malformed_should_report_it_and_log_a_warning_not_an_error(self):
+        # Arrange
+        malformed = payload_file({"ayahs": []}, name="001_الفاتحة.json")
+        logger_name = "apps.content.services.admin.asset_recitation_ayah_timestamps_upload_service"
+
+        # Act
+        with self.assertLogs(logger_name, level="WARNING") as logs:
+            stats = self._upload(malformed)
+
+        # Assert
+        self.assertEqual(1, len(stats["file_errors"]))
+        self.assertIn("001_الفاتحة.json", stats["file_errors"][0])
+        self.assertEqual(["WARNING"], [record.levelname for record in logs.records])
