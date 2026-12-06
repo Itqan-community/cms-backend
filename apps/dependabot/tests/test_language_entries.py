@@ -165,7 +165,7 @@ def test_process_repository_where_translation_version_published_should_bump_only
     assert result.action == "created"
     assert result.old_version == "1.0.0"
     assert captured["pr"]["title"] == "chore(deps): update tafsir-az to 1.1.0"
-    assert captured["pr"]["head"] == "itqan-dependabot/assets/tafsir-az"
+    assert captured["pr"]["head"] == "fanar-dependabot/assets/tafsir-az"
     committed_lockfile = next(item for item in captured["tree"]["tree"] if item["path"] == LOCKFILE_PATH)
     assert committed_lockfile["content"] == LOCKFILE.replace(b'version: "1.0.0"', b'version: "1.1.0"').decode()
 
