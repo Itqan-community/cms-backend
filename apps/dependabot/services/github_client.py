@@ -35,9 +35,14 @@ from apps.dependabot.services.github_token import (
 
 logger = logging.getLogger(__name__)
 
-MANIFEST_PATH = "itqan-assets.yaml"
-LOCKFILE_PATH = "itqan-assets.lock"
-ALLOWED_MANIFEST_PATHS = (MANIFEST_PATH, LOCKFILE_PATH)
+# quran-pm (the CLI formerly itqan-cli) writes quran-assets.*; repositories made before the
+# rename keep itqan-assets.*. Discovery prefers the new pair and a PR edits the pair it found.
+MANIFEST_PATH = "quran-assets.yaml"
+LOCKFILE_PATH = "quran-assets.lock"
+LEGACY_MANIFEST_PATH = "itqan-assets.yaml"
+LEGACY_LOCKFILE_PATH = "itqan-assets.lock"
+MANIFEST_PAIRS = ((MANIFEST_PATH, LOCKFILE_PATH), (LEGACY_MANIFEST_PATH, LEGACY_LOCKFILE_PATH))
+ALLOWED_MANIFEST_PATHS = tuple(path for pair in MANIFEST_PAIRS for path in pair)
 
 # Git blob SHAs as returned by the Contents API ``sha`` field are SHA-1
 # (40 lowercase hex chars). Uppercase is accepted defensively; anything else

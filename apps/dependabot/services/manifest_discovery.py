@@ -1,8 +1,9 @@
 """Manifest discovery orchestration for opted-in repositories.
 
 Read-only end to end: resolve the repository's actual default branch,
-fetch the two V1 root files (``itqan-assets.yaml``, ``itqan-assets.lock``),
-classify the pair into a lockfile state, and persist the observation
+fetch the two V1 root files (``quran-assets.yaml`` and ``quran-assets.lock``, or
+the pre-rename ``itqan-assets.yaml`` and ``itqan-assets.lock`` when neither new
+file exists), classify the pair into a lockfile state, and persist the observation
 (SHAs, branch, timestamp). Consent and status are never modified here, and
 nothing is written to the repository — no commits, branches, or PRs, which
 remain #427's exclusive responsibility.
@@ -16,7 +17,7 @@ from datetime import UTC, datetime
 
 from apps.core.ninja_utils.errors import ItqanError
 from apps.dependabot.models import WatchedRepository
-from apps.dependabot.services.github_client import LOCKFILE_PATH, MANIFEST_PATH, DiscoveredFile, GitHubContentsClient
+from apps.dependabot.services.github_client import MANIFEST_PAIRS, DiscoveredFile, GitHubContentsClient
 from apps.dependabot.services.github_token import load_github_app_config
 from apps.dependabot.services.manifest_parse import (
     DiscoveryClassification,
@@ -40,6 +41,8 @@ class DiscoveryResult:
     lockfile_sha: str | None
     manifest: ParsedManifest | None
     lockfile: ParsedLockfile | None
+    manifest_path: str
+    lockfile_path: str
 
 
 class ManifestDiscoveryService:
@@ -85,20 +88,7 @@ class ManifestDiscoveryService:
             repository_name=watched.repository_name,
             installation_id=watched.installation_id,
         )
-        manifest_file = self._contents.get_file(
-            owner=watched.owner,
-            repository_name=watched.repository_name,
-            installation_id=watched.installation_id,
-            path=MANIFEST_PATH,
-            ref=metadata.default_branch,
-        )
-        lockfile_file = self._contents.get_file(
-            owner=watched.owner,
-            repository_name=watched.repository_name,
-            installation_id=watched.installation_id,
-            path=LOCKFILE_PATH,
-            ref=metadata.default_branch,
-        )
+        manifest_file, lockfile_file = self._fetch_pair(watched, metadata.default_branch)
 
         classification = classify_discovery(manifest=manifest_file, lockfile=lockfile_file)
         self._persist_observation(watched, metadata.default_branch, manifest_file, lockfile_file)
@@ -111,7 +101,29 @@ class ManifestDiscoveryService:
             lockfile_sha=lockfile_file.sha,
             manifest=classification.manifest,
             lockfile=classification.lockfile,
+            manifest_path=manifest_file.path,
+            lockfile_path=lockfile_file.path,
         )
+
+    def _fetch_pair(self, watched: WatchedRepository, ref: str) -> tuple[DiscoveredFile, DiscoveredFile]:
+        """The first manifest/lockfile pair (``MANIFEST_PAIRS`` order) with at least one file
+        present; the new ``quran-assets.*`` pair (both absent) when the repository has neither."""
+        pairs = []
+        for manifest_path, lockfile_path in MANIFEST_PAIRS:
+            manifest_file, lockfile_file = (
+                self._contents.get_file(
+                    owner=watched.owner,
+                    repository_name=watched.repository_name,
+                    installation_id=watched.installation_id,
+                    path=path,
+                    ref=ref,
+                )
+                for path in (manifest_path, lockfile_path)
+            )
+            if manifest_file.present or lockfile_file.present:
+                return manifest_file, lockfile_file
+            pairs.append((manifest_file, lockfile_file))
+        return pairs[0]
 
     def discover(self, *, host: str, owner: str, repository_name: str) -> DiscoveryResult:
         """Run discovery for one repository and persist the observation.
