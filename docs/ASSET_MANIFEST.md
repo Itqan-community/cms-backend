@@ -8,7 +8,7 @@ versions, and how those declarations resolve to concrete `AssetVersion` records.
 
 It is a **contract, not an implementation**. Nothing in this document ships code. The
 registry API ([#417](https://github.com/Itqan-community/cms-backend/issues/417)), the CLI
-installer ([#422](https://github.com/Itqan-community/cms-backend/issues/422), now [itqan-cli](https://github.com/Itqan-community/itqan-cli)), artifact
+installer ([#422](https://github.com/Itqan-community/cms-backend/issues/422), now [quran-pm](https://github.com/Itqan-community/itqan-cli)), artifact
 packaging ([#425](https://github.com/Itqan-community/cms-backend/issues/425) / [`PACKAGE_ARTIFACT.md`](./PACKAGE_ARTIFACT.md)) and the
 Dependabot-style updater ([#427](https://github.com/Itqan-community/cms-backend/issues/427))
 each implement against it.
@@ -18,10 +18,10 @@ each implement against it.
 ## Table of contents
 
 1. [What this is and why](#1-what-this-is-and-why)
-2. [The manifest: `itqan-assets.yaml`](#2-the-manifest-itqan-assetsyaml)
+2. [The manifest: `quran-assets.yaml`](#2-the-manifest-quran-assetsyaml)
 3. [Version constraints](#3-version-constraints)
 4. [How a constraint resolves to a concrete version](#4-how-a-constraint-resolves-to-a-concrete-version)
-5. [The lockfile: `itqan-assets.lock`](#5-the-lockfile-itqan-assetslock)
+5. [The lockfile: `quran-assets.lock`](#5-the-lockfile-quran-assetslock)
 6. [Worked resolution walkthrough](#6-worked-resolution-walkthrough)
 7. [Prereleases and "update available", in plain language](#7-prereleases-and-update-available-in-plain-language)
 8. [What this specification does not cover](#8-what-this-specification-does-not-cover)
@@ -36,11 +36,11 @@ Today, an application that uses an Itqan asset bundles it once and never updates
 no record of *which* assets an app depends on or *which* versions it expects, so there is
 nothing to check for updates against. Two files fix that.
 
-**`itqan-assets.yaml` — the manifest.** Human-authored, committed to your repository root.
+**`quran-assets.yaml` — the manifest.** Human-authored, committed to your repository root.
 It says *what you allow*: a list of assets and, for each, the range of versions acceptable to
 you. You edit this file by hand.
 
-**`itqan-assets.lock` — the lockfile.** Machine-generated, committed next to the manifest. It
+**`quran-assets.lock` — the lockfile.** Machine-generated, committed next to the manifest. It
 says *what was actually chosen*: the exact version each of those constraints resolved to the
 last time resolution ran. You never edit this file by hand; you edit the manifest and
 regenerate.
@@ -54,12 +54,19 @@ know from `pubspec.yaml`/`pubspec.lock` and `package.json`/`package-lock.json`.
 Both files live at the **root** of the consuming application's repository. V1 supports
 exactly one manifest per repository.
 
+> **Old file names.** The CLI was called itqan-cli (command `itqan`) before it became quran-pm
+> (command `quran`), and its files were `itqan-assets.yaml` and `itqan-assets.lock`. Those names
+> are still accepted: the CLI and Itqan Dependabot use `quran-assets.yaml` / `quran-assets.lock`
+> when either exists, and otherwise the `itqan-assets.*` pair. A repository keeps the names it
+> has: neither tool renames the files or adds the new pair next to the old one. New projects get
+> the new names.
+
 ---
 
-## 2. The manifest: `itqan-assets.yaml`
+## 2. The manifest: `quran-assets.yaml`
 
-The `itqan` command comes from [itqan-cli](https://github.com/Itqan-community/itqan-cli); see its README to install it.
-`itqan init` creates a starter manifest in the current folder, and `itqan browse` lets you search
+The `quran` command comes from [quran-pm](https://github.com/Itqan-community/itqan-cli); see its README to install it.
+`quran init` creates a starter manifest in the current folder, and `quran browse` lets you search
 the catalog and add assets to it. `init` asks the registry's catalog
 (`GET /packages/`) for a few installable assets — only open-access ones unless an API key is
 given — and writes an entry for each, with a comment listing the asset's available languages
@@ -71,7 +78,7 @@ example entries commented out, which installs nothing until they are filled in.
 ```yaml
 schema_version: 1
 
-# Where `itqan install` puts downloaded files, relative to this file.
+# Where `quran install` puts downloaded files, relative to this file.
 # Optional; defaults to "assets".
 assets_dir: "src/assets/quran"
 
@@ -199,34 +206,39 @@ later.
 ### Column comment block
 
 A translation or tafsir can have several text columns (say `question` and `answer`), and
-its CSV has one header per column. When an entry installs such an asset, `itqan add` (and
-`itqan browse`) writes a comment block directly above the entry describing the file, and
-`itqan install` and Itqan Dependabot keep it current when the resolved version's columns change
-(`itqan init`'s commented-out examples get none; the first install adds it):
+its CSV has one header per column. When an entry installs such an asset, `quran add` (and
+`quran browse`) writes a comment block directly above the entry describing the file, and
+`quran install` and Itqan Dependabot keep it current when the resolved version's columns change
+(`quran init`'s commented-out examples get none; the first install adds it):
 
 ```yaml
 assets:
-  # itqan:columns CSV, one row per ayah: surah, ayah, question, answer
-  # itqan:columns   question: Question / السؤال
-  # itqan:columns   answer: Answer / الجواب
+  # quran-pm:columns CSV, one row per ayah: surah, ayah, question, answer
+  # quran-pm:columns   question: Question / السؤال
+  # quran-pm:columns   answer: Answer / الجواب
   ayah-qa:
     version: "^1.2.0"
 ```
 
 The format is exact — the CLI and the backend must render it byte for byte the same:
 
-- Every line starts with the entry key's indentation, then `# itqan:columns`.
-- Line 1: `# itqan:columns CSV, one row per <template>: <header>` — `<template>` is `surah`,
+- **Marker.** `# quran-pm:columns`, except in a manifest named `itqan-assets.yaml`, which gets the
+  older `# itqan:columns` (teammates may still use itqan-cli, which only knows that one). Readers
+  recognise both markers. The examples below use the new marker.
+
+- Every line starts with the entry key's indentation, then `# quran-pm:columns`.
+- Line 1: `# quran-pm:columns CSV, one row per <template>: <header>` — `<template>` is `surah`,
   `ayah`, `word` or `page`; `<header>` is the CSV header joined by `", "`.
-- Then one line per column that has a label: `# itqan:columns   <key>: <label_en> / <label_ar>`
+- Then one line per column that has a label: `# quran-pm:columns   <key>: <label_en> / <label_ar>`
   (three spaces after the marker; only the labels that exist, joined by `" / "`).
 - Every value (template, header names, keys, labels) is written on one line: each run of
   whitespace, newlines included, becomes a single space.
 - The block's lines end like the manifest's other lines (CRLF or LF).
 - The block is written only for assets with more than one column; a single-column asset gets
   none (and loses an existing one).
-- Replacing it removes exactly the consecutive `# itqan:columns` lines directly above the
-  entry key. Other comments, including ones right above the block, are never touched.
+- Replacing it removes exactly the consecutive marker lines directly above the entry key,
+  with either marker (`# quran-pm:columns` or the older `# itqan:columns`), so a rewrite never
+  leaves both. Other comments, including ones right above the block, are never touched.
   Flow-style entries (`name: {version: ...}`) get no block.
 
 The comment is informational: the parser ignores it like any other comment. The catalog
@@ -449,7 +461,7 @@ one fails and **no lockfile is produced at all**. A partial lockfile is worse th
 looks valid, installs a subset, and the real failure surfaces later and somewhere else.
 
 A failed resolution must neither create nor replace the lockfile: any existing
-`itqan-assets.lock` is left byte-for-byte untouched, so the repository keeps whatever
+`quran-assets.lock` is left byte-for-byte untouched, so the repository keeps whatever
 reproducible state it already had.
 
 ### Failure modes
@@ -481,7 +493,7 @@ general YAML Profile Violation for wrong scalar types.
 
 ---
 
-## 5. The lockfile: `itqan-assets.lock`
+## 5. The lockfile: `quran-assets.lock`
 
 ```yaml
 lockfile_version: 1
@@ -661,7 +673,7 @@ change the constraint in the manifest and re-resolve.
 A `FRESH` install keeps the locked versions even when newer ones exist. To let the client say so,
 it sends each entry's manifest range as `constraint` next to the locked `version`, and the resolve
 response reports `latest_in_range` and `latest_version` (see PACKAGE_ARTIFACT.md §9.1). The client
-only reports them; it never installs them without a re-resolve (`itqan install --force`, or a
+only reports them; it never installs them without a re-resolve (`quran install --force`, or a
 manifest change).
 
 ### Published versions do not change underneath you
@@ -833,20 +845,20 @@ and it prevents a draft reaching production on the day someone does publish one.
 
 ### What "update available" means
 
-You have two pieces of information: the constraint you *declared* in `itqan-assets.yaml`, and
-the version you currently have *locked* in `itqan-assets.lock`. When new versions appear in
-the catalog, automated tooling (such as `itqan outdated` or the updater in #427) classifies
+You have two pieces of information: the constraint you *declared* in `quran-assets.yaml`, and
+the version you currently have *locked* in `quran-assets.lock`. When new versions appear in
+the catalog, automated tooling (such as `quran outdated` or the updater in #427) classifies
 the state into one of three discrete categories:
 
 1. **Up to date**: No visible candidate version has higher SemVer precedence than the
    currently locked version.
 2. **In-Range Update**: The **highest visible candidate** has higher SemVer precedence than the
    currently locked version and **satisfies** the existing manifest constraint. This can be
-   applied automatically by regenerating `itqan-assets.lock` alone, leaving `itqan-assets.yaml`
+   applied automatically by regenerating `quran-assets.lock` alone, leaving `quran-assets.yaml`
    untouched.
 3. **Out-of-Range Update**: The **highest visible candidate** has higher SemVer precedence than
    the currently locked version but **does not satisfy** the existing manifest constraint.
-   Applying this update requires a human decision to edit `itqan-assets.yaml` and broaden or
+   Applying this update requires a human decision to edit `quran-assets.yaml` and broaden or
    bump the constraint.
 
 If higher candidates exist in both categories, the highest visible candidate determines the
@@ -913,9 +925,9 @@ may fetch, never which version the constraint means.
 
 | Case | Declared manifest `version` | Locked `version` | New catalog version | Classification & Action |
 |---|---|---|---|---|
-| **Caret in-range** | `^1.2.0` (`>=1.2.0 <2.0.0`) | `1.2.3` | `1.3.0` | **In-Range Update to `1.3.0`**<br>Regenerate `itqan-assets.lock` only; `itqan-assets.yaml` is untouched. |
-| **Tilde out-of-range** | `~1.2.0` (`>=1.2.0 <1.3.0`) | `1.2.5` | `1.3.0` | **Out-of-Range Update to `1.3.0`**<br>Requires editing `itqan-assets.yaml` (e.g. to `~1.3.0` or `^1.2.0`) and updating the lockfile. |
-| **Exact pin out-of-range** | `1.2.3` (exact `1.2.3`) | `1.2.3` | `1.2.4` | **Out-of-Range Update to `1.2.4`**<br>Exact pins are always out-of-range for newer versions; requires editing `itqan-assets.yaml` to pin `1.2.4`. |
+| **Caret in-range** | `^1.2.0` (`>=1.2.0 <2.0.0`) | `1.2.3` | `1.3.0` | **In-Range Update to `1.3.0`**<br>Regenerate `quran-assets.lock` only; `quran-assets.yaml` is untouched. |
+| **Tilde out-of-range** | `~1.2.0` (`>=1.2.0 <1.3.0`) | `1.2.5` | `1.3.0` | **Out-of-Range Update to `1.3.0`**<br>Requires editing `quran-assets.yaml` (e.g. to `~1.3.0` or `^1.2.0`) and updating the lockfile. |
+| **Exact pin out-of-range** | `1.2.3` (exact `1.2.3`) | `1.2.3` | `1.2.4` | **Out-of-Range Update to `1.2.4`**<br>Exact pins are always out-of-range for newer versions; requires editing `quran-assets.yaml` to pin `1.2.4`. |
 | **Prerelease ignored** | `^1.0.0` (`>=1.0.0 <2.0.0`) | `1.4.0` | `2.0.0-beta.1`, `1.5.0-alpha.1` | **Up to date (No update reported)**<br>Prereleases are excluded by range constraints; no update action is taken. |
 
 This split is exactly what the updater (#427) acts on. An in-range update is a small,
@@ -932,7 +944,7 @@ deliberately says nothing about:
 | Concern | Owner |
 |---|---|
 | Registry HTTP API — endpoints, auth, payload shapes | [#417](https://github.com/Itqan-community/cms-backend/issues/417) |
-| `itqan install` — CLI behavior, unpacking, writing files to disk | [#422](https://github.com/Itqan-community/cms-backend/issues/422) |
+| `quran install` — CLI behavior, unpacking, writing files to disk | [#422](https://github.com/Itqan-community/cms-backend/issues/422) |
 | Archive packaging, checksums, artifact identity | [#425](https://github.com/Itqan-community/cms-backend/issues/425) / [`PACKAGE_ARTIFACT.md`](./PACKAGE_ARTIFACT.md) |
 | GitHub App discovery of repositories | [#426](https://github.com/Itqan-community/cms-backend/issues/426) |
 | Opening and refreshing update PRs | [#427](https://github.com/Itqan-community/cms-backend/issues/427) |
