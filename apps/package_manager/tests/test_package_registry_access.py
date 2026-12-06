@@ -311,4 +311,4 @@ class PackageRequestAccessTests(BaseTestCase):
 
         self.assertEqual(200, response.status_code, response.content)
         request = AssetAccessRequest.objects.get(asset=self.asset)
-        self.assertEqual("Requested with the itqan CLI.", request.developer_access_reason)
+        self.assertEqual("Requested with the quran-pm CLI.", request.developer_access_reason)

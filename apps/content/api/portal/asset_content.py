@@ -376,7 +376,7 @@ class RestoreIn(Schema):
 
 
 class SetPublishedIn(Schema):
-    # Required when going back to an earlier version; the itqan CLI shows it to
+    # Required when going back to an earlier version; the quran-pm CLI shows it to
     # projects still locked to a version rolled back past.
     reason: str = Field(default="", max_length=500)
 

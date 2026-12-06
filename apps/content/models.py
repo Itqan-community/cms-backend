@@ -296,7 +296,7 @@ class Asset(DeleteFilesOnDeleteMixin, BaseModel):
     )
     in_cli = models.BooleanField(
         default=True,
-        help_text="Distribution channel: published in the itqan CLI package registry.",
+        help_text="Distribution channel: published in the quran-pm CLI package registry.",
     )
     in_tenants = models.BooleanField(
         default=True,
@@ -740,7 +740,7 @@ class AssetVersion(DeleteFilesOnDeleteMixin, BaseModel):
         ),
     )
 
-    # Package manager (itqan CLI) availability; see PackageRegistryService.version_statuses.
+    # Package manager (quran-pm CLI) availability; see PackageRegistryService.version_statuses.
     first_published_at = models.DateTimeField(
         null=True,
         blank=True,
@@ -755,7 +755,7 @@ class AssetVersion(DeleteFilesOnDeleteMixin, BaseModel):
         default="",
         help_text=(
             "Why the publisher rolled back past this version (set when an older version is "
-            "published, cleared when this one is published again); shown by the itqan CLI."
+            "published, cleared when this one is published again); shown by the quran-pm CLI."
         ),
     )
     removed_at = models.DateTimeField(
@@ -817,7 +817,7 @@ class AssetVersion(DeleteFilesOnDeleteMixin, BaseModel):
     def publishing_rolls_back(self, published: "AssetVersion | None" = None) -> bool:
         """Whether publishing this version goes back to before ``published`` (by
         default its language's published version): a rollback, which needs a
-        reason that the itqan CLI shows to projects locked to a newer version."""
+        reason that the quran-pm CLI shows to projects locked to a newer version."""
         if published is None and self.asset_language_id:
             published = self.asset_language.published_version
         return published is not None and (self.created_at, self.pk) < (published.created_at, published.pk)
