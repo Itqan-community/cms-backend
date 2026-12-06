@@ -7,7 +7,7 @@ from apps.users.models import User
 
 
 class WatchedRepository(BaseModel):
-    """A repository whose owner explicitly opted in to Itqan asset updates.
+    """A repository whose owner explicitly opted in to Fanar Dependabot updates.
 
     One row per repository identity (``host`` + ``owner`` + ``repository_name``).
     Opt-out and suspension flip ``status``; rows are never deleted so the full
