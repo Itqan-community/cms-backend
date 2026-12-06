@@ -9,7 +9,7 @@ description: اجلب عدة تفاسير وترجمات وأصول نصية أ�
 يعيد `GET /ayahs/{ayah_key}/?assets=…` نص عدة أصول نصية (تفاسير وترجمات وأي أصل نصي آخر له وسم) لآية واحدة في طلب واحد.
 
 ```bash
-curl -H "X-API-Key: $ITQAN_API_KEY" \
+curl -H "X-API-Key: $FANAR_API_KEY" \
   "{{API_BASE}}/ayahs/2:255/?assets=tafsir-al-muyassar,saheeh-international"
 ```
 
