@@ -39,6 +39,7 @@ class TestUaFamily:
         ("user_agent", "expected"),
         [
             ("itqan-cli/0.4.0", "itqan-cli"),
+            ("quran-pm/0.10.0", "itqan-cli"),
             (DALVIK, "dalvik"),
             (IOS, "applecoremedia"),
             (JUST_AUDIO_ANDROID, "exoplayer"),
@@ -84,6 +85,7 @@ class TestPlatform:
             (IOS, TrafficPlatform.IOS),
             (CHROME, TrafficPlatform.WEB),
             ("itqan-cli/0.4.0", TrafficPlatform.DESKTOP),
+            ("quran-pm/0.10.0", TrafficPlatform.DESKTOP),
             ("curl/8.7.1", TrafficPlatform.SERVER),
             ("SomethingElse/1.0", TrafficPlatform.UNKNOWN),
         ],

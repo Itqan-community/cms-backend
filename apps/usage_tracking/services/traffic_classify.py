@@ -18,7 +18,9 @@ _BOT_RE = re.compile(
 
 # Checked in order; the first match names the family.
 _FAMILIES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("itqan-cli", re.compile(r"^itqan-cli/", re.IGNORECASE)),
+    # The CLI, under its old name (itqan-cli) and since 0.10.0 as quran-pm; one family keeps the
+    # usage reports continuous across the rename.
+    ("itqan-cli", re.compile(r"^(?:itqan-cli|quran-pm)/", re.IGNORECASE)),
     ("exoplayer", re.compile(r"ExoPlayer", re.IGNORECASE)),
     ("dalvik", re.compile(r"\bDalvik/")),
     ("just_audio", re.compile(r"just_audio", re.IGNORECASE)),
