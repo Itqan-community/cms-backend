@@ -1,6 +1,7 @@
 import contextvars
 import logging
 from typing import Any
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.http import HttpRequest
@@ -65,9 +66,11 @@ class NinjaUserPathRateThrottle(NinjaUserRateThrottle):
     """
     This Throttle will not throttle any request
     however it will only log and `error` to catch FE duplicate requests.
-    Only requests made from a web page (they carry ``Origin`` or ``Referer``) are
-    logged: a server calling the API, such as another site's Cloudflare Worker that
-    sends all its visitors' requests from one IP, is not a frontend bug.
+    Only requests made from one of our own web pages (their ``Origin`` or ``Referer``
+    is in ``CSRF_TRUSTED_ORIGINS``) are logged. A server calling the API, such as
+    another site's Cloudflare Worker that sends all its visitors' requests from one IP,
+    or another site's pages calling it from browsers (quran.tech, Sentry 139269755),
+    is not a bug in our frontend.
     """
 
     scope = "user"
@@ -89,13 +92,17 @@ class NinjaUserPathRateThrottle(NinjaUserRateThrottle):
 
     def throttle_failure(self) -> bool:
         request = _throttle_request_ctx.get()
-        if request is None or _is_from_web_page(request):
+        if request is None or _is_from_our_web_page(request):
             logger.error(f"UserPathRateThrottle error for {self.key}")
         return True
 
 
-def _is_from_web_page(request: HttpRequest) -> bool:
-    return bool(request.headers.get("origin") or request.headers.get("referer"))
+def _is_from_our_web_page(request: HttpRequest) -> bool:
+    page = request.headers.get("origin") or request.headers.get("referer")
+    if not page:
+        return False
+    parts = urlsplit(page)
+    return f"{parts.scheme}://{parts.netloc}" in settings.CSRF_TRUSTED_ORIGINS
 
 
 class _LoggingThrottleMixin:

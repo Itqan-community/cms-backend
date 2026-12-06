@@ -4,6 +4,7 @@ from our web app, never blocks."""
 from django.contrib.auth.models import AnonymousUser
 from django.core.cache import cache
 from django.http import HttpRequest
+from django.test import override_settings
 
 from apps.core.ninja_utils import throttle as throttle_module
 from apps.core.ninja_utils.throttle import NinjaUserPathRateThrottle
@@ -26,6 +27,7 @@ def _burst(request: HttpRequest) -> list[bool]:
     return [throttle.allow_request(request) for _ in range(2)]
 
 
+@override_settings(CSRF_TRUSTED_ORIGINS=["https://cms.itqan.dev", "https://staging.cms.itqan.dev"])
 class NinjaUserPathRateThrottleTest(BaseTestCase):
     def setUp(self):
         super().setUp()
@@ -57,6 +59,17 @@ class NinjaUserPathRateThrottleTest(BaseTestCase):
     def test_allow_request_where_server_side_client_repeats_request_should_allow_without_logging(self):
         # Arrange — a server (here another site's Cloudflare Worker) sends no Origin or Referer
         request = _make_request(HTTP_CF_WORKER="example.pages.dev", HTTP_USER_AGENT="Next.js Middleware")
+
+        # Act
+        with self.assertNoLogs(throttle_module.logger, level="ERROR"):
+            allowed = _burst(request)
+
+        # Assert
+        self.assertEqual([True, True], allowed)
+
+    def test_allow_request_where_another_sites_page_repeats_request_should_allow_without_logging(self):
+        # Arrange (another site's pages call the API from their visitors' browsers)
+        request = _make_request(HTTP_ORIGIN="https://quran.tech", HTTP_REFERER="https://quran.tech/")
 
         # Act
         with self.assertNoLogs(throttle_module.logger, level="ERROR"):
