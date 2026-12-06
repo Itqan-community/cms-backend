@@ -1,4 +1,4 @@
-# Itqan Dependabot — GitHub App Operations (#426)
+# Fanar Dependabot — GitHub App Operations (#426)
 
 How the updater authenticates to GitHub, how repositories opt in, and what
 it is (and is not) allowed to do. Implementation lives in
@@ -116,7 +116,7 @@ fields to work around this.
 ## 6. Maintainer GitHub App registration
 
 1. Create the App (organization settings → Developer settings → GitHub
-   Apps → New): name it recognizably (e.g. `Itqan Dependabot`), note the
+   Apps → New): name it recognizably (e.g. `Fanar Dependabot`), note the
    App ID → `GITHUB_APP_ID`.
 2. Permissions: Metadata **Read**, Contents **Read** — nothing else for
    #426. Do not enable Pull Requests yet.
