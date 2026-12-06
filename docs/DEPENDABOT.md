@@ -141,7 +141,15 @@ fields to work around this.
 - batching and fan-out over opted-in repositories
 - requesting Pull Requests write permission on the GitHub App
 
-## 8. Column notes in the manifest
+## 8. Bump PR branches
+
+Each manifest entry's bump PR lives on `fanar-dependabot/assets/<entry name>`, and the bot
+calls GitHub with the `fanar-dependabot` user agent. Before the Fanar rename the branches were
+`itqan-dependabot/assets/<entry name>`: an open PR on such a branch is still found (asked
+about only when no PR is open on the new branch) and updated on its own branch, so a repository
+never gets a second PR for the same entry. New PRs always use the new prefix.
+
+## 9. Column notes in the manifest
 
 A bump PR edits the pair discovery found: a repository on the old `itqan-assets.*` names gets
 its old files updated, never a new `quran-assets.*` pair. If both pairs exist, the new one wins.

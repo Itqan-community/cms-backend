@@ -165,7 +165,7 @@ def test_in_range_bump_updates_lockfile_only_and_opens_pr():
             return httpx.Response(201, json={"sha": "new_commit_sha"})
         # 8. Create or update ref
         if url.endswith("/git/refs"):
-            return httpx.Response(201, json={"ref": "refs/heads/itqan-dependabot/assets/quran-uthmani-hafs"})
+            return httpx.Response(201, json={"ref": "refs/heads/fanar-dependabot/assets/quran-uthmani-hafs"})
         # 9. List open PRs
         if "/pulls" in url and request.method == "GET":
             return httpx.Response(200, json=[])
@@ -206,6 +206,8 @@ def test_in_range_bump_updates_lockfile_only_and_opens_pr():
     assert result.pr is not None
     assert result.pr.number == 101
     assert "update quran-uthmani-hafs to 1.3.0" in result.pr.title
+    # No open PR on either prefix: the new PR uses the current one.
+    assert created_pr["head"] == "fanar-dependabot/assets/quran-uthmani-hafs"
 
     # Lockfile only was updated in git tree
     assert "quran-assets.lock" in committed_files["body"]
@@ -271,7 +273,7 @@ assets:
         if url.endswith("/git/commits"):
             return httpx.Response(201, json={"sha": "new_commit_sha"})
         if url.endswith("/git/refs"):
-            return httpx.Response(201, json={"ref": "refs/heads/itqan-dependabot/assets/quran-uthmani-hafs"})
+            return httpx.Response(201, json={"ref": "refs/heads/fanar-dependabot/assets/quran-uthmani-hafs"})
         if "/pulls" in url and request.method == "GET":
             return httpx.Response(200, json=[])
         if "/pulls" in url and request.method == "POST":
@@ -316,8 +318,16 @@ assets:
     assert "quran-assets.yaml" in committed_files["body"]
 
 
-def test_supersedes_existing_pr_instead_of_stacking_duplicates():
+@pytest.mark.parametrize(
+    "open_branch",
+    ["fanar-dependabot/assets/quran-uthmani-hafs", "itqan-dependabot/assets/quran-uthmani-hafs"],
+    ids=["current-prefix", "pre-rename-prefix"],
+)
+def test_supersedes_existing_pr_instead_of_stacking_duplicates(open_branch):
+    # A PR opened before the Fanar rename (old branch prefix) is updated in place, never duplicated.
     updated_pr = {}
+    patched_refs = []
+    pr_queries = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
@@ -360,10 +370,14 @@ def test_supersedes_existing_pr_instead_of_stacking_duplicates():
         if url.endswith("/git/refs"):
             # Ref already exists, returns 422
             return httpx.Response(422, json={"message": "Reference already exists"})
-        if "/git/refs/heads/itqan-dependabot/assets/quran-uthmani-hafs" in url and request.method == "PATCH":
-            return httpx.Response(200, json={"ref": "refs/heads/itqan-dependabot/assets/quran-uthmani-hafs"})
-        # List open PRs returns an existing PR #88!
+        if "/git/refs/heads/" in url and request.method == "PATCH":
+            patched_refs.append(url.split("/git/refs/heads/", 1)[1])
+            return httpx.Response(200, json={"ref": f"refs/heads/{patched_refs[-1]}"})
+        # List open PRs: GitHub filters by head, and only `open_branch` has PR #88.
         if "/pulls" in url and request.method == "GET":
+            pr_queries.append(request.url.params["head"])
+            if request.url.params["head"] != f"{OWNER}:{open_branch}":
+                return httpx.Response(200, json=[])
             return httpx.Response(
                 200,
                 json=[
@@ -371,7 +385,7 @@ def test_supersedes_existing_pr_instead_of_stacking_duplicates():
                         "number": 88,
                         "title": "chore: old pr",
                         "body": "old body",
-                        "head": {"ref": "itqan-dependabot/assets/quran-uthmani-hafs"},
+                        "head": {"ref": open_branch},
                         "base": {"ref": "main"},
                         "state": "open",
                         "html_url": "https://github.com/itqan-community/sample-app/pull/88",
@@ -390,7 +404,7 @@ def test_supersedes_existing_pr_instead_of_stacking_duplicates():
                     "number": 88,
                     "title": payload["title"],
                     "body": payload["body"],
-                    "head": {"ref": "itqan-dependabot/assets/quran-uthmani-hafs"},
+                    "head": {"ref": open_branch},
                     "base": {"ref": "main"},
                     "state": "open",
                     "html_url": "https://github.com/itqan-community/sample-app/pull/88",
@@ -413,6 +427,12 @@ def test_supersedes_existing_pr_instead_of_stacking_duplicates():
     assert result.pr.number == 88
     assert "update quran-uthmani-hafs to 1.3.0" in updated_pr["title"]
     assert "Bumps `quran-uthmani-hafs` from `1.2.3` to `1.3.0`" in updated_pr["body"]
+    assert patched_refs == [open_branch]
+    # The old prefix is only asked about when the current one has no open PR.
+    expected_queries = [f"{OWNER}:fanar-dependabot/assets/quran-uthmani-hafs"]
+    if open_branch.startswith("itqan-"):
+        expected_queries.append(f"{OWNER}:{open_branch}")
+    assert pr_queries == expected_queries
 
 
 def test_skips_when_repository_not_opted_in():
@@ -643,7 +663,7 @@ def test_process_repository_skips_when_newer_pr_already_open():
                         "number": 99,
                         "title": "chore(deps): bump quran-uthmani-hafs to 1.4.0",
                         "body": "Existing PR",
-                        "head": {"ref": "itqan-dependabot/assets/quran-uthmani-hafs"},
+                        "head": {"ref": "fanar-dependabot/assets/quran-uthmani-hafs"},
                         "base": {"ref": "main"},
                         "state": "open",
                         "html_url": "https://github.com/itqan-community/sample-app/pull/99",
@@ -703,7 +723,7 @@ def _columns_handler(manifest: str, lockfile: str, committed_files: dict, files:
         if url.endswith("/git/commits"):
             return httpx.Response(201, json={"sha": "new_commit_sha"})
         if url.endswith("/git/refs"):
-            return httpx.Response(201, json={"ref": f"refs/heads/itqan-dependabot/assets/{SLUG}"})
+            return httpx.Response(201, json={"ref": f"refs/heads/fanar-dependabot/assets/{SLUG}"})
         if "/pulls" in url and request.method == "GET":
             return httpx.Response(200, json=[])
         if "/pulls" in url and request.method == "POST":
