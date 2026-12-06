@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from typing import TYPE_CHECKING
 
 from django.core.files.base import ContentFile
@@ -65,6 +65,17 @@ class PackageRegistryRepository:
             )
             .first()
         )
+
+    def get_assets_by_slugs(self, slugs: Iterable[str]) -> dict[str, Asset]:
+        """`get_asset_by_slug` for many slugs in one query; a missing slug has no key."""
+        found: dict[str, Asset] = {}
+        for asset in (
+            Asset.objects.select_related("publisher")
+            .filter(slug__in=set(slugs), status=StatusChoice.READY, in_cli=True)
+            .order_by("id")
+        ):
+            found.setdefault(asset.slug, asset)
+        return found
 
     def list_installable_assets(
         self,
