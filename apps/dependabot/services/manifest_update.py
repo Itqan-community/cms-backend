@@ -1,7 +1,8 @@
 """Manifest and lockfile document update helpers for PR automation.
 
-Strictly preserves user formatting and comments in ``itqan-assets.yaml``,
-and generates deterministic, canonical lockfile bytes for ``itqan-assets.lock``
+Strictly preserves user formatting and comments in the manifest (``quran-assets.yaml``
+or ``itqan-assets.yaml``), and generates deterministic, canonical lockfile bytes for
+the lockfile (``quran-assets.lock`` or ``itqan-assets.lock``)
 per docs/ASSET_MANIFEST.md §2, §3, and §5.
 """
 
@@ -27,7 +28,7 @@ def update_manifest_content(
     *,
     columns_comment: Callable[[str], list[str]] | None = None,
 ) -> bytes:
-    """Update the version constraint for an asset in ``itqan-assets.yaml``.
+    """Update the version constraint for an asset in the manifest.
 
     Preserves comments, whitespace, and surrounding keys. When ``columns_comment``
     is given, it is called with the entry key's indentation and the

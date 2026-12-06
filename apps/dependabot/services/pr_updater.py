@@ -19,12 +19,7 @@ from apps.content.models import REVIEWED_CATEGORIES, AssetVersion
 from apps.content.services.asset_columns import version_structure
 from apps.core.ninja_utils.errors import ItqanError
 from apps.dependabot.models import WatchedRepository
-from apps.dependabot.services.github_client import (
-    LOCKFILE_PATH,
-    MANIFEST_PATH,
-    GitHubContentsClient,
-    PullRequestSummary,
-)
+from apps.dependabot.services.github_client import GitHubContentsClient, PullRequestSummary
 from apps.dependabot.services.github_token import load_github_app_config
 from apps.dependabot.services.manifest_discovery import ManifestDiscoveryService
 from apps.dependabot.services.manifest_parse import ManifestDocumentError, ParsedManifest
@@ -175,6 +170,8 @@ class PrUpdaterService:
         is_in_range = manifest_constraint is not None and constraint_satisfied(new_semver, manifest_constraint)
 
         structure = version_structure(asset_version) if asset_version.asset.category in REVIEWED_CATEGORIES else None
+        # Edit the pair the repository has (never add quran-assets.* next to itqan-assets.*).
+        manifest_path, lockfile_path = discovery.manifest_path, discovery.lockfile_path
         columns_comment = (lambda indent: render_columns_comment(structure, indent)) if structure is not None else None
         if is_in_range:
             new_lockfile_bytes = serialize_updated_lockfile(
@@ -183,7 +180,7 @@ class PrUpdaterService:
                 new_constraint=current_entry.constraint,
                 new_version=new_version_str,
             )
-            files = {LOCKFILE_PATH: new_lockfile_bytes}
+            files = {lockfile_path: new_lockfile_bytes}
             # A minor version may have added a column: refresh only the manifest's column
             # notes (nothing else changes). Single-column versions have none to refresh;
             # an unreadable or invalid manifest leaves the PR lockfile-only.
@@ -193,7 +190,7 @@ class PrUpdaterService:
                         owner=watched_repo.owner,
                         repository_name=watched_repo.repository_name,
                         installation_id=watched_repo.installation_id,
-                        path=MANIFEST_PATH,
+                        path=manifest_path,
                         ref=discovery.default_branch,
                     )
                 except ItqanError:
@@ -217,7 +214,7 @@ class PrUpdaterService:
                         )
                         refreshed = manifest_file.content
                     if refreshed != manifest_file.content:
-                        files[MANIFEST_PATH] = refreshed
+                        files[manifest_path] = refreshed
             title = f"chore(deps): update {entry_name} to {new_version_str}"
             update_type_desc = "In-Range (lockfile only)"
         else:
@@ -233,7 +230,7 @@ class PrUpdaterService:
                 owner=watched_repo.owner,
                 repository_name=watched_repo.repository_name,
                 installation_id=watched_repo.installation_id,
-                path=MANIFEST_PATH,
+                path=manifest_path,
                 ref=discovery.default_branch,
             )
             if manifest_file.content is None:
@@ -255,7 +252,7 @@ class PrUpdaterService:
                 new_constraint=new_constraint,
                 new_version=new_version_str,
             )
-            files = {MANIFEST_PATH: new_manifest_bytes, LOCKFILE_PATH: new_lockfile_bytes}
+            files = {manifest_path: new_manifest_bytes, lockfile_path: new_lockfile_bytes}
             title = f"chore(deps): bump {entry_name} from {current_entry.version} to {new_version_str}"
             update_type_desc = "Out-of-Range (manifest & lockfile)"
 

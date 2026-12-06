@@ -60,14 +60,14 @@ class WatchedRepository(BaseModel):
         max_length=64,
         null=True,
         blank=True,
-        help_text="Blob SHA of itqan-assets.yaml last seen by discovery (null = absent or never scanned)",
+        help_text="Blob SHA of the manifest (quran-assets.yaml, or legacy itqan-assets.yaml) last seen by discovery (null = absent or never scanned)",
     )
 
     last_lockfile_sha = models.CharField(
         max_length=64,
         null=True,
         blank=True,
-        help_text="Blob SHA of itqan-assets.lock last seen by discovery (null = absent or never scanned)",
+        help_text="Blob SHA of the lockfile (quran-assets.lock, or legacy itqan-assets.lock) last seen by discovery (null = absent or never scanned)",
     )
 
     last_checked_at = models.DateTimeField(
