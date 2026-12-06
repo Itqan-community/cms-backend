@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 import re
@@ -355,6 +356,14 @@ class ResolvedPackage:
     latest_in_range: str | None = None
 
 
+def asset_not_found(slug: str) -> ItqanError:
+    return ItqanError(
+        error_name="asset_not_found",
+        message=_("Asset with slug {slug} not found.").format(slug=slug),
+        status_code=404,
+    )
+
+
 class PackageRegistryService:
     def __init__(self, repo: PackageRegistryRepository | None = None) -> None:
         self.repo = repo or PackageRegistryRepository()
@@ -363,12 +372,13 @@ class PackageRegistryService:
         """Look up an Asset by slug. Raises 404 if not found or tenant-restricted."""
         asset = self.repo.get_asset_by_slug(slug)
         if asset is None:
-            raise ItqanError(
-                error_name="asset_not_found",
-                message=_("Asset with slug {slug} not found.").format(slug=slug),
-                status_code=404,
-            )
+            raise asset_not_found(slug)
         return asset
+
+    def find_assets(self, slugs: Iterable[str]) -> dict[str, Asset]:
+        """`find_asset` for many slugs in one query. A missing slug has no key: the caller
+        raises `asset_not_found(slug)` when it reaches it, keeping its own error order."""
+        return self.repo.get_assets_by_slugs(slugs)
 
     def resolve_single(
         self,
