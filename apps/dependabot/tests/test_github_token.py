@@ -137,7 +137,7 @@ def test_exchange_where_called_sends_correct_endpoint_and_headers(rsa_keypair):
     assert seen["body"] == "{}"
     assert seen["headers"]["accept"] == GITHUB_ACCEPT_HEADER
     assert seen["headers"]["x-github-api-version"] == GITHUB_API_VERSION
-    assert "itqan" in seen["headers"]["user-agent"].lower()
+    assert "fanar" in seen["headers"]["user-agent"].lower()
     assert seen["headers"]["user-agent"] == GITHUB_USER_AGENT
 
     authorization = seen["headers"]["authorization"]
