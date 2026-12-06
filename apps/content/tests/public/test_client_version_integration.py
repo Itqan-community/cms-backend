@@ -55,3 +55,15 @@ class ClientVersionIntegrationTest(BaseTestCase):
 
         self.assertEqual(404, response.status_code, response.content)
         self.assertIn("X-Client-Version", response[WARNING_HEADER])
+
+    def test_recitations_list_where_client_version_is_malformed_should_send_new_and_deprecated_warning(self):
+        response = self.client.get("/recitations/", headers={"X-Client-Version": "not a version"})
+
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(response["X-Fanar-Warning"], response["X-Itqan-Warning"])
+
+    def test_cors_response_where_browser_origin_should_expose_new_and_deprecated_headers(self):
+        response = self.client.get("/recitations/", headers={"Origin": "https://example.com"})
+
+        exposed = {name.strip() for name in response["Access-Control-Expose-Headers"].split(",")}
+        self.assertLessEqual({"X-Fanar-Warning", "X-Itqan-Warning", "X-Fanar-App", "X-Itqan-App"}, exposed)

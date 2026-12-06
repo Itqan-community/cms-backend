@@ -5,7 +5,7 @@ Lists change rarely and are read often, so browsers and Cloudflare may keep them
 empty 304 once that minute is over and nothing changed.
 
 It sits outside AppTaggingMiddleware: that middleware tags storage URLs per app and adds
-`X-Itqan-App`, so the ETag here hashes the body the client really gets, and an API-key response
+`X-Fanar-App` / `X-Itqan-App`, so the ETag here hashes the body the client really gets, and an API-key response
 stays private so no shared cache hands one app's tagged links to another.
 """
 
@@ -17,7 +17,7 @@ import re
 from django.http import HttpRequest, HttpResponse
 from django.utils.cache import get_conditional_response, patch_vary_headers, set_response_etag
 
-from apps.usage_tracking.middlewares.app_tagging import APP_HEADER
+from apps.usage_tracking.middlewares.app_tagging import APP_HEADER, APP_HEADERS
 
 PUBLIC_LIST_MAX_AGE = 60
 
@@ -55,6 +55,8 @@ class PublicListCacheMiddleware:
         set_response_etag(response)
         conditional = get_conditional_response(request, etag=response["ETag"], response=response)
         # A 304 is a fresh response; keep the app header Logpush attributes the call by.
-        if conditional is not response and response.has_header(APP_HEADER):
-            conditional[APP_HEADER] = response[APP_HEADER]
+        if conditional is not response:
+            for header in APP_HEADERS:
+                if response.has_header(header):
+                    conditional[header] = response[header]
         return conditional
