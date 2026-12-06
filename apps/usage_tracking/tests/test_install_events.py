@@ -53,10 +53,16 @@ class TestRecordInstallsUpdates(BaseTestCase):
         self.v2 = baker.make(AssetVersion, asset=self.asset, asset_language=self.arabic)
         self.en_v1 = baker.make(AssetVersion, asset=self.asset, asset_language=self.english)
 
-    def _resolve(self, version: AssetVersion, install_id: str = "u-1", command: str = "install") -> None:
-        headers = {"HTTP_USER_AGENT": "itqan-cli/0.5.0", "HTTP_X_ITQAN_COMMAND": command}
+    def _resolve(
+        self, version: AssetVersion, install_id: str = "u-1", command: str = "install", cli: str = "itqan"
+    ) -> None:
+        # itqan-cli sends X-Itqan-*; quran-pm (the renamed CLI) sends X-Quran-Pm-*.
+        user_agent, prefix = (
+            ("quran-pm/1.0.0", "HTTP_X_QURAN_PM") if cli == "quran-pm" else ("itqan-cli/0.5.0", "HTTP_X_ITQAN")
+        )
+        headers = {"HTTP_USER_AGENT": user_agent, f"{prefix}_COMMAND": command}
         if install_id:
-            headers["HTTP_X_ITQAN_INSTALL_ID"] = install_id
+            headers[f"{prefix}_INSTALL_ID"] = install_id
         request = RequestFactory().get("/packages/resolve/manifest/", **headers)
         request.auth = None
         result = SimpleNamespace(asset=self.asset, asset_version=version, asset_language=version.asset_language)
@@ -135,6 +141,56 @@ class TestRecordInstallsUpdates(BaseTestCase):
 
         # Assert
         assert self._kinds() == [TrafficKind.CLI_INSTALL]
+
+    def test_record_installs_where_quran_pm_headers_should_store_update(self):
+        # Arrange
+        self._resolve(self.v1, cli="quran-pm")
+
+        # Act
+        self._resolve(self.v2, cli="quran-pm")
+
+        # Assert
+        assert self._kinds() == [TrafficKind.CLI_INSTALL, TrafficKind.CLI_UPDATE]
+
+    def test_record_installs_where_cli_upgraded_to_quran_pm_should_keep_installation(self):
+        # Arrange
+        self._resolve(self.v1, cli="itqan")
+
+        # Act
+        self._resolve(self.v2, cli="quran-pm")
+
+        # Assert
+        assert self._kinds() == [TrafficKind.CLI_INSTALL, TrafficKind.CLI_UPDATE]
+
+    def test_record_installs_where_quran_pm_outdated_command_should_store_nothing(self):
+        # Arrange
+        self._resolve(self.v1, cli="quran-pm")
+
+        # Act
+        self._resolve(self.v2, command="outdated", cli="quran-pm")
+
+        # Assert
+        assert self._kinds() == [TrafficKind.CLI_INSTALL]
+
+    def test_record_installs_where_both_header_names_should_prefer_quran_pm(self):
+        # Arrange
+        self._resolve(self.v1, install_id="u-new", cli="quran-pm")
+        request = RequestFactory().get(
+            "/packages/resolve/manifest/",
+            HTTP_USER_AGENT="quran-pm/1.0.0",
+            HTTP_X_QURAN_PM_INSTALL_ID="u-new",
+            HTTP_X_ITQAN_INSTALL_ID="u-old",
+            HTTP_X_QURAN_PM_COMMAND="install",
+            HTTP_X_ITQAN_COMMAND="outdated",
+        )
+        request.auth = None
+        result = SimpleNamespace(asset=self.asset, asset_version=self.v2, asset_language=self.arabic)
+
+        # Act
+        record_installs(request, [result])
+
+        # Assert
+        assert self._kinds() == [TrafficKind.CLI_INSTALL, TrafficKind.CLI_UPDATE]
 
     def test_record_installs_where_many_packages_should_use_constant_queries(self):
         # Arrange

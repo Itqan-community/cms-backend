@@ -128,6 +128,20 @@ class TestParseLine:
         # Assert
         assert parsed.install_id_raw == "0b1c"
 
+    def test_parse_line_where_quran_pm_install_header_present_should_keep_raw_install_id(self):
+        # Act
+        parsed = parse_line(_line(RequestHeaders={"x-quran-pm-install-id": "9f2e"}))
+
+        # Assert
+        assert parsed.install_id_raw == "9f2e"
+
+    def test_parse_line_where_both_install_headers_present_should_prefer_quran_pm(self):
+        # Act
+        parsed = parse_line(_line(RequestHeaders={"x-quran-pm-install-id": "new", "x-itqan-install-id": "old"}))
+
+        # Assert
+        assert parsed.install_id_raw == "new"
+
 
 class TestParseLines:
     def test_parse_lines_where_mixed_lines_should_count_skipped(self):

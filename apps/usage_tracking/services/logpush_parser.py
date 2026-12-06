@@ -184,7 +184,8 @@ def parse_line(line: bytes | str) -> ParsedRequest | None:
             client_name=_text(headers.get("x-client-name"), 64),
             client_version=_text(headers.get("x-client-version"), 32),
             external_user_id=_text(headers.get("x-external-user-id"), 64),
-            install_id_raw=_text(headers.get("x-itqan-install-id"), 64),
+            # quran-pm sends X-Quran-Pm-Install-Id; itqan-cli releases before the rename X-Itqan-Install-Id.
+            install_id_raw=_text(headers.get("x-quran-pm-install-id") or headers.get("x-itqan-install-id"), 64),
             asset_slugs=_ayah_text_slugs(params) if endpoint == AYAH_TEXT_ENDPOINT else (),
         )
     except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
