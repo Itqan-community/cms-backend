@@ -137,6 +137,13 @@ class AssetRecitationAudioTracksDirectUploadService:
         surah_number = extract_surah_number_from_mp3_filename(filename)
         resolved_quality_id = self._resolve_quality_id(asset_id, quality_id)
 
+        # Refuse before any bytes are written: the key is fixed per surah, so an upload for a
+        # surah that already has a track would overwrite that track's file in R2.
+        if RecitationTrackRepository().track_exists(
+            asset_id=asset_id, quality_id=resolved_quality_id, surah_number=surah_number
+        ):
+            raise _duplicate_track_error(surah_number, resolved_quality_id)
+
         key = self._build_key(asset_id, resolved_quality_id, surah_number)  # DB/storage name (no "media/" prefix)
         r2_key = self._to_r2_key(key)  # R2 object key with "media/" prefix
 
@@ -246,18 +253,18 @@ class AssetRecitationAudioTracksDirectUploadService:
                     upload_finished_at=timezone.now(),
                 )
         except IntegrityError as exc:
-            try:
-                s3.delete_object(Bucket=settings.CLOUDFLARE_R2_BUCKET, Key=r2_key)
-            except Exception as e:
-                logger.warning(f"Failed to delete orphaned object in R2 {r2_key}: {e}")
+            # Another upload for this surah won. The key is fixed per surah, so the object is
+            # usually the winning track's own file: deleting it would leave that track with no
+            # audio (27 production tracks, Sentry 165371156). Delete only a true orphan.
+            if repo.audio_file_in_use(key):
+                logger.warning(f"Duplicate track upload kept the existing track's object [key={key}]")
+            else:
+                try:
+                    s3.delete_object(Bucket=settings.CLOUDFLARE_R2_BUCKET, Key=r2_key)
+                except Exception as e:
+                    logger.warning(f"Failed to delete orphaned object in R2 {r2_key}: {e}")
 
-            raise ItqanError(
-                error_name="duplicate_track",
-                message=_("A track for surah {surah_number} already exists in quality {quality_id}.").format(
-                    surah_number=surah_number, quality_id=resolved_quality_id
-                ),
-                status_code=409,
-            ) from exc
+            raise _duplicate_track_error(surah_number, resolved_quality_id) from exc
 
         # robust: a worker-side failure (or, with eager Celery in development, a missing
         # ffmpeg) must never fail an upload that has already been stored.
@@ -339,3 +346,13 @@ class AssetRecitationAudioTracksDirectUploadService:
             "abortedUploads": aborted_count,
             "cutoffTime": cutoff_time.isoformat(),
         }
+
+
+def _duplicate_track_error(surah_number: int, quality_id: int) -> ItqanError:
+    return ItqanError(
+        error_name="duplicate_track",
+        message=_("A track for surah {surah_number} already exists in quality {quality_id}.").format(
+            surah_number=surah_number, quality_id=quality_id
+        ),
+        status_code=409,
+    )
