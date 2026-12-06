@@ -85,7 +85,7 @@ class DependabotTasksTest(TestCase):
 
     def _settings(self, **overrides):
         values = {
-            "ENABLE_ITQAN_DEPENDABOT": True,
+            "ENABLE_FANAR_DEPENDABOT": True,
             "GITHUB_APP_ID": 123,
             "GITHUB_APP_PRIVATE_KEY": "fake_pem",
         }
@@ -107,7 +107,7 @@ class DependabotTasksTest(TestCase):
                 assert self.repo_opted_out.id not in called_repo_ids
 
     def test_dispatch_skips_when_dependabot_disabled(self):
-        with self._settings(ENABLE_ITQAN_DEPENDABOT=False):
+        with self._settings(ENABLE_FANAR_DEPENDABOT=False):
             with patch("apps.dependabot.tasks.process_repository_dependabot_update.apply_async") as mock_apply:
                 res = dispatch_dependabot_updates_for_version(self.published_version.id)
                 assert res["status"] == "skipped"
