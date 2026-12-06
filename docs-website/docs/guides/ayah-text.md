@@ -21,7 +21,7 @@ curl -H "X-API-Key: $ITQAN_API_KEY" \
 | `assets` | query | **Required.** Slugs of the text assets to return, comma-separated (`?assets=a,b`) and/or repeated (`?assets=a&assets=b`). At most 20. Only these assets are returned, in this order; a repeated slug is returned once. |
 | `to` | query | Optional last ayah number of a range in the same surah, e.g. `/ayahs/2:1/?assets=…&to=5` for 2:1–2:5. At most 50 ayahs. |
 
-Asset slugs are the package names shown in the asset library and by `quran browse`.
+Asset slugs are the package names shown in the asset library and by `quran-pm browse`.
 
 ## Response
 

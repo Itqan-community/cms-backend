@@ -1,6 +1,6 @@
 """Human-friendly asset slugs: a fixed template per category, words chosen by AI.
 
-The slug is the quran-pm CLI identifier (``quran add <slug>``) and is used in file
+The slug is the quran-pm CLI identifier (``quran-pm add <slug>``) and is used in file
 names, so it is set once when the asset is created and never regenerated.
 
 Templates:

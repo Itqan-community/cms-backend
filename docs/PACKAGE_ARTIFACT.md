@@ -9,7 +9,7 @@ This document defines the physical packaging, internal structure, checksum integ
 It serves as the formal contract between:
 - The **Content CMS** (`apps/content`): where versioned asset entities and entries are authored and published.
 - The **Package Registry API** (`apps/package_manager/api/public` / [#417](https://github.com/Itqan-community/cms-backend/issues/417)): which serves download references and integrity metadata for resolved artifacts.
-- The **CLI Installer** (the `quran` command, maintained in [quran-pm](https://github.com/Itqan-community/itqan-cli) / [#422](https://github.com/Itqan-community/cms-backend/issues/422)): which downloads, verifies, and unpacks artifacts into a consumer project's `assets/` directory. It was called itqan-cli (command `itqan`) before; its old `itqan-assets.yaml` / `itqan-assets.lock` files, `itqan-cli/` user agent and `X-Itqan-Install-Id` / `X-Itqan-Command` headers are still accepted.
+- The **CLI Installer** (the `quran-pm` command, alias `quran`, maintained in [quran-pm](https://github.com/Itqan-community/itqan-cli) / [#422](https://github.com/Itqan-community/cms-backend/issues/422)): which downloads, verifies, and unpacks artifacts into a consumer project's `assets/` directory. It was called itqan-cli (command `itqan`) before; its old `itqan-assets.yaml` / `itqan-assets.lock` files, `itqan-cli/` user agent and `X-Itqan-Install-Id` / `X-Itqan-Command` headers are still accepted.
 - The **Asset Manifest & Lockfile** ([`docs/ASSET_MANIFEST.md`](./ASSET_MANIFEST.md)): which pins resolved versions and coordinates ecosystem dependency resolution.
 
 ---
@@ -201,7 +201,7 @@ data/
 
 ## 5. Client Installation Layout under `assets/`
 
-When a developer runs `quran install` via the CLI, the package is verified and unpacked into the project's local directory structure.
+When a developer runs `quran-pm install` via the CLI, the package is verified and unpacked into the project's local directory structure.
 
 Each **manifest entry** installs into its own folder named after the entry's key (`<entry-name>`, which is the asset slug unless the entry sets `asset`). Two languages of one asset are two entries, so they install side by side — e.g. `assets/tafsir-jalalayn/` and `assets/tafsir-jalalayn-en/` (see [`ASSET_MANIFEST.md`](./ASSET_MANIFEST.md) §2, Languages).
 
@@ -264,9 +264,9 @@ sha256:4a355938f22691d4e32537299214ad5f413044b604b49e45d5676019a0a2ad9f
 1. **Archive Level (Transport Integrity)**:
    The SHA-256 digest of the raw `.tar.gz` file. The Registry API serves this value, and the installer verifies it during streaming before unpacking.
 2. **File Level (Content Integrity)**:
-   Inside `quran-package.json`, every individual file under `data/` has its individual SHA-256 recorded in the `files` array. If local files are suspected of corruption, `quran verify` can audit files in place.
+   Inside `quran-package.json`, every individual file under `data/` has its individual SHA-256 recorded in the `files` array. If local files are suspected of corruption, `quran-pm verify` can audit files in place.
 
-### 6.3. Idempotency Flow for `quran install`
+### 6.3. Idempotency Flow for `quran-pm install`
 The installer enforces strict idempotency to prevent redundant network downloads and disk writes:
 
 ```mermaid
@@ -407,13 +407,13 @@ Each result lists the asset's installable languages, source first, with the newe
 }
 ```
 
-`quran init` reads it to write a starter manifest; `quran browse` reads it to search the catalog and add entries to a manifest.
+`quran-pm init` reads it to write a starter manifest; `quran-pm browse` reads it to search the catalog and add entries to a manifest.
 
 ### 9.1b. API key check (`GET /packages/me/`)
-Returns the owner of the API key sent in `X-API-Key` (`{"name": "…", "email": "…"}`), or `401 authentication_required` when the key is missing, unknown or revoked. `quran login` calls it to check a key before saving it.
+Returns the owner of the API key sent in `X-API-Key` (`{"name": "…", "email": "…"}`), or `401 authentication_required` when the key is missing, unknown or revoked. `quran-pm login` calls it to check a key before saving it.
 
 ### 9.1c. Request access (`POST /packages/{slug}/request-access/`)
-Asks the publisher for access to a gated asset, with the caller's API key. Body: `{"intended_use": "commercial" | "non-commercial", "purpose": "…"}` (`purpose` is optional). It uses the same service and rules as the gallery's request-access endpoint, so a pending or approved request is returned as it is (`created: false`) rather than duplicated, a rejected request can be requested again, and publishers with auto-accept on approve it at once. Response: `{"slug", "request_id", "status", "created", "access_request_url"}`. Errors: `401 authentication_required` (no or bad key), `404 asset_not_found` (unknown slug, or not on the CLI channel), `409 access_not_required` (open asset). `quran request-access` calls it.
+Asks the publisher for access to a gated asset, with the caller's API key. Body: `{"intended_use": "commercial" | "non-commercial", "purpose": "…"}` (`purpose` is optional). It uses the same service and rules as the gallery's request-access endpoint, so a pending or approved request is returned as it is (`created: false`) rather than duplicated, a rejected request can be requested again, and publishers with auto-accept on approve it at once. Response: `{"slug", "request_id", "status", "created", "access_request_url"}`. Errors: `401 authentication_required` (no or bad key), `404 asset_not_found` (unknown slug, or not on the CLI channel), `409 access_not_required` (open asset). `quran-pm request-access` calls it.
 
 ### 9.2. Evolution of `quran-assets.lock` (Lockfile V2 Path)
 In `docs/ASSET_MANIFEST.md` §5, `quran-assets.lock` was defined with `lockfile_version: 1` without checksums because artifact identity was deferred to this specification.
