@@ -36,7 +36,7 @@ curl https://cms.itqan.dev/recitations/ \
 const client = axios.create({
   baseURL: 'https://cms.itqan.dev',
   headers: {
-    'X-API-Key': process.env.ITQAN_API_KEY,
+    'X-API-Key': process.env.FANAR_API_KEY,
     'X-Client-Name': 'quran-companion',
     'X-Client-Version': APP_VERSION,
   },
@@ -46,7 +46,7 @@ const client = axios.create({
 ```python
 session = requests.Session()
 session.headers.update({
-    "X-API-Key": os.environ["ITQAN_API_KEY"],
+    "X-API-Key": os.environ["FANAR_API_KEY"],
     "X-Client-Name": "quran-companion",
     "X-Client-Version": __version__,
 })
