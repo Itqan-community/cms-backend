@@ -1,7 +1,7 @@
 """Records one CLI install or update traffic event per package a client resolves (Django side).
 
-An update is a resolve of another version than the one this installation (`X-Itqan-Install-Id`)
-last got for the same asset and language. Everything else is an install: first installs, repeats
+An update is a resolve of another version than the one this installation (`X-Quran-Pm-Install-Id`,
+or the older `X-Itqan-Install-Id` that itqan-cli sent) last got for the same asset and language. Everything else is an install: first installs, repeats
 of the same version, and clients that send no install id. Only events still kept count as "before"
 (`USAGE_EVENT_RETENTION_MONTHS`), so an update after a longer gap counts as an install.
 """
@@ -20,8 +20,13 @@ from apps.usage_tracking.services.traffic_identity import install_id_for, listen
 from apps.usage_tracking.services.usage_apps import app_for_key
 from apps.users.models import APIKey
 
-# Resolves made only to check for newer versions (`itqan outdated`) are not installs.
+# Resolves made only to check for newer versions (`quran outdated`) are not installs.
 _NON_INSTALL_COMMANDS = frozenset({"outdated"})
+
+
+def _cli_header(request, name: str) -> str:
+    """`X-Quran-Pm-<name>` from quran-pm, else `X-Itqan-<name>` from itqan-cli releases before the rename."""
+    return request.headers.get(f"X-Quran-Pm-{name}") or request.headers.get(f"X-Itqan-{name}", "")
 
 
 def _last_versions(install_id: str, asset_ids: set[int]) -> dict[tuple[int, str], int | None]:
@@ -38,11 +43,11 @@ def _last_versions(install_id: str, asset_ids: set[int]) -> dict[tuple[int, str]
 
 
 def record_installs(request, results: Iterable) -> int:
-    if request.headers.get("X-Itqan-Command", "").strip().lower() in _NON_INSTALL_COMMANDS:
+    if _cli_header(request, "Command").strip().lower() in _NON_INSTALL_COMMANDS:
         return 0
     user_agent = request.headers.get("User-Agent", "")[:1024]
     family = ua_family(user_agent)
-    raw_install = request.headers.get("X-Itqan-Install-Id", "")[:64]
+    raw_install = _cli_header(request, "Install-Id")[:64]
     api_key = getattr(request, "auth", None)
     app_id = app_for_key(api_key).id if isinstance(api_key, APIKey) else None
     ip = client_ip(request) or ""
