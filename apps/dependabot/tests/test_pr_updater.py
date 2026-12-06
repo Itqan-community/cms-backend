@@ -765,14 +765,14 @@ def test_out_of_range_bump_where_tafsir_has_two_columns_should_write_columns_blo
 
     committed = _run_tafsir_bump(manifest, lockfile, _qa_structure("question", "answer"))
 
-    assert "itqan:columns CSV, one row per ayah: surah, ayah, question, answer" in committed["body"]
+    assert "quran-pm:columns CSV, one row per ayah: surah, ayah, question, answer" in committed["body"]
 
 
 def test_in_range_bump_where_minor_added_a_column_should_also_commit_manifest_block():
     committed = _run_tafsir_bump(SAMPLE_MANIFEST, SAMPLE_LOCKFILE, _qa_structure("question", "answer"))
 
     assert "quran-assets.yaml" in committed["body"]
-    assert "itqan:columns CSV, one row per ayah: surah, ayah, question, answer" in committed["body"]
+    assert "quran-pm:columns CSV, one row per ayah: surah, ayah, question, answer" in committed["body"]
 
 
 def test_in_range_bump_where_columns_unchanged_should_stay_lockfile_only():
@@ -800,7 +800,7 @@ def test_in_range_bump_where_version_unquoted_and_column_added_should_keep_versi
     tree = json.loads(committed["body"])["tree"]
     manifest = next(item["content"] for item in tree if item["path"] == "quran-assets.yaml")
     assert "    version: ^1.2.0\n" in manifest
-    assert "itqan:columns CSV, one row per ayah" in manifest
+    assert "quran-pm:columns CSV, one row per ayah" in manifest
 
 
 def test_in_range_bump_where_manifest_invalid_should_fall_back_to_lockfile_only():
@@ -876,7 +876,7 @@ def test_in_range_bump_where_repo_uses_itqan_assets_should_update_the_old_lockfi
     assert _committed_paths(committed) == [LEGACY_LOCKFILE_PATH]
 
 
-def test_out_of_range_bump_where_repo_uses_itqan_assets_should_keep_old_names():
+def test_out_of_range_bump_where_repo_uses_itqan_assets_should_keep_old_names_and_marker():
     # Arrange
     files = {LEGACY_MANIFEST_PATH: TWO_COLUMN_MANIFEST, LEGACY_LOCKFILE_PATH: TWO_COLUMN_LOCKFILE}
 
@@ -885,7 +885,9 @@ def test_out_of_range_bump_where_repo_uses_itqan_assets_should_keep_old_names():
 
     # Assert
     assert _committed_paths(committed) == [LEGACY_LOCKFILE_PATH, LEGACY_MANIFEST_PATH]
-    assert "  # itqan:columns CSV, one row per ayah" in _committed_content(committed, LEGACY_MANIFEST_PATH)
+    manifest = _committed_content(committed, LEGACY_MANIFEST_PATH)
+    assert "  # itqan:columns CSV, one row per ayah: surah, ayah, question, answer\n" in manifest
+    assert "quran-pm:columns" not in manifest
 
 
 def test_out_of_range_bump_where_repo_has_both_pairs_should_update_quran_assets():
@@ -902,6 +904,24 @@ def test_out_of_range_bump_where_repo_has_both_pairs_should_update_quran_assets(
 
     # Assert
     assert _committed_paths(committed) == [LOCKFILE_PATH, MANIFEST_PATH]
+    assert "  # quran-pm:columns CSV, one row per ayah" in _committed_content(committed, MANIFEST_PATH)
+
+
+def test_in_range_bump_where_quran_assets_has_old_marker_block_should_rewrite_it_with_new_marker():
+    # Arrange
+    manifest = (
+        f"schema_version: 1\n\nassets:\n"
+        f"  # itqan:columns CSV, one row per ayah: surah, ayah, question\n"
+        f'  {SLUG}:\n    version: "^1.2.0"\n'
+    )
+
+    # Act
+    committed = _run_tafsir_bump(manifest, SAMPLE_LOCKFILE, _qa_structure("question", "answer"))
+
+    # Assert
+    written = _committed_content(committed, MANIFEST_PATH)
+    assert "  # quran-pm:columns CSV, one row per ayah: surah, ayah, question, answer\n" in written
+    assert "itqan:columns" not in written
 
 
 def test_discover_where_only_itqan_assets_exist_should_return_old_pair():
