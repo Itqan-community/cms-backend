@@ -27,7 +27,7 @@ Usage::
     uv run scripts/mukhtasar_xlsx.py --template mokht7_0.xlsx --out mukhtasar.xlsx --languages ar,en,ja
 
 ``--assets-dir`` reuses files already downloaded with the quran-pm CLI instead of downloading them
-(one folder per language, each holding the ``assets/`` folder ``quran add`` makes).
+(one folder per language, each holding the ``assets/`` folder ``quran-pm add`` makes).
 """
 
 from __future__ import annotations
@@ -231,13 +231,13 @@ def header_for(languages: list[str]) -> list[str]:
 
 
 def _cli() -> list[str]:
-    """The quran-pm command: `quran`, else `itqan` (its name before the rename, which the
-    itqan-cli dependency still installs)."""
-    for name in ("quran", "itqan"):
+    """The quran-pm command: `quran-pm`, else its alias `quran`, else `itqan` (its name before
+    the rename, which the itqan-cli dependency still installs)."""
+    for name in ("quran-pm", "quran", "itqan"):
         found = shutil.which(name) or (Path(sys.executable).with_name(name))
         if Path(found).exists():
             return [str(found)]
-    return ["quran"]
+    return ["quran-pm"]
 
 
 def download(languages: list[str], workdir: Path, registry_url: str | None) -> None:
