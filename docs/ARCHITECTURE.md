@@ -1266,6 +1266,6 @@ have no peaks (`--all` recomputes every track, `--track <id>` one track).
 - [Authentication Guide](./AUTHENTICATION.md) — Complete OAuth flows and security practices
 - [Audit History Guide](./audit-history.md) — Comprehensive guide on django-simple-history, dual-database routing, and tracked models
 - [Roadmap](./ROADMAP.md) — Planned features: app/user self-identification auth,
-  ayah-by-ayah recitation delivery, developer-ready data views, Itqan Dependabot &
+  ayah-by-ayah recitation delivery, developer-ready data views, Fanar Dependabot &
   asset package manager
 - [README.md](./README.md) — Quick start and project overview

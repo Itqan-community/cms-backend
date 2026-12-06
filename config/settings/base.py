@@ -453,7 +453,7 @@ OAUTH2_PROVIDER: dict[str, Any] = {
 OAUTH2_PROVIDER["OIDC_RSA_PRIVATE_KEY"] = HEADLESS_JWT_PRIVATE_KEY
 
 # ========================
-# Itqan Dependabot updater — GitHub App (#426)
+# Fanar Dependabot updater — GitHub App (#426)
 # ========================
 # Gated off by default until the fetch/registry path is proven. The private
 # key is loaded with read_file() (inline PEM or a path to a PEM file) and is

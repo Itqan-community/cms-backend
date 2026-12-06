@@ -1,4 +1,4 @@
-"""GitHub App installation-token exchange for the Itqan Dependabot updater.
+"""GitHub App installation-token exchange for the Fanar Dependabot updater.
 
 Two different tokens are involved in GitHub App authentication:
 
@@ -286,7 +286,7 @@ class GitHubInstallationTokenService:
         if not config.enabled:
             raise ItqanError(
                 "github_dependabot_disabled",
-                "Itqan Dependabot updater is disabled.",
+                "Fanar Dependabot updater is disabled.",
                 503,
             )
         _validate_config(config)
