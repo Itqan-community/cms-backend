@@ -1,4 +1,4 @@
-"""Itqan admins remove a version from the package manager (itqan CLI) and every
+"""Itqan admins remove a version from the package manager (quran-pm CLI) and every
 consumer surface, and can undo a removal (reinstate).
 
 Withdrawing needs no endpoint of its own: publishing an earlier version (a

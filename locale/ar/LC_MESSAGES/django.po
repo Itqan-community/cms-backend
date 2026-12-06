@@ -585,8 +585,8 @@ msgstr "أزال مسؤول في إتقان هذا الإصدار، ولا يم�
 msgid "This version has {count} change(s) that are not approved yet."
 msgstr "يحتوي هذا الإصدار على {count} من التغييرات غير المعتمدة بعد."
 
-msgid "Give a reason for going back to an earlier version. Developers still using a newer version see it in the itqan CLI."
-msgstr "اذكر سبب الرجوع إلى إصدار سابق. يراه المطورون الذين ما زالوا يستخدمون إصدارًا أحدث في أداة itqan."
+msgid "Give a reason for going back to an earlier version. Developers still using a newer version see it in the quran-pm CLI."
+msgstr "اذكر سبب الرجوع إلى إصدار سابق. يراه المطورون الذين ما زالوا يستخدمون إصدارًا أحدث في أداة quran-pm."
 
 #, python-brace-format
 msgid "Language {language} already exists for this asset."
@@ -1365,17 +1365,17 @@ msgstr "أول طلب يرسله المستمع لملف صوتي بعد 5 دق�
 msgid "Version files and gallery downloads, counted like plays: repeats within 5 minutes count once."
 msgstr "ملفات الإصدارات وتنزيلات المعرض، وتُحتسب مثل مرات التشغيل: التكرار خلال 5 دقائق يُحتسب مرة واحدة."
 
-msgid "Packages installed with the itqan CLI, once per installation, version and day. Installs of another version than the installation had before count as updates."
-msgstr "الحزم المثبتة بأداة itqan لسطر الأوامر، مرة واحدة لكل تثبيت وإصدار ويوم. يُحسب تثبيت إصدار غير الذي كان لدى التثبيت من قبل تحديثًا."
+msgid "Packages installed with the quran-pm CLI, once per installation, version and day. Installs of another version than the installation had before count as updates."
+msgstr "الحزم المثبتة بأداة quran-pm لسطر الأوامر، مرة واحدة لكل تثبيت وإصدار ويوم. يُحسب تثبيت إصدار غير الذي كان لدى التثبيت من قبل تحديثًا."
 
-msgid "itqan CLI installs of another version than the installation had before, once per installation, version and day."
-msgstr "تثبيتات بأداة itqan لسطر الأوامر لإصدار غير الذي كان لدى التثبيت من قبل، مرة واحدة لكل تثبيت وإصدار ويوم."
+msgid "quran-pm CLI installs of another version than the installation had before, once per installation, version and day."
+msgstr "تثبيتات بأداة quran-pm لسطر الأوامر لإصدار غير الذي كان لدى التثبيت من قبل، مرة واحدة لكل تثبيت وإصدار ويوم."
 
 msgid "Successful public API calls for this content, including responses served from the CDN cache."
 msgstr "طلبات الواجهة البرمجية العامة الناجحة لهذا المحتوى، بما فيها الردود المقدَّمة من ذاكرة شبكة توزيع المحتوى المؤقتة."
 
-msgid "Public API calls, without the itqan CLI's package registry calls."
-msgstr "استدعاءات الواجهة البرمجية العامة، دون استدعاءات سجل الحزم التي تجريها أداة itqan لسطر الأوامر."
+msgid "Public API calls, without the quran-pm CLI's package registry calls."
+msgstr "استدعاءات الواجهة البرمجية العامة، دون استدعاءات سجل الحزم التي تجريها أداة quran-pm لسطر الأوامر."
 
 msgid "Every use of the content: plays, downloads, CLI installs and updates, public API calls and gallery views."
 msgstr "كل استخدام للمحتوى: مرات الاستماع والتنزيلات وتثبيتات أداة سطر الأوامر وتحديثاتها واستدعاءات الواجهة البرمجية العامة ومشاهدات المعرض."
