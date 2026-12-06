@@ -90,18 +90,30 @@ def read_language(files: dict[str, Path]) -> LanguageContent:
     content = LanguageContent()
     if path := files.get(TAFSIR_SLUG):
         for row in _csv_rows(path):
-            key = (_int(row["surah"]), _int(row["ayah"]))
+            key = _ayah_key(row)
             content.tafsir[key] = row.get("text") or ""
             content.rabt[key] = row.get("rabt") or ""
     if path := files.get(OBJECTIVES_SLUG):
         for row in _csv_rows(path):
-            content.objectives[_int(row.get("surah") or row.get("sura"))] = row.get("text") or ""
+            content.objectives[_int(_column(row, "surah", "sura"))] = row.get("text") or ""
     if path := files.get(BENEFITS_SLUG):
         for row in _csv_rows(path):
             lines = [line.strip() for line in re.split(r"\n+", row.get("text") or "") if line.strip()]
             if lines:
-                content.benefits[(_int(row["surah"]), _int(row["ayah"]))] = lines
+                content.benefits[_ayah_key(row)] = lines
     return content
+
+
+def _column(row: dict[str, str], *names: str) -> str:
+    """The first of ``names`` the row has; older asset versions say ``sura``/``aya``."""
+    for name in names:
+        if row.get(name):
+            return row[name]
+    raise SystemExit(f"Asset CSV has none of the columns {names}; it has {sorted(row)}")
+
+
+def _ayah_key(row: dict[str, str]) -> tuple[int, int]:
+    return _int(_column(row, "surah", "sura")), _int(_column(row, "ayah", "aya"))
 
 
 def _csv_rows(path: Path) -> list[dict[str, str]]:
