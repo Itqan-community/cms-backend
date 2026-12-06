@@ -333,7 +333,9 @@ class RecitationAudioSlicingService:
             cmd += ["-ac", str(audio_params["channels"])]
         cmd.append(str(output_path))
         try:
-            completed = subprocess.run(cmd, capture_output=True, text=True, timeout=FFMPEG_SLICE_TIMEOUT_SECONDS)
+            completed = subprocess.run(
+                cmd, capture_output=True, encoding="utf-8", errors="replace", timeout=FFMPEG_SLICE_TIMEOUT_SECONDS
+            )
         except FileNotFoundError as exc:
             raise ItqanError(
                 error_name="slicing_failed",

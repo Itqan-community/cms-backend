@@ -17,6 +17,7 @@ from oauth2_provider.models import Application
 from apps.content.cache import recitation_asset_meta_cache_key, recitation_range_cache_key
 from apps.content.models import Asset, CategoryChoice, RecitationAyahTiming, RecitationSurahTrack, StatusChoice
 from apps.content.services.recitation_range import BUILD_VERSION, RecitationRangeService
+from apps.content.tests.ffmpeg import ffmpeg_failing_with_non_utf8_stderr
 from apps.core.ninja_utils.errors import ItqanError
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
@@ -518,3 +519,22 @@ class RecitationRangeTest(BaseTestCase):
                 )
         self.assertEqual(1, len(logs.records))
         self.assertIsNotNone(logs.records[0].exc_info)
+
+    def test_run_ffmpeg_cut_where_stderr_is_not_utf8_should_raise_slicing_failed(self):
+        # Arrange
+        service = RecitationRangeService()
+
+        # Act
+        with (
+            patch(
+                "apps.content.services.recitation_range.subprocess.run",
+                side_effect=ffmpeg_failing_with_non_utf8_stderr,
+            ),
+            self.assertLogs("apps.content.services.recitation_range", level="ERROR") as logs,
+            self.assertRaises(ItqanError) as ctx,
+        ):
+            service._run_ffmpeg_cut(Path("in.mp3"), Path("out.mp3"), 0, 1000, {})
+
+        # Assert
+        self.assertEqual("slicing_failed", ctx.exception.error_name)
+        self.assertIn("\ufffd", logs.output[0])

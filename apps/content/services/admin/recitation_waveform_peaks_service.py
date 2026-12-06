@@ -153,7 +153,9 @@ class RecitationWaveformPeaksService:
             str(target),
         ]
         try:
-            completed = subprocess.run(cmd, capture_output=True, text=True, timeout=FFMPEG_WAVEFORM_TIMEOUT_SECONDS)
+            completed = subprocess.run(
+                cmd, capture_output=True, encoding="utf-8", errors="replace", timeout=FFMPEG_WAVEFORM_TIMEOUT_SECONDS
+            )
         except FileNotFoundError as exc:
             raise ItqanError(
                 error_name="ffmpeg_unavailable",
