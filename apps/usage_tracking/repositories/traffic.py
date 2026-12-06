@@ -150,16 +150,19 @@ class TrafficRepository:
         `hours` (the rollup hours the events touch) stay pending until `mark_rolled_up`.
         """
         hours = sorted(hours)
+        record = LogFileImport(
+            key=key,
+            rows=len(events),
+            error=error,
+            first_hour=hours[0] if hours else None,
+            last_hour=hours[-1] if hours else None,
+            rolled_up=not hours,
+        )
         with transaction.atomic():
             TrafficEvent.objects.bulk_create(events, ignore_conflicts=True, batch_size=2000)
-            LogFileImport.objects.create(
-                key=key,
-                rows=len(events),
-                error=error,
-                first_hour=hours[0] if hours else None,
-                last_hour=hours[-1] if hours else None,
-                rolled_up=not hours,
-            )
+            # A file another run stored first is kept as that run recorded it: its events are
+            # the same rows, which ignore_conflicts above already skipped (Sentry 165370455).
+            LogFileImport.objects.bulk_create([record], ignore_conflicts=True)
 
     def pending_rollups(self) -> tuple[list[int], set[datetime]]:
         """Files whose hours are not rebuilt yet, and every hour in their ranges."""
