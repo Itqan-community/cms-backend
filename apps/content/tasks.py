@@ -219,6 +219,13 @@ def compute_track_waveform_peaks_task(self, track_id: int) -> dict | None:
                 f"retry={self.request.retries + 1}/{self.max_retries}]"
             )
             raise self.retry(exc=exc, countdown=60 * (self.request.retries + 1)) from exc
+        if exc.error_name == "source_audio_missing":
+            # A data problem (the track's file is gone), not a failure of this task.
+            logger.warning(
+                f"Task skipped [task=compute_track_waveform_peaks_task, task_id={self.request.id}, "
+                f"track_id={track_id}, error_name={exc.error_name}]"
+            )
+            return None
         logger.error(
             f"Task failed [task=compute_track_waveform_peaks_task, task_id={self.request.id}, track_id={track_id}, "
             f"error_name={exc.error_name}]"

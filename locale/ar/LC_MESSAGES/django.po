@@ -412,6 +412,10 @@ msgstr "لا يمكن مراجعة إلا الآيات المزمَّنة في �
 msgid "Failed to store the waveform of track {track_id}."
 msgstr "تعذّر حفظ موجة المقطع {track_id}."
 
+#, python-brace-format
+msgid "The source audio of track {track_id} is missing from storage."
+msgstr "الملف الصوتي الأصلي للمقطع {track_id} غير موجود في التخزين."
+
 msgid "ffmpeg binary not found; waveforms cannot be computed."
 msgstr "لم يُعثر على برنامج ffmpeg؛ لا يمكن حساب الموجات."
 
