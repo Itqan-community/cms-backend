@@ -1,6 +1,8 @@
 from datetime import timedelta
 from unittest.mock import patch
 
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from model_bakery import baker
 import redis as redis_lib
@@ -15,6 +17,7 @@ from apps.content.models import (
     StatusChoice,
     UsageEvent,
 )
+from apps.content.services import recommendations
 from apps.content.services.recommendations import (
     compute_personalized_recommendations,
     compute_similar_recommendations,
@@ -371,6 +374,40 @@ class PersonalizedRecommendationsServiceTest(BaseTestCase):
         compute_personalized_recommendations()
 
         self.assertEqual([], get_personalized_asset_ids(self.user.id))
+
+    def test_compute_personalized_recommendations_where_more_users_should_not_add_queries(self):
+        # Arrange
+        watched = self._make_recitation(reciter=self.reciter, riwayah=self.riwayah)
+        self._make_recitation(reciter=self.reciter, riwayah=self.riwayah)
+        _make_usage_event(self.user, watched, UsageEvent.UsageKindChoice.VIEW)
+        with CaptureQueriesContext(connection) as one_user:
+            compute_personalized_recommendations()
+        for index in range(3):
+            other = User.objects.create_user(email=f"other{index}@example.com", name=f"Other {index}")
+            _make_usage_event(other, watched, UsageEvent.UsageKindChoice.VIEW)
+
+        # Act
+        with CaptureQueriesContext(connection) as four_users:
+            result = compute_personalized_recommendations()
+
+        # Assert
+        self.assertEqual(4, result["users_scored"])
+        self.assertEqual(len(one_user.captured_queries), len(four_users.captured_queries))
+
+    def test_recent_histories_where_over_the_limit_should_keep_each_users_newest_events(self):
+        # Arrange
+        assets = [self._make_recitation(reciter=self.reciter, riwayah=self.riwayah) for _ in range(3)]
+        for days_ago, asset in zip((3, 2, 1), assets, strict=True):
+            _make_usage_event(self.user, asset, UsageEvent.UsageKindChoice.VIEW, days_ago=days_ago)
+        other = User.objects.create_user(email="other@example.com", name="Other")
+        _make_usage_event(other, assets[0], UsageEvent.UsageKindChoice.VIEW, days_ago=1)
+
+        # Act
+        with patch.object(recommendations, "PERSONALIZED_HISTORY_LIMIT", 2):
+            histories = recommendations._recent_histories(timezone.now() - timedelta(days=30))
+
+        # Assert
+        self.assertEqual({self.user.id: [assets[2].id, assets[1].id], other.id: [assets[0].id]}, histories)
 
 
 class EditorialRecommendationsServiceTest(BaseTestCase):
