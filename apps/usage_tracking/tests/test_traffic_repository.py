@@ -78,6 +78,17 @@ class TestStoreAndRebuild(BaseTestCase):
         # Assert
         assert LogFileImport.objects.get(key="bad.log.gz").error == "EOFError"
 
+    def test_store_file_where_key_already_stored_should_keep_the_first_record(self):
+        # Arrange (another import run stored the same file first)
+        self.repo.store_file("k1", [_event("r1", H10)], hours=[H10])
+
+        # Act
+        self.repo.store_file("k1", [_event("r1", H10)], hours=[H10])
+
+        # Assert
+        assert LogFileImport.objects.filter(key="k1").count() == 1
+        assert TrafficEvent.objects.count() == 1
+
     def test_rebuild_hour_where_200_and_206_pair_should_count_one_play(self):
         # Arrange
         self._store(
