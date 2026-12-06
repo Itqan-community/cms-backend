@@ -73,7 +73,7 @@ class ManualClock:
 
 def _valid_settings(private_pem: str, **overrides):
     values = {
-        "ENABLE_ITQAN_DEPENDABOT": True,
+        "ENABLE_FANAR_DEPENDABOT": True,
         "GITHUB_APP_ID": APP_ID,
         "GITHUB_APP_PRIVATE_KEY": private_pem,
         "GITHUB_API_BASE_URL": "https://api.github.com",
@@ -249,7 +249,7 @@ def test_exchange_where_flag_disabled_raises_without_request(rsa_keypair):
         calls.append(request)
         return _token_response("ghs_test_token", T0 + timedelta(hours=1))
 
-    with _valid_settings(private_pem, ENABLE_ITQAN_DEPENDABOT=False):
+    with _valid_settings(private_pem, ENABLE_FANAR_DEPENDABOT=False):
         with pytest.raises(ItqanError) as exc_info:
             _service(handler, ManualClock(T0)).get_installation_token(INSTALLATION_ID)
     assert exc_info.value.error_name == "github_dependabot_disabled"
@@ -500,7 +500,7 @@ class InstallationTokenSecrecyTest(SimpleTestCase):
 
     def _settings(self, **overrides):
         values = {
-            "ENABLE_ITQAN_DEPENDABOT": True,
+            "ENABLE_FANAR_DEPENDABOT": True,
             "GITHUB_APP_ID": APP_ID,
             "GITHUB_APP_PRIVATE_KEY": self.private_pem,
             "GITHUB_API_BASE_URL": "https://api.github.com",

@@ -64,7 +64,7 @@ def load_github_app_config() -> GitHubAppConfig:
     lazily by :class:`GitHubInstallationTokenService` as ``ItqanError``.
     """
     return GitHubAppConfig(
-        enabled=bool(getattr(django_settings, "ENABLE_ITQAN_DEPENDABOT", False)),
+        enabled=bool(getattr(django_settings, "ENABLE_FANAR_DEPENDABOT", False)),
         app_id=getattr(django_settings, "GITHUB_APP_ID", 0),
         private_key_pem=getattr(django_settings, "GITHUB_APP_PRIVATE_KEY", "") or "",
         api_base_url=getattr(django_settings, "GITHUB_API_BASE_URL", "https://api.github.com") or "",

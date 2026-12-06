@@ -126,7 +126,7 @@ class ManifestDiscoveryTest(TestCase):
 
     def _settings(self, **overrides):
         values = {
-            "ENABLE_ITQAN_DEPENDABOT": True,
+            "ENABLE_FANAR_DEPENDABOT": True,
             "GITHUB_APP_ID": APP_ID,
             "GITHUB_APP_PRIVATE_KEY": self.private_pem,
             "GITHUB_API_BASE_URL": "https://api.github.com",
@@ -169,7 +169,7 @@ class ManifestDiscoveryTest(TestCase):
     def test_discover_where_flag_disabled_makes_no_calls(self):
         self._watch()
         double = GitHubDouble()
-        with self._settings(ENABLE_ITQAN_DEPENDABOT=False):
+        with self._settings(ENABLE_FANAR_DEPENDABOT=False):
             with self.assertRaises(ItqanError) as ctx:
                 self._service(double).discover(host=HOST, owner=OWNER, repository_name=REPO)
         assert ctx.exception.error_name == "github_dependabot_disabled"

@@ -194,7 +194,7 @@ class GitHubWebhookEndpointTest(TestCase):
 
     def _settings(self, **overrides):
         values = {
-            "ENABLE_ITQAN_DEPENDABOT": True,
+            "ENABLE_FANAR_DEPENDABOT": True,
             "GITHUB_WEBHOOK_SECRET": WEBHOOK_SECRET,
             "GITHUB_APP_ID": GITHUB_APP_ID,
             "GITHUB_APP_PRIVATE_KEY": GITHUB_APP_PRIVATE_KEY,
@@ -497,7 +497,7 @@ class GitHubWebhookEndpointTest(TestCase):
         assert WatchedRepository.objects.count() == 0
 
     def test_flag_disabled_where_ignored_without_rows(self):
-        with self._settings(ENABLE_ITQAN_DEPENDABOT=False):
+        with self._settings(ENABLE_FANAR_DEPENDABOT=False):
             response = self._deliver(
                 event="installation",
                 payload={
@@ -522,7 +522,7 @@ class GitHubWebhookReconciliationTest(TestCase):
 
     def _settings(self, **overrides):
         values = {
-            "ENABLE_ITQAN_DEPENDABOT": True,
+            "ENABLE_FANAR_DEPENDABOT": True,
             "GITHUB_WEBHOOK_SECRET": WEBHOOK_SECRET,
             "GITHUB_APP_ID": GITHUB_APP_ID,
             "GITHUB_APP_PRIVATE_KEY": GITHUB_APP_PRIVATE_KEY,
@@ -754,7 +754,7 @@ class GitHubWebhookReconciliationFailClosedTest(TestCase):
 
     def _settings(self, **overrides):
         values = {
-            "ENABLE_ITQAN_DEPENDABOT": True,
+            "ENABLE_FANAR_DEPENDABOT": True,
             "GITHUB_WEBHOOK_SECRET": WEBHOOK_SECRET,
             "GITHUB_APP_ID": GITHUB_APP_ID,
             "GITHUB_APP_PRIVATE_KEY": GITHUB_APP_PRIVATE_KEY,
@@ -976,7 +976,7 @@ class GitHubWebhookSecrecyTest(SimpleTestCase):
     def test_rejected_delivery_does_not_leak_secret(self):
         canary = "whsec_CANARY_DO_NOT_LEAK"
         body = json.dumps({"action": "created", "installation": {"id": 1}}).encode()
-        with override_settings(ENABLE_ITQAN_DEPENDABOT=True, GITHUB_WEBHOOK_SECRET=canary):
+        with override_settings(ENABLE_FANAR_DEPENDABOT=True, GITHUB_WEBHOOK_SECRET=canary):
             with self.assertLogs("apps.dependabot.services.github_webhook", level=logging.DEBUG) as cm:
                 service = GitHubWebhookService()
                 with pytest.raises(ItqanError) as exc_info:
