@@ -1234,7 +1234,9 @@ min/max pairs, 100 per second (`WAVEFORM_PEAKS_PER_SECOND`), stored at
 (about 1.4 MB for two hours). The portal track list returns it as `waveform_peaks_url` with
 `waveform_peaks_per_second`; `null` means not computed yet, and the editor then falls back to
 decoding in the browser. `python manage.py compute_waveform_peaks` queues the tracks that
-have no peaks (`--all` recomputes every track, `--track <id>` one track).
+have no peaks (`--all` recomputes every track, `--track <id>` one track). A storage read that
+fails is retried three times; a track whose audio file is missing from storage is skipped at
+once and logged as a warning, since retrying cannot bring the file back.
 
 
 ---
