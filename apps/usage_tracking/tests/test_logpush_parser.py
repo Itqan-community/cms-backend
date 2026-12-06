@@ -190,10 +190,29 @@ class TestParseLineFilters:
 class TestAttributionParsing:
     def test_parse_line_where_api_response_names_app_should_use_it(self):
         # Act
+        parsed = parse_line(_line(ClientRequestURI="/recitations/13/", ResponseHeaders={"x-fanar-app": "my-app"}))
+
+        # Assert
+        assert parsed.app_slug_raw == "my-app"
+
+    def test_parse_line_where_only_old_itqan_app_header_logged_should_use_it(self):
+        # Act
         parsed = parse_line(_line(ClientRequestURI="/recitations/13/", ResponseHeaders={"x-itqan-app": "my-app"}))
 
         # Assert
         assert parsed.app_slug_raw == "my-app"
+
+    def test_parse_line_where_both_app_headers_logged_should_prefer_fanar(self):
+        # Act
+        parsed = parse_line(
+            _line(
+                ClientRequestURI="/recitations/13/",
+                ResponseHeaders={"x-itqan-app": "old-app", "x-fanar-app": "new-app"},
+            )
+        )
+
+        # Assert
+        assert parsed.app_slug_raw == "new-app"
 
     def test_parse_line_where_api_post_should_keep_but_file_post_should_skip(self):
         # Act / Assert
@@ -204,7 +223,7 @@ class TestAttributionParsing:
         # Act
         spoofed = parse_line(_line(ClientRequestURI="/recitations/13/?c=other-app"))
         tagged = parse_line(
-            _line(ClientRequestURI="/recitations/13/?c=other-app", ResponseHeaders={"x-itqan-app": "my-app"})
+            _line(ClientRequestURI="/recitations/13/?c=other-app", ResponseHeaders={"x-fanar-app": "my-app"})
         )
 
         # Assert

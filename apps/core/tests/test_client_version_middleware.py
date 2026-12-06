@@ -9,6 +9,7 @@ from apps.core.middlewares import client_version as client_version_module
 from apps.core.middlewares.client_version import (
     CLIENT_NAME_HEADER,
     CLIENT_VERSION_HEADER,
+    LEGACY_WARNING_HEADER,
     WARNING_HEADER,
     ClientVersionMiddleware,
     client_context,
@@ -124,6 +125,17 @@ class ClientVersionMiddlewareTest(SimpleTestCase):
         warning = response[WARNING_HEADER]
         self.assertIn(CLIENT_NAME_HEADER, warning)
         self.assertIn(CLIENT_VERSION_HEADER, warning)
+
+    def test_call_where_header_is_malformed_should_also_send_the_deprecated_itqan_warning(self):
+        # Arrange
+        request = self.factory.get("/recitations/", headers={"x-client-version": "v/1"})
+
+        # Act
+        response = _middleware()(request)
+
+        # Assert: existing readers of the pre-rename header keep working.
+        self.assertEqual("X-Fanar-Warning", WARNING_HEADER)
+        self.assertEqual(response[WARNING_HEADER], response[LEGACY_WARNING_HEADER])
 
     def test_call_where_header_is_blank_should_be_treated_as_absent(self):
         # Arrange

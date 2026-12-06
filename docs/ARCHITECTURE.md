@@ -748,7 +748,8 @@ them as `request.client_name` / `request.client_version`, tags the Sentry scope
 
 The values are **unverified and purely diagnostic** — they never influence identity,
 authorization, or throttling. A malformed value is dropped rather than rejected, and the
-response carries an advisory `X-Itqan-Warning` header; a missing header is silent.
+response carries an advisory `X-Fanar-Warning` header (and the same text in the deprecated
+`X-Itqan-Warning`, still sent for existing clients); a missing header is silent.
 
 ---
 
@@ -978,7 +979,8 @@ flowchart LR
 - **Logpush custom fields** (zone-level, shared by the staging and production jobs): request
   headers `x-client-name`, `x-client-version`, `x-external-user-id`, `x-quran-pm-install-id` and
   the older `x-itqan-install-id` (both install headers are read, the new one first), and the
-  response header `x-itqan-app`.
+  response headers `x-fanar-app` and the older `x-itqan-app` (read in that order; Django sends
+  both).
 - **Rollup rebuilds** (`TrafficRepository.rebuild_hours`, shared by the import, the fold-in and
   `rebuild_traffic_rollups`): one transaction per day rebuilds that day's hours and then the day
   once, holding a transaction-level advisory lock on the day, so two jobs rebuilding the same day
@@ -991,8 +993,9 @@ flowchart LR
   are kept but flagged and excluded.
 - **App attribution:** `UsageApp` gives each API key an integer id and a public slug (kept when
   the key is deleted). `AppTaggingMiddleware` adds `?c=<slug>` to storage URLs in API-key JSON
-  responses, sets `X-Itqan-App: <slug>` (captured by a Logpush custom response-header field) and
-  makes caching private. The importer maps `c` / `x-itqan-app` to `UsageApp` ids.
+  responses, sets `X-Fanar-App: <slug>` and the deprecated `X-Itqan-App: <slug>` (captured by
+  Logpush custom response-header fields) and makes caching private. The importer maps `c` /
+  `x-fanar-app` (else `x-itqan-app`) to `UsageApp` ids.
 - **Django-side events:** package resolves write one `cli_install` or `cli_update` traffic event
   per package (`source=django`). `cli_update`: the installation (`X-Quran-Pm-Install-Id`, or `X-Itqan-Install-Id` from
   itqan-cli releases before the rename; the same id under either header is one installation) last got

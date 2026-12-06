@@ -11,7 +11,7 @@ logging (see :mod:`apps.core.logging_filters`), and tagged onto the Sentry
 scope.
 
 Neither header can ever fail a request. A value that does not match the
-expected shape is dropped and the response carries an ``X-Itqan-Warning``
+expected shape is dropped and the response carries an ``X-Fanar-Warning`` (and the deprecated ``X-Itqan-Warning``)
 telling the developer their header was ignored -- a debugging aid must not
 break a working integration.
 """
@@ -33,7 +33,9 @@ CLIENT_VERSION_HEADER = "X-Client-Version"
 
 # RFC 9111 deprecated the standard ``Warning`` header and intermediaries may strip it,
 # so advisory notices ride on our own header instead.
-WARNING_HEADER = "X-Itqan-Warning"
+WARNING_HEADER = "X-Fanar-Warning"
+# The header's name before the Fanar rename; still sent so existing readers keep working.
+LEGACY_WARNING_HEADER = "X-Itqan-Warning"
 
 MAX_CLIENT_NAME_LENGTH = 64
 MAX_CLIENT_VERSION_LENGTH = 32
@@ -77,7 +79,7 @@ class ClientVersionMiddleware:
 
         warnings = [warning for warning in (name_warning, version_warning) if warning]
         if warnings:
-            response[WARNING_HEADER] = ", ".join(warnings)
+            response[WARNING_HEADER] = response[LEGACY_WARNING_HEADER] = ", ".join(warnings)
         return response
 
 

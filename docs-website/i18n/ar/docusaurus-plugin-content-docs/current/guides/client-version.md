@@ -65,17 +65,20 @@ session.headers.update({
 
 ## عند رفض قيمة
 
-لا تُفشِل الترويسة المشوّهة طلبك أبداً. تُتجاهَل القيمة وتحمل الاستجابة ترويسة `X-Itqan-Warning` تشرح السبب:
+لا تُفشِل الترويسة المشوّهة طلبك أبداً. تُتجاهَل القيمة وتحمل الاستجابة ترويسة `X-Fanar-Warning` تشرح السبب:
 
 ```http
 HTTP/1.1 200 OK
+X-Fanar-Warning: ignored malformed X-Client-Version header; expected at most 32 characters of A-Z a-z 0-9 . _ + -
 X-Itqan-Warning: ignored malformed X-Client-Version header; expected at most 32 characters of A-Z a-z 0-9 . _ + -
 ```
+
+`X-Itqan-Warning` هو الاسم القديم للترويسة. وما زالت تصل بالنص نفسه حالياً، لكنها مُهمَلة: اقرأ `X-Fanar-Warning`.
 
 وتبقى بقية الاستجابة كما هي. أما حذف الترويستين تماماً فلا يُنتج أي تحذير — عدم إرسالهما أمر طبيعي.
 
 والسبب الأشيع هو نص إصدار يحوي مسافات أو أقواس، مثل `2.4.1 (nightly)`. أرسل `2.4.1-nightly` بدلاً منه.
 
 :::note
-`X-Itqan-Warning` ترويسة خاصة بنا وليست ترويسة `Warning` القياسية التي أهملها [RFC 9111](https://www.rfc-editor.org/rfc/rfc9111#name-warning). وإذا كنت تستدعي الـ API من المتصفح، فهي مكشوفة عبر CORS ليتمكن كود JavaScript لديك من قراءتها.
+`X-Fanar-Warning` ترويسة خاصة بنا وليست ترويسة `Warning` القياسية التي أهملها [RFC 9111](https://www.rfc-editor.org/rfc/rfc9111#name-warning). وإذا كنت تستدعي الـ API من المتصفح، فهي مكشوفة عبر CORS ليتمكن كود JavaScript لديك من قراءتها.
 :::
