@@ -9,7 +9,7 @@ description: Fetch several tafsirs, translations and other text assets for one a
 `GET /ayahs/{ayah_key}/?assets=…` returns the text of several text assets (tafsirs, translations and any other tagged text asset) for one ayah in a single call.
 
 ```bash
-curl -H "X-API-Key: $ITQAN_API_KEY" \
+curl -H "X-API-Key: $FANAR_API_KEY" \
   "{{API_BASE}}/ayahs/2:255/?assets=tafsir-al-muyassar,saheeh-international"
 ```
 
