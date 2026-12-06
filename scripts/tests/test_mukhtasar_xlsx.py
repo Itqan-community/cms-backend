@@ -124,3 +124,19 @@ def test_header_for_where_languages_are_given_should_name_arabic_nass_7_and_suff
 
     # Assert
     assert header[-3:] == ["nass_7", "nass_7_en", "nass_7_ja"]
+
+
+def test_read_language_where_csvs_name_columns_sura_and_aya_should_read_them(tmp_path):
+    # Arrange — older asset versions use sura/aya instead of surah/ayah, and may lack rabt
+    tafsir = tmp_path / "tafsir.csv"
+    tafsir.write_text("sura,aya,text,footnotes\n2,5,تفسير 2:5,\n", encoding="utf-8")
+    benefits = tmp_path / "benefits.csv"
+    benefits.write_text('sura,aya,text\n2,5,"• فائدة أولى\n• فائدة ثانية"\n', encoding="utf-8")
+
+    # Act
+    content = mukhtasar_xlsx.read_language({mukhtasar_xlsx.TAFSIR_SLUG: tafsir, mukhtasar_xlsx.BENEFITS_SLUG: benefits})
+
+    # Assert
+    assert content.tafsir == {(2, 5): "تفسير 2:5"}
+    assert content.rabt == {(2, 5): ""}
+    assert content.benefits == {(2, 5): ["• فائدة أولى", "• فائدة ثانية"]}
