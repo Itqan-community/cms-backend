@@ -5,7 +5,7 @@ from apps.package_manager.services.package_registry import PackageRegistryServic
 
 
 class PackageStatusOut(Schema):
-    """A version's availability in the package manager (itqan CLI), for portal version lists."""
+    """A version's availability in the package manager (quran-pm CLI), for portal version lists."""
 
     package_status: PackageVersionStatus = Field(
         ...,

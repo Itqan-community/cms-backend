@@ -657,7 +657,7 @@ class PackageRegistryService:
         return served, semver
 
     def installable_languages(self, asset: Asset) -> list[AssetLanguage]:
-        """The renditions the itqan CLI can install for ``asset``, source first:
+        """The renditions the quran-pm CLI can install for ``asset``, source first:
         the languages the catalog (``GET /packages/``) lists, or none when the
         catalog doesn't list the asset.
 

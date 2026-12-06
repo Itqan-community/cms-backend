@@ -245,7 +245,7 @@ def list_packages(
     Lists READY assets that have at least one version the registry can resolve,
     each with its available languages (source first) and their newest version.
     Recitations are not served by the package manager and never appear.
-    `itqan init` and `itqan browse` use it.
+    `quran init` and `quran browse` use it.
     """
     return PackageRegistryService().list_installable_assets(
         open_access=open_access, category=category, tag=tag, user=request.user
@@ -262,7 +262,7 @@ def list_packages(
 def get_package_account(request: Request):
     """The account the API key belongs to. 401 `authentication_required` without a key,
     401 `invalid_api_key` for an unknown, revoked or expired one.
-    `itqan login` uses it to check a key before saving it."""
+    `quran login` uses it to check a key before saving it."""
     user = request.user
     if not user.is_authenticated:
         raise ItqanError(
@@ -278,7 +278,7 @@ class PackageAccessRequestIn(Schema):
         ..., description="`commercial` or `non-commercial`; the publisher sees it with the request."
     )
     purpose: str = Field(
-        "Requested with the itqan CLI.", max_length=2000, description="Why the developer needs the asset."
+        "Requested with the quran-pm CLI.", max_length=2000, description="Why the developer needs the asset."
     )
 
 

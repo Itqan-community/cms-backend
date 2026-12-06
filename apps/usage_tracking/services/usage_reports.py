@@ -69,7 +69,7 @@ EARLIEST_START_DATE = date(2000, 1, 1)
 LATEST_END_DATE = date(9999, 11, 30)
 
 DOWNLOAD_KINDS: tuple[str, ...] = (TrafficKind.VERSION_FILE, TrafficKind.GALLERY_DOWNLOAD)
-# The itqan CLI's package registry: the calls behind an install, counted by `installs`/`updates`.
+# The quran-pm CLI's package registry: the calls behind an install, counted by `installs`/`updates`.
 REGISTRY_CALLS = Q(kind=TrafficKind.API_CALL, endpoint__startswith="/packages/")
 # The file a CLI install downloads after resolving it.
 CLI_FILE_DOWNLOADS = Q(kind=TrafficKind.VERSION_FILE, channel=TrafficChannel.CLI)
@@ -134,15 +134,15 @@ METRIC_DEFINITIONS = {
     ),
     "downloads": _("Version files and gallery downloads, counted like plays: repeats within 5 minutes count once."),
     "installs": _(
-        "Packages installed with the itqan CLI, once per installation, version and day. "
+        "Packages installed with the quran-pm CLI, once per installation, version and day. "
         "Installs of another version than the installation had before count as updates."
     ),
     "updates": _(
-        "itqan CLI installs of another version than the installation had before, "
+        "quran-pm CLI installs of another version than the installation had before, "
         "once per installation, version and day."
     ),
     "api_calls": _("Successful public API calls for this content, including responses served from the CDN cache."),
-    "public_api_calls": _("Public API calls, without the itqan CLI's package registry calls."),
+    "public_api_calls": _("Public API calls, without the quran-pm CLI's package registry calls."),
     "usage": _(
         "Every use of the content: plays, downloads, CLI installs and updates, public API calls and gallery views."
     ),
@@ -263,7 +263,7 @@ PRIVACY_FLOOR = 3
 # Series key of the folded rest when splitting; cannot clash with a real value (channel "other").
 OTHER_KEY = "__other__"
 # Kinds whose sessions make an app "integrating" (spec §8). CLI installs and updates count when the
-# CLI sent the app's API key (`itqan login`), the only way text assets show which app uses them.
+# CLI sent the app's API key (`quran login`), the only way text assets show which app uses them.
 APP_KINDS: tuple[str, ...] = (*AUDIO_KINDS, *DOWNLOAD_KINDS, *INSTALL_KINDS, TrafficKind.API_CALL)
 
 

@@ -172,7 +172,7 @@ def usage_recitation_coverage(request: Request, params: CoverageQuery = Query(..
 @router.get(
     "usage/cli-versions/",
     response={200: CliVersionsOut, **REPORT_ERRORS},
-    description="itqan CLI installs and updates per asset version, most used first.",
+    description="quran-pm CLI installs and updates per asset version, most used first.",
 )
 @permission_required(_READ_USAGE)
 def usage_cli_versions(request: Request, params: CliVersionsQuery = Query(...)):

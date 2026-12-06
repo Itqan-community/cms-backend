@@ -58,7 +58,7 @@ class DetailAssetPackageLanguageOut(Schema):
 
 
 class DetailAssetPackageOut(Schema):
-    slug: str = Field(..., description="The asset's name for the itqan CLI, as in `itqan add <slug>`.")
+    slug: str = Field(..., description="The asset's name for the quran-pm CLI, as in `quran add <slug>`.")
     languages: list[DetailAssetPackageLanguageOut] = Field(
         ..., description="Languages the CLI can install, source first; others need `--language <code>`."
     )
@@ -82,7 +82,7 @@ class DetailAssetOut(Schema):
     template: AssetTemplateChoice | None = None
     mushaf_layout: AssetMushafLayoutOut | None = None
     package: DetailAssetPackageOut | None = Field(
-        None, description="How to install the asset with the itqan CLI; null when the CLI can't install it."
+        None, description="How to install the asset with the quran-pm CLI; null when the CLI can't install it."
     )
     timing_level: TimingLevel | None = Field(None, description=TIMING_LEVEL_DESCRIPTION)
 

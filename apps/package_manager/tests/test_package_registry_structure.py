@@ -1,4 +1,4 @@
-"""`structure` on the package catalog and on resolve: what the itqan CLI describes in the manifest."""
+"""`structure` on the package catalog and on resolve: what the quran-pm CLI describes in the manifest."""
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
