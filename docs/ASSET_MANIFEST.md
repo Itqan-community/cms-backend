@@ -56,7 +56,7 @@ exactly one manifest per repository.
 
 > **Old file names.** The CLI was called itqan-cli (command `itqan`) before it became quran-pm
 > (command `quran-pm`, alias `quran`), and its files were `itqan-assets.yaml` and `itqan-assets.lock`. Those names
-> are still accepted: the CLI and Itqan Dependabot use `quran-assets.yaml` / `quran-assets.lock`
+> are still accepted: the CLI and Fanar Dependabot use `quran-assets.yaml` / `quran-assets.lock`
 > when either exists, and otherwise the `itqan-assets.*` pair. A repository keeps the names it
 > has: neither tool renames the files or adds the new pair next to the old one. New projects get
 > the new names.
@@ -208,7 +208,7 @@ later.
 A translation or tafsir can have several text columns (say `question` and `answer`), and
 its CSV has one header per column. When an entry installs such an asset, `quran-pm add` (and
 `quran-pm browse`) writes a comment block directly above the entry describing the file, and
-`quran-pm install` and Itqan Dependabot keep it current when the resolved version's columns change
+`quran-pm install` and Fanar Dependabot keep it current when the resolved version's columns change
 (`quran-pm init`'s commented-out examples get none; the first install adds it):
 
 ```yaml

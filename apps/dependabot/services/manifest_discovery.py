@@ -73,13 +73,13 @@ class ManifestDiscoveryService:
         if not load_github_app_config().enabled:
             raise ItqanError(
                 "github_dependabot_disabled",
-                "Itqan Dependabot updater is disabled.",
+                "Fanar Dependabot updater is disabled.",
                 503,
             )
         if not watched.is_opted_in:
             raise ItqanError(
                 "watched_repository_not_opted_in",
-                "Repository is not opted in to Itqan Dependabot updates.",
+                "Repository is not opted in to Fanar Dependabot updates.",
                 403,
             )
 
