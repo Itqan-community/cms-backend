@@ -123,6 +123,12 @@ def _first(params: dict[str, list[str]], name: str) -> str:
     return (params.get(name) or [""])[0]
 
 
+def _response_app(response_headers: dict[str, str]) -> str:
+    """The app slug Django set on the response: `x-fanar-app`, else its old name `x-itqan-app`
+    (rows logged before the rename, or a Logpush job that only captures the old field)."""
+    return response_headers.get("x-fanar-app") or response_headers.get("x-itqan-app") or ""
+
+
 def _ayah_text_slugs(params: dict[str, list[str]]) -> tuple[str, ...]:
     """The slugs the endpoint itself reads from `?assets=`; none when it would reject them."""
     try:
@@ -171,11 +177,11 @@ def parse_line(line: bytes | str) -> ParsedRequest | None:
             cache_status=_text(record.get("CacheCacheStatus"), 16),
             ip=_text(record.get("ClientIP"), 64),
             user_agent=_text(record.get("ClientRequestUserAgent"), 1024),
-            # Files carry the app in `?c=`; API calls only in the X-Itqan-App response header (Django
+            # Files carry the app in `?c=`; API calls only in the X-Fanar-App response header (Django
             # sets it from the API key, while `c` on an API call is whatever the caller typed).
             app_slug_raw=_text(
                 (
-                    (record.get("ResponseHeaders") or {}).get("x-itqan-app")
+                    _response_app(record.get("ResponseHeaders") or {})
                     if kind == TrafficKind.API_CALL
                     else _first(params, "c")
                 ),

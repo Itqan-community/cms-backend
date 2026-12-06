@@ -32,10 +32,14 @@ client-side code.
 Send the key in the `X-API-Key` header on each request. A key that does not exist, was \
 revoked or has expired gets `401 invalid_api_key`; it is never treated as an anonymous call.
 
-Responses to requests with an API key carry an `X-Itqan-App` header with your app's public \
+Responses to requests with an API key carry an `X-Fanar-App` header with your app's public \
 slug, and audio and file URLs get a `c=<slug>` query parameter. Keep that parameter when you \
 play or download the files: it is how publishers see that their content is used in your app. \
 You can change the slug on the **API Keys** page.
+
+`X-Fanar-App` and `X-Fanar-Warning` were called `X-Itqan-App` and `X-Itqan-Warning` before. \
+Responses still carry the old headers too, with the same value, for now; they are deprecated, \
+so read the `X-Fanar-*` ones.
 
 For per-end-user usage metrics, include an opaque identifier in the
 `X-External-User-Id` header. The value is trimmed and must be 1-64 ASCII
@@ -55,7 +59,7 @@ so an error can be traced back to the release that introduced it:
 (max 32 chars of `A-Z a-z 0-9 . _ + -`; semver pre-release and build metadata are accepted)
 
 Neither header affects the response, your rate limit, or authentication. A malformed \
-value is ignored rather than rejected, and the response carries an `X-Itqan-Warning` \
+value is ignored rather than rejected, and the response carries an `X-Fanar-Warning` \
 header explaining what was dropped.
 """
 
