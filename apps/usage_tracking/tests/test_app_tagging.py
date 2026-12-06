@@ -58,8 +58,15 @@ class TestAppTaggingMiddleware(BaseTestCase):
 
         # Assert
         assert b"a.mp3?c=my-app" in result.content
-        assert result["X-Itqan-App"] == "my-app"
+        assert result["X-Fanar-App"] == "my-app"
         assert result["Cache-Control"] == "private, max-age=300"
+
+    def test_middleware_where_api_key_auth_should_also_send_the_deprecated_itqan_header(self):
+        # Act
+        result = self._run(JsonResponse({}), auth=self.api_key)
+
+        # Assert: existing readers of the pre-rename header keep working.
+        assert (result["X-Fanar-App"], result["X-Itqan-App"]) == ("my-app", "my-app")
 
     def test_middleware_where_anonymous_should_change_nothing(self):
         # Arrange
@@ -71,6 +78,7 @@ class TestAppTaggingMiddleware(BaseTestCase):
 
         # Assert
         assert b"?c=" not in result.content
+        assert "X-Fanar-App" not in result
         assert "X-Itqan-App" not in result
         assert result["Cache-Control"] == "public, max-age=300, s-maxage=300"
 

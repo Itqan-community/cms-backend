@@ -173,7 +173,8 @@ All settings are optional:
 
 **App attribution:** every API key has a public app slug (`UsageApp`, editable on the API Keys
 page). Public-API responses to a request with an API key get `?c=<slug>` on storage file URLs,
-an `X-Itqan-App` header and private caching, so plays and calls are attributed to that app.
+an `X-Fanar-App` header (plus the deprecated `X-Itqan-App`, still sent for now) and private caching,
+so plays and calls are attributed to that app.
 
 S3 credentials can come from the Cloudflare API token itself: access key id = the token id,
 secret = the SHA-256 of the token value.

@@ -61,6 +61,12 @@ console.log(`Total reciters: ${count}`);
 </TabItem>
 </Tabs>
 
+## Your app in responses
+
+Responses to a request with an API key carry an `X-Fanar-App` header with your app's public slug, and audio and file URLs get a `c=<slug>` query parameter. Keep that parameter when you play or download the files: it is how publishers see that their content is used in your app. You can change the slug on the **API Keys** page.
+
+`X-Fanar-App` was called `X-Itqan-App` before. Responses still carry `X-Itqan-App` with the same value for now, but it is deprecated: read `X-Fanar-App`.
+
 ## Identify end users
 
 For per-end-user usage metrics, include an opaque, developer-chosen identifier in

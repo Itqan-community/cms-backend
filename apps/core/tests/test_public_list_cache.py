@@ -4,7 +4,7 @@ from model_bakery import baker
 
 from apps.core.middlewares.public_list_cache import is_public_list_path
 from apps.core.tests.base import BaseTestCase
-from apps.usage_tracking.middlewares.app_tagging import APP_HEADER
+from apps.usage_tracking.middlewares.app_tagging import APP_HEADER, LEGACY_APP_HEADER
 from apps.users.models import APIKey, User
 
 
@@ -79,6 +79,7 @@ class PublicListCacheMiddlewareTest(BaseTestCase):
         # Assert
         self.assertEqual(304, response.status_code)
         self.assertEqual(first[APP_HEADER], response[APP_HEADER])
+        self.assertEqual(first[LEGACY_APP_HEADER], response[LEGACY_APP_HEADER])
 
     def test_public_list_where_caching_added_should_not_add_queries(self):
         # Arrange

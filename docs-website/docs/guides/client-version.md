@@ -65,17 +65,20 @@ Keep `X-Client-Name` stable across releases. It identifies the application, not 
 
 ## When a Value Is Rejected
 
-A malformed header never fails your request. The value is ignored and the response carries an `X-Itqan-Warning` header explaining why:
+A malformed header never fails your request. The value is ignored and the response carries an `X-Fanar-Warning` header explaining why:
 
 ```http
 HTTP/1.1 200 OK
+X-Fanar-Warning: ignored malformed X-Client-Version header; expected at most 32 characters of A-Z a-z 0-9 . _ + -
 X-Itqan-Warning: ignored malformed X-Client-Version header; expected at most 32 characters of A-Z a-z 0-9 . _ + -
 ```
+
+`X-Itqan-Warning` is the header's old name. It still comes with the same text for now, but it is deprecated: read `X-Fanar-Warning`.
 
 The rest of the response is unaffected. Omitting the headers entirely produces no warning — not sending them is normal.
 
 The most common cause is a version string with spaces or parentheses, such as `2.4.1 (nightly)`. Send `2.4.1-nightly` instead.
 
 :::note
-`X-Itqan-Warning` is a custom header rather than the standard `Warning` header, which [RFC 9111](https://www.rfc-editor.org/rfc/rfc9111#name-warning) deprecated. If you call the API from a browser, it is exposed via CORS so your JavaScript can read it.
+`X-Fanar-Warning` is a custom header rather than the standard `Warning` header, which [RFC 9111](https://www.rfc-editor.org/rfc/rfc9111#name-warning) deprecated. If you call the API from a browser, it is exposed via CORS so your JavaScript can read it.
 :::
