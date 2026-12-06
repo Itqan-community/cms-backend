@@ -222,6 +222,22 @@ class TestRecitationWaveformPeaksService(BaseTestCase):
         self.assertEqual("storage_error", ctx.exception.error_name)
         mock_run.assert_not_called()
 
+    def test_compute_for_track_where_source_audio_missing_should_raise_source_audio_missing(self):
+        # Arrange
+        missing = FileNotFoundError("File does not exist: media/uploads/assets/13/recitations/003.mp3")
+
+        # Act
+        with (
+            patch.object(FieldFile, FieldFile.open.__name__, side_effect=missing),
+            self._patch_ffmpeg() as mock_run,
+            self.assertRaises(ItqanError) as ctx,
+        ):
+            self.service.compute_for_track(self.track.id)
+
+        # Assert
+        self.assertEqual("source_audio_missing", ctx.exception.error_name)
+        mock_run.assert_not_called()
+
 
 @override_settings(CELERY_TASK_EAGER_PROPAGATES=False)
 class TestComputeTrackWaveformPeaksTask(BaseTestCase):
@@ -265,6 +281,22 @@ class TestComputeTrackWaveformPeaksTask(BaseTestCase):
         # Assert
         self.assertEqual(2, mock_compute.call_count)
         self.assertEqual(payload, result.result)
+
+    def test_compute_track_waveform_peaks_task_where_source_audio_missing_should_skip_with_a_warning(self):
+        # Arrange
+        error = ItqanError(error_name="source_audio_missing", message="gone", status_code=404)
+
+        # Act
+        with (
+            self._patch_service(side_effect=error) as mock_compute,
+            self.assertLogs("apps.content.tasks", level="INFO") as logs,
+        ):
+            result = compute_track_waveform_peaks_task.apply(args=[1], throw=False)
+
+        # Assert
+        self.assertEqual(1, mock_compute.call_count)
+        self.assertIsNone(result.result)
+        self.assertNotIn("ERROR", [record.levelname for record in logs.records])
 
     def test_compute_track_waveform_peaks_task_where_permanent_failure_should_not_retry_or_raise(self):
         for error_name in ("track_not_found", "ffmpeg_unavailable", "waveform_failed"):
