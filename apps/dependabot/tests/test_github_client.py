@@ -82,7 +82,7 @@ def test_metadata_where_valid_returns_default_branch():
     assert seen["headers"]["authorization"] == f"Bearer {STUB_TOKEN}"
     assert seen["headers"]["accept"] == "application/vnd.github+json"
     assert seen["headers"]["x-github-api-version"] == "2022-11-28"
-    assert seen["headers"]["user-agent"] == "itqan-dependabot"
+    assert seen["headers"]["user-agent"] == "fanar-dependabot"
 
 
 @pytest.mark.parametrize(
