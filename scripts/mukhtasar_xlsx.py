@@ -2,6 +2,7 @@
 # requires-python = ">=3.13"
 # dependencies = ["openpyxl>=3.1", "itqan-cli>=0.8"]
 # ///
+# itqan-cli 0.10.0 and later installs quran-pm; switch the dependency to "quran-pm>=0.10" once it is on PyPI.
 """Combine Dar Almukhtasar's Fanar assets into their master spreadsheet (B14).
 
 Mukhtasar keeps Al-Mukhtasar in one sheet (e.g. ``mokht7_0.xlsx``): one row per surah heading,
@@ -25,8 +26,8 @@ Usage::
 
     uv run scripts/mukhtasar_xlsx.py --template mokht7_0.xlsx --out mukhtasar.xlsx --languages ar,en,ja
 
-``--assets-dir`` reuses files already downloaded with the itqan CLI instead of downloading them
-(one folder per language, each holding the ``assets/`` folder ``itqan add`` makes).
+``--assets-dir`` reuses files already downloaded with the quran-pm CLI instead of downloading them
+(one folder per language, each holding the ``assets/`` folder ``quran add`` makes).
 """
 
 from __future__ import annotations
@@ -229,18 +230,23 @@ def header_for(languages: list[str]) -> list[str]:
 # --- files ---------------------------------------------------------------------------------------
 
 
-def _itqan() -> list[str]:
-    found = shutil.which("itqan") or str(Path(sys.executable).with_name("itqan"))
-    return [found]
+def _cli() -> list[str]:
+    """The quran-pm command: `quran`, else `itqan` (its name before the rename, which the
+    itqan-cli dependency still installs)."""
+    for name in ("quran", "itqan"):
+        found = shutil.which(name) or (Path(sys.executable).with_name(name))
+        if Path(found).exists():
+            return [str(found)]
+    return ["quran"]
 
 
 def download(languages: list[str], workdir: Path, registry_url: str | None) -> None:
-    """Install each language's assets with the itqan CLI into ``workdir/<language>/``."""
+    """Install each language's assets with the quran-pm CLI into ``workdir/<language>/``."""
     for language in languages:
         folder = workdir / language
         folder.mkdir(parents=True, exist_ok=True)
         for slug in SLUGS:
-            command = [*_itqan(), "add", slug]
+            command = [*_cli(), "add", slug]
             # Arabic is each asset's source language, which the CLI installs without a language; some
             # assets record it by name ("Arabic") rather than code, so naming it would miss them.
             if language != SOURCE_LANGUAGE:
@@ -315,7 +321,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, required=True, help="Where to write the combined .xlsx")
     parser.add_argument("--languages", default="ar,en", help="Comma-separated language codes (default: ar,en)")
     parser.add_argument("--assets-dir", type=Path, help="Reuse downloads: <dir>/<language>/assets/...")
-    parser.add_argument("--registry-url", help="Itqan registry to download from (default: the CLI's)")
+    parser.add_argument("--registry-url", help="Fanar registry to download from (default: the CLI's)")
     args = parser.parse_args(argv)
 
     languages = [code.strip() for code in args.languages.split(",") if code.strip()]
