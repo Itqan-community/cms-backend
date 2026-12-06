@@ -222,7 +222,7 @@ Rules that decide what consumers can see or download — asset `status`, `restri
 - When you add or change such a rule, find every API and service that serves assets, versions or files and apply it there too. At minimum check:
   - gallery and detail: `apps/content/api/internal/` (`consumer_visible_q`, `assets_detail`, `assets_download`)
   - recommendations: `apps/content/services/recommendations.py`
-  - package registry used by the `itqan` CLI: `apps/package_manager/` (catalog, resolve, download)
+  - package registry used by the `quran` CLI (quran-pm, formerly itqan-cli): `apps/package_manager/` (catalog, resolve, download)
   - tenant and public APIs: `apps/content/api/tenant/`, `apps/content/api/public/`, `apps/quran/api/public/`
   - side effects: new-version emails (`notify_asset_version_created`), Dependabot dispatch (`apps/dependabot/`)
 - Reuse the shared definition (`Asset.get_published_version`, `consumer_visible_q`, …) instead of re-deriving the rule with a new query; if a surface needs a different shape, add it next to the shared one.
@@ -230,7 +230,7 @@ Rules that decide what consumers can see or download — asset `status`, `restri
 
 ## Serving file URLs (REQUIRED)
 Files live in Cloudflare R2. How a URL is built decides whether Cloudflare caches the file and whether the usage reports can see the request (Logpush only covers our own hosts: `storage.cms.itqan.dev`, `api.cms.itqan.dev` and their `staging.` twins).
-- **Open-access files handed to consumers** (public/developer API, `itqan` CLI package registry, gallery, tenant APIs, generated JSON/CSV that embeds file links): use `apps.core.utils.media_urls.public_media_url(file, request)`. On R2 it returns `CLOUDFLARE_R2_PUBLIC_BASE_URL/media/<name>` (the CDN custom domain); locally it falls back to the absolute media URL.
+- **Open-access files handed to consumers** (public/developer API, `quran` CLI package registry, gallery, tenant APIs, generated JSON/CSV that embeds file links): use `apps.core.utils.media_urls.public_media_url(file, request)`. On R2 it returns `CLOUDFLARE_R2_PUBLIC_BASE_URL/media/<name>` (the CDN custom domain); locally it falls back to the absolute media URL.
 - **Do not hand consumers `FieldFile.url`.** `MediaFileStorage` signs it: on staging/production it is a presigned link to the private bucket endpoint (`<account>.r2.cloudflarestorage.com`), which bypasses the CDN cache and every usage report (no country, app, listener or install counts).
 - **Restricted assets** (`is_open_access=False`): keep the signed, expiring `FieldFile.url` (or `generate_presigned_download_url` for a forced download), and only after the access check (`enforce_asset_access_on_public_api`, `AssetAccess`). Never build a CDN URL for them.
 - **Forced downloads with a filename** (gallery): for open assets use the CDN URL plus `?download=<filename>` behind `GALLERY_DOWNLOADS_VIA_CDN` (a Cloudflare transform rule sets `Content-Disposition`); otherwise `generate_presigned_download_url`.
