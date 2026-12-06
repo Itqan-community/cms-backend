@@ -4,7 +4,7 @@ Explicit opt-in is required: rows are only ever created through
 :meth:`WatchedRepositoryService.opt_in`. Opt-out and suspension flip the
 status in place — rows are never deleted — and only ``opted_in`` rows are
 eligible for manifest discovery. This service is pure database access (no
-network), so it is intentionally not gated on ``ENABLE_ITQAN_DEPENDABOT``;
+network), so it is intentionally not gated on ``ENABLE_FANAR_DEPENDABOT``;
 that flag gates GitHub traffic in later phases.
 """
 
