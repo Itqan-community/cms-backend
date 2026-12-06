@@ -16,6 +16,7 @@ from apps.content.models import (
     StatusChoice,
 )
 from apps.content.tests.publishing import make_visible
+from apps.content.tests.tagging import tagged
 from apps.core.tests.base import BaseTestCase
 
 
@@ -800,6 +801,34 @@ class ListAssetTest(BaseTestCase):
         self.assertEqual(200, response.status_code, response.content)
         self.assertEqual(4, len(response.json()["results"]))
         self.assertEqual(len(single.captured_queries), len(many.captured_queries))
+
+    def test_list_assets_where_two_tags_match_should_count_the_asset_once_without_timing_subqueries(self):
+        # Arrange (two matching tags join the asset twice; DISTINCT folds them)
+        self._add_timing(self._make_recitation("Timed Recitation").recitation_qualities.get(is_default=True))
+        make_visible(
+            tagged(
+                baker.make(
+                    Asset,
+                    name="Tafsir And Translation",
+                    category=CategoryChoice.TEXT,
+                    template=AssetTemplateChoice.AYAH,
+                    status=StatusChoice.READY,
+                ),
+                "tafsir",
+                "translation",
+            )
+        )
+
+        # Act
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get("/cms-api/assets/?category=text&tag=tafsir&tag=translation", format="json")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        body = response.json()
+        self.assertEqual((1, 1), (body["count"], len(body["results"])))
+        count_sql = next(q["sql"] for q in queries.captured_queries if q["sql"].startswith("SELECT COUNT(*)"))
+        self.assertNotIn("timing", count_sql)
 
     # ── Timing level ──────────────────────────────────────────
 

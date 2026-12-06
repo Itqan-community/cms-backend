@@ -45,8 +45,30 @@ class NinjaPagination(NinjaPageNumberPagination):
         offset = (pagination.page - 1) * pagination.page_size
         return {
             "results": queryset[offset : offset + pagination.page_size],
-            "count": await self._aitems_count(queryset),
+            "count": await self._aitems_count(_count_queryset(queryset)),
         }
+
+    def _items_count(self, queryset: QuerySet) -> int:
+        return super()._items_count(_count_queryset(queryset))
+
+
+def _count_queryset(queryset: Any) -> Any:
+    """The queryset to count for a page: for a model queryset with DISTINCT, its distinct ids.
+
+    Counting `SELECT DISTINCT <every column and annotation>` makes Postgres evaluate each
+    annotation (e.g. the timing EXISTS subqueries) for every row only to count them; on
+    /cms-api/assets/ that took up to 3s in production (Sentry 161792399). Distinct rows of
+    one model are distinct ids, so the count is the same.
+    """
+    if (
+        isinstance(queryset, QuerySet)
+        and queryset.query.distinct
+        and not queryset.query.distinct_fields
+        and queryset._fields is None  # not a values() / values_list() queryset
+        and not queryset.query.combinator  # union() and friends can't take values()
+    ):
+        return queryset.values("pk").order_by()
+    return queryset
 
 
 class PublicRecitationPagination(NinjaPageNumberPagination):
