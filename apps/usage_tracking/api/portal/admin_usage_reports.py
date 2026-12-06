@@ -206,7 +206,7 @@ def admin_usage_recitation_coverage(
 @router.get(
     "admin/usage/cli-versions/",
     response={200: CliVersionsOut, **ADMIN_ERRORS},
-    description="itqan CLI installs and updates per asset version across every publisher (Itqan staff).",
+    description="quran-pm CLI installs and updates per asset version across every publisher (Itqan staff).",
 )
 def admin_usage_cli_versions(
     request: Request, params: CliVersionsQuery = Query(...), scope: AdminScopeQuery = Query(...)

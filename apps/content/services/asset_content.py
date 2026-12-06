@@ -1269,7 +1269,7 @@ class AssetContentService:
         """Make a committed version the one consumers see for its language
         (translations / tafsirs: only once fully approved). Any such version may
         be published, including an older one (a rollback), which needs a
-        ``reason``: the itqan CLI shows it to projects still locked to a version
+        ``reason``: the quran-pm CLI shows it to projects still locked to a version
         rolled back past. Re-publishing the current version is a no-op."""
         asset = self._get_asset_or_404(slug, category, publisher_q=publisher_q)
         version = self.get_version_or_404(slug, category, version_id, publisher_q=publisher_q)
@@ -1329,7 +1329,7 @@ class AssetContentService:
                 error_name="rollback_reason_required",
                 message=_(
                     "Give a reason for going back to an earlier version. Developers still using a newer "
-                    "version see it in the itqan CLI."
+                    "version see it in the quran-pm CLI."
                 ),
                 status_code=400,
             )

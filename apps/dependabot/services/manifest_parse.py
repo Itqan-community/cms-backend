@@ -220,7 +220,7 @@ class DiscoveryClassification:
 
 
 def parse_manifest_document(raw: bytes) -> ParsedManifest:
-    """Parse and validate ``itqan-assets.yaml`` (§2/§3). Raises ManifestDocumentError."""
+    """Parse and validate the manifest, ``quran-assets.yaml`` or ``itqan-assets.yaml`` (§2/§3). Raises ManifestDocumentError."""
     data = _load_single_mapping(raw, what="manifest")
     # ``assets_dir`` only says where the installer writes files; it doesn't
     # affect resolution, so it is validated for type and otherwise ignored.
@@ -231,7 +231,7 @@ def parse_manifest_document(raw: bytes) -> ParsedManifest:
         what="manifest",
     )
     schema_version = _require_version_one(data["schema_version"], field="schema_version", what="manifest")
-    # ``assets:`` with only comments under it (a fresh ``itqan init`` file) is empty.
+    # ``assets:`` with only comments under it (a fresh ``quran init`` file) is empty.
     assets_raw = data["assets"] if data["assets"] is not None else {}
     if not isinstance(assets_raw, dict):
         raise ManifestDocumentError("assets", "Manifest assets must be a mapping.")
@@ -262,7 +262,7 @@ def parse_manifest_document(raw: bytes) -> ParsedManifest:
 
 
 def parse_lockfile_document(raw: bytes) -> ParsedLockfile:
-    """Parse and validate ``itqan-assets.lock`` (§5). Raises ManifestDocumentError."""
+    """Parse and validate the lockfile, ``quran-assets.lock`` or ``itqan-assets.lock`` (§5). Raises ManifestDocumentError."""
     data = _load_single_mapping(raw, what="lockfile")
     _require_keys(
         data,
