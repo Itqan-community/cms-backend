@@ -306,8 +306,14 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
                 try:
                     parsed = _parse_json_bytes(f.read())
                     surah_number, rows = parsed.surah_number, parsed.ayahs
+                except (ValueError, KeyError, TypeError, AttributeError) as e:
+                    # A malformed file is the uploader's mistake, and file_errors already tells
+                    # them about it. Keep it out of the error log (Sentry 157183160).
+                    logger.warning(f"Rejected timestamp file {f.name}: {e}")
+                    file_errors.append(f"{f.name}: {e}")
+                    continue
                 except Exception as e:
-                    logger.error(f"Failed to parse timestamp file {f.name}: {e}")
+                    logger.exception(f"Failed to parse timestamp file {f.name}: {e}")
                     file_errors.append(f"{f.name}: {e}")
                     continue
 
