@@ -103,7 +103,7 @@ Paths are not versioned: there is no `/v1/` and none is planned. A breaking chan
    - `Deprecation: @<unix-timestamp>`: when the old behaviour was deprecated ([RFC 9745](https://www.rfc-editor.org/rfc/rfc9745))
    - `Sunset: <HTTP-date>`: when it stops working ([RFC 8594](https://www.rfc-editor.org/rfc/rfc8594))
    - `Link: <docs page>; rel="deprecation"`: where the change is described
-3. **The itqan CLI first.** A CLI release that handles the new behaviour ships before the old one is removed.
+3. **The quran-pm CLI first.** A CLI release that handles the new behaviour ships before the old one is removed.
 4. **Removal.** After the `Sunset` date the old behaviour is gone.
 
 ```http
