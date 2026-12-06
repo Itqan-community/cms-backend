@@ -30,7 +30,8 @@ from collections import defaultdict
 from datetime import timedelta
 import logging
 
-from django.db.models import Count, Prefetch, Q
+from django.db.models import Count, F, Prefetch, Q, Window
+from django.db.models.functions import RowNumber
 from django.utils import timezone
 
 from apps.content.models import (
@@ -387,9 +388,8 @@ def compute_personalized_recommendations() -> dict:
     visible_assets = _visible_asset_values()
     by_reciter, by_riwayah, by_qiraah, by_category, asset_by_id = _build_facet_index(visible_assets)
 
-    user_ids = list(
-        UsageEvent.objects.filter(created_at__gte=since).values_list("developer_user_id", flat=True).distinct()
-    )
+    histories = _recent_histories(since)
+    user_ids = list(histories)
 
     keys_written = 0
     with redis_client.pipeline() as pipe:
@@ -397,11 +397,7 @@ def compute_personalized_recommendations() -> dict:
             key = personalized_key(user_id)
             pipe.delete(key)
 
-            history_asset_ids = list(
-                UsageEvent.objects.filter(developer_user_id=user_id, created_at__gte=since)
-                .order_by("-created_at")
-                .values_list("asset_id", flat=True)[:PERSONALIZED_HISTORY_LIMIT]
-            )
+            history_asset_ids = histories[user_id]
             seen_ids = set(history_asset_ids)
             profile = [asset_by_id[aid] for aid in history_asset_ids if aid in asset_by_id]
             if not profile:
@@ -421,6 +417,22 @@ def compute_personalized_recommendations() -> dict:
 
     logger.info(f"compute_personalized_recommendations: scored {len(user_ids)} users, wrote {keys_written} keys")
     return {"users_scored": len(user_ids), "keys_written": keys_written}
+
+
+def _recent_histories(since) -> dict[int, list[int]]:
+    """Each user active since `since`: the asset ids of their latest PERSONALIZED_HISTORY_LIMIT
+    usage events, newest first. One query for every user (Sentry 161403970 flagged one per user)."""
+    rows = (
+        UsageEvent.objects.filter(created_at__gte=since)
+        .annotate(position=Window(RowNumber(), partition_by=[F("developer_user_id")], order_by=F("created_at").desc()))
+        .filter(position__lte=PERSONALIZED_HISTORY_LIMIT)
+        .order_by("developer_user_id", "position")
+        .values_list("developer_user_id", "asset_id")
+    )
+    histories: dict[int, list[int]] = {}
+    for user_id, asset_id in rows:
+        histories.setdefault(user_id, []).append(asset_id)
+    return histories
 
 
 def get_personalized_asset_ids(user_id: int, limit: int = PERSONALIZED_TOP_N) -> list[int]:
