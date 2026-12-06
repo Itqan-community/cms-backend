@@ -18,7 +18,7 @@ from apps.dependabot.services.manifest_parse import (
     parse_lockfile_document,
     parse_manifest_document,
 )
-from apps.package_manager.services.columns_comment import MARKER as COLUMNS_COMMENT_MARKER
+from apps.package_manager.services.columns_comment import MARKERS as COLUMNS_COMMENT_MARKERS
 
 
 def update_manifest_content(
@@ -32,8 +32,8 @@ def update_manifest_content(
 
     Preserves comments, whitespace, and surrounding keys. When ``columns_comment``
     is given, it is called with the entry key's indentation and the
-    ``# itqan:columns`` lines directly above the entry are replaced by the lines it
-    returns (``[]`` removes them); every other comment is left alone. Flow-style
+    ``# quran-pm:columns`` / ``# itqan:columns`` lines directly above the entry are
+    replaced by the lines it returns (``[]`` removes them); every other comment is left alone. Flow-style
     entries get no block.
     Validates the modified document using :func:`parse_manifest_document`.
     Raises :class:`ManifestDocumentError` if the slug is not found or if the
@@ -134,7 +134,7 @@ def update_manifest_content(
 
 
 def refresh_columns_comment(raw_manifest: bytes, slug: str, columns_comment: Callable[[str], list[str]]) -> bytes:
-    """``raw_manifest`` with only the ``# itqan:columns`` block above entry ``slug``
+    """``raw_manifest`` with only the columns block (either marker) above entry ``slug``
     replaced — every other byte, the version line included, is kept. Returns the
     input unchanged when the block is already current, or when ``slug`` has no
     block-style entry.
@@ -164,11 +164,11 @@ def refresh_columns_comment(raw_manifest: bytes, slug: str, columns_comment: Cal
 
 
 def _replace_columns_comment(lines: list[str], block: list[str]) -> None:
-    """Swap the marker lines at the end of ``lines`` (those directly above the
-    entry key about to be appended) for ``block``, ending its lines like the
-    manifest's (CRLF or LF)."""
+    """Swap the marker lines (either marker) at the end of ``lines`` (those directly
+    above the entry key about to be appended) for ``block``, ending its lines like
+    the manifest's (CRLF or LF)."""
     newline = "\r\n" if any(line.endswith("\r\n") for line in lines) else "\n"
-    while lines and lines[-1].lstrip().startswith(COLUMNS_COMMENT_MARKER):
+    while lines and lines[-1].lstrip().startswith(COLUMNS_COMMENT_MARKERS):
         lines.pop()
     lines.extend(f"{line}{newline}" for line in block)
 
