@@ -794,7 +794,7 @@ flowchart TB
 
     AV -->|in_gallery| D1["CMS website<br/>list, detail, download"]
     AV -->|in_public_api| D2["Developers API<br/>programmatic access, recommendations"]
-    AV -->|in_cli| D3["Package manager<br/>itqan install (requires a SemVer version name)"]
+    AV -->|in_cli| D3["Package manager<br/>quran install (requires a SemVer version name)"]
     AV -->|in_tenants| D4["Tenant API<br/>publisher domains"]
 ```
 
