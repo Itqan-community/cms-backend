@@ -21,6 +21,7 @@ from apps.content.models import (
     Riwayah,
 )
 from apps.content.services.admin.recitation_audio_slicing_service import RecitationAudioSlicingService
+from apps.content.tests.ffmpeg import ffmpeg_failing_with_non_utf8_stderr
 from apps.core.ninja_utils.errors import ItqanError
 from apps.core.tests.base import BaseTestCase
 
@@ -801,3 +802,17 @@ class TestRecitationAudioSlicingService(BaseTestCase):
 
         self._assert_slicing_rejected(ctx, "storage_error", 503)
         self.assertNotIn("internal-r2.local", ctx.exception.message)
+
+    def test_run_ffmpeg_where_stderr_is_not_utf8_should_raise_slicing_failed(self):
+        # Arrange
+        source, output = Path("in.mp3"), Path("out.mp3")
+
+        # Act
+        with (
+            patch("subprocess.run", side_effect=ffmpeg_failing_with_non_utf8_stderr),
+            self.assertRaises(ItqanError) as ctx,
+        ):
+            self.service._run_ffmpeg(source, output, 0, 1000, {})
+
+        # Assert
+        self.assertEqual("slicing_failed", ctx.exception.error_name)

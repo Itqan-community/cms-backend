@@ -20,6 +20,7 @@ from apps.content.services.admin.recitation_waveform_peaks_service import (
     reduce_pcm_to_peaks,
 )
 from apps.content.tasks import compute_track_waveform_peaks_task
+from apps.content.tests.ffmpeg import ffmpeg_failing_with_non_utf8_stderr
 from apps.core.ninja_utils.errors import ItqanError
 from apps.core.tests.base import BaseTestCase
 
@@ -182,6 +183,17 @@ class TestRecitationWaveformPeaksService(BaseTestCase):
         self.assertEqual("waveform_failed", ctx.exception.error_name)
         self.track.refresh_from_db()
         self.assertFalse(self.track.waveform_peaks)
+
+    def test_compute_for_track_where_ffmpeg_stderr_is_not_utf8_should_raise_waveform_failed(self):
+        # Arrange
+        side_effect = ffmpeg_failing_with_non_utf8_stderr
+
+        # Act
+        with self._patch_ffmpeg(side_effect=side_effect), self.assertRaises(ItqanError) as ctx:
+            self.service.compute_for_track(self.track.id)
+
+        # Assert
+        self.assertEqual("waveform_failed", ctx.exception.error_name)
 
     def test_compute_for_track_where_ffmpeg_times_out_should_raise_waveform_failed(self):
         # Arrange
