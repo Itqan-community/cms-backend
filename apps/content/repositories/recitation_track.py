@@ -75,6 +75,13 @@ class RecitationTrackRepository:
         if previous and previous != name:
             field.storage.delete(previous)
 
+    def track_exists(self, *, asset_id: int, quality_id: int, surah_number: int) -> bool:
+        return self.model.objects.filter(asset_id=asset_id, quality_id=quality_id, surah_number=surah_number).exists()
+
+    def audio_file_in_use(self, name: str) -> bool:
+        """Whether any track stores ``name`` as its audio file."""
+        return self.model.objects.filter(audio_file=name).exists()
+
     def get_track_ids_for_waveform_peaks(self, only_missing: bool = True) -> list[int]:
         """Track ids with an audio file, optionally only those whose peaks are not computed yet."""
         qs = self.model.objects.exclude(audio_file="")
