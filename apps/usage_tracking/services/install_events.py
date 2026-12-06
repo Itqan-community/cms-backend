@@ -20,7 +20,7 @@ from apps.usage_tracking.services.traffic_identity import install_id_for, listen
 from apps.usage_tracking.services.usage_apps import app_for_key
 from apps.users.models import APIKey
 
-# Resolves made only to check for newer versions (`quran outdated`) are not installs.
+# Resolves made only to check for newer versions (`quran-pm outdated`) are not installs.
 _NON_INSTALL_COMMANDS = frozenset({"outdated"})
 
 

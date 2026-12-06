@@ -231,7 +231,7 @@ def parse_manifest_document(raw: bytes) -> ParsedManifest:
         what="manifest",
     )
     schema_version = _require_version_one(data["schema_version"], field="schema_version", what="manifest")
-    # ``assets:`` with only comments under it (a fresh ``quran init`` file) is empty.
+    # ``assets:`` with only comments under it (a fresh ``quran-pm init`` file) is empty.
     assets_raw = data["assets"] if data["assets"] is not None else {}
     if not isinstance(assets_raw, dict):
         raise ManifestDocumentError("assets", "Manifest assets must be a mapping.")

@@ -55,7 +55,7 @@ Both files live at the **root** of the consuming application's repository. V1 su
 exactly one manifest per repository.
 
 > **Old file names.** The CLI was called itqan-cli (command `itqan`) before it became quran-pm
-> (command `quran`), and its files were `itqan-assets.yaml` and `itqan-assets.lock`. Those names
+> (command `quran-pm`, alias `quran`), and its files were `itqan-assets.yaml` and `itqan-assets.lock`. Those names
 > are still accepted: the CLI and Itqan Dependabot use `quran-assets.yaml` / `quran-assets.lock`
 > when either exists, and otherwise the `itqan-assets.*` pair. A repository keeps the names it
 > has: neither tool renames the files or adds the new pair next to the old one. New projects get
@@ -65,8 +65,8 @@ exactly one manifest per repository.
 
 ## 2. The manifest: `quran-assets.yaml`
 
-The `quran` command comes from [quran-pm](https://github.com/Itqan-community/itqan-cli); see its README to install it.
-`quran init` creates a starter manifest in the current folder, and `quran browse` lets you search
+The `quran-pm` command (also available as the shorter alias `quran`) comes from [quran-pm](https://github.com/Itqan-community/itqan-cli); see its README to install it.
+`quran-pm init` creates a starter manifest in the current folder, and `quran-pm browse` lets you search
 the catalog and add assets to it. `init` asks the registry's catalog
 (`GET /packages/`) for a few installable assets — only open-access ones unless an API key is
 given — and writes an entry for each, with a comment listing the asset's available languages
@@ -78,7 +78,7 @@ example entries commented out, which installs nothing until they are filled in.
 ```yaml
 schema_version: 1
 
-# Where `quran install` puts downloaded files, relative to this file.
+# Where `quran-pm install` puts downloaded files, relative to this file.
 # Optional; defaults to "assets".
 assets_dir: "src/assets/quran"
 
@@ -206,10 +206,10 @@ later.
 ### Column comment block
 
 A translation or tafsir can have several text columns (say `question` and `answer`), and
-its CSV has one header per column. When an entry installs such an asset, `quran add` (and
-`quran browse`) writes a comment block directly above the entry describing the file, and
-`quran install` and Itqan Dependabot keep it current when the resolved version's columns change
-(`quran init`'s commented-out examples get none; the first install adds it):
+its CSV has one header per column. When an entry installs such an asset, `quran-pm add` (and
+`quran-pm browse`) writes a comment block directly above the entry describing the file, and
+`quran-pm install` and Itqan Dependabot keep it current when the resolved version's columns change
+(`quran-pm init`'s commented-out examples get none; the first install adds it):
 
 ```yaml
 assets:
@@ -673,7 +673,7 @@ change the constraint in the manifest and re-resolve.
 A `FRESH` install keeps the locked versions even when newer ones exist. To let the client say so,
 it sends each entry's manifest range as `constraint` next to the locked `version`, and the resolve
 response reports `latest_in_range` and `latest_version` (see PACKAGE_ARTIFACT.md §9.1). The client
-only reports them; it never installs them without a re-resolve (`quran install --force`, or a
+only reports them; it never installs them without a re-resolve (`quran-pm install --force`, or a
 manifest change).
 
 ### Published versions do not change underneath you
@@ -847,7 +847,7 @@ and it prevents a draft reaching production on the day someone does publish one.
 
 You have two pieces of information: the constraint you *declared* in `quran-assets.yaml`, and
 the version you currently have *locked* in `quran-assets.lock`. When new versions appear in
-the catalog, automated tooling (such as `quran outdated` or the updater in #427) classifies
+the catalog, automated tooling (such as `quran-pm outdated` or the updater in #427) classifies
 the state into one of three discrete categories:
 
 1. **Up to date**: No visible candidate version has higher SemVer precedence than the
@@ -944,7 +944,7 @@ deliberately says nothing about:
 | Concern | Owner |
 |---|---|
 | Registry HTTP API — endpoints, auth, payload shapes | [#417](https://github.com/Itqan-community/cms-backend/issues/417) |
-| `quran install` — CLI behavior, unpacking, writing files to disk | [#422](https://github.com/Itqan-community/cms-backend/issues/422) |
+| `quran-pm install` — CLI behavior, unpacking, writing files to disk | [#422](https://github.com/Itqan-community/cms-backend/issues/422) |
 | Archive packaging, checksums, artifact identity | [#425](https://github.com/Itqan-community/cms-backend/issues/425) / [`PACKAGE_ARTIFACT.md`](./PACKAGE_ARTIFACT.md) |
 | GitHub App discovery of repositories | [#426](https://github.com/Itqan-community/cms-backend/issues/426) |
 | Opening and refreshing update PRs | [#427](https://github.com/Itqan-community/cms-backend/issues/427) |
