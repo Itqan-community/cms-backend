@@ -103,7 +103,7 @@ def _make_watched_repo(*, status: str = WatchedRepository.StatusChoice.OPTED_IN)
 
 @pytest.fixture(autouse=True)
 def enable_dependabot(settings):
-    settings.ENABLE_ITQAN_DEPENDABOT = True
+    settings.ENABLE_FANAR_DEPENDABOT = True
     settings.GITHUB_APP_ID = 1
     settings.GITHUB_APP_PRIVATE_KEY = "fake-pem"
     settings.GITHUB_API_BASE_URL = "https://api.github.com"
@@ -426,7 +426,7 @@ def test_skips_when_repository_not_opted_in():
 
 
 def test_skips_when_dependabot_disabled(settings):
-    settings.ENABLE_ITQAN_DEPENDABOT = False
+    settings.ENABLE_FANAR_DEPENDABOT = False
     updater = _make_updater()
     watched = _make_watched_repo()
     version = _make_asset_and_version(name="1.3.0")

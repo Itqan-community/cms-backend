@@ -82,7 +82,7 @@ Operational rules:
 
 Webhook deliveries are idempotent (repeated deliveries change nothing),
 unsupported events/actions are acknowledged and ignored, and everything
-stays inert while `ENABLE_ITQAN_DEPENDABOT` is `False`.
+stays inert while `ENABLE_FANAR_DEPENDABOT` is `False`.
 
 Delivery deduplication: `X-GitHub-Delivery` GUIDs are stable across
 redeliveries, so each verified delivery is recorded once
@@ -105,7 +105,7 @@ fields to work around this.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `ENABLE_ITQAN_DEPENDABOT` | `False` | Master switch; all GitHub traffic stays off until enabled |
+| `ENABLE_FANAR_DEPENDABOT` | `False` | Master switch; all GitHub traffic stays off until enabled. Its old name `ENABLE_ITQAN_DEPENDABOT` is still read when this one is unset |
 | `GITHUB_APP_ID` | `0` | GitHub App ID (positive integer) |
 | `GITHUB_APP_PRIVATE_KEY` | `""` | PEM text or path to a PEM file (via `read_file`) |
 | `GITHUB_API_BASE_URL` | `https://api.github.com` | API base (https only) |
@@ -125,7 +125,7 @@ fields to work around this.
    `https://<cms-host>/cms-api/dependabot/github/webhook/` and generate a
    signing secret → `GITHUB_WEBHOOK_SECRET`.
 4. Generate a private key → `GITHUB_APP_PRIVATE_KEY` (value or file path).
-5. Set `ENABLE_ITQAN_DEPENDABOT=True` only when ready to receive traffic.
+5. Set `ENABLE_FANAR_DEPENDABOT=True` only when ready to receive traffic.
 6. Install the App on a test repository and confirm a `WatchedRepository`
    row appears `opted_in`; remove it and confirm `opted_out`.
 
