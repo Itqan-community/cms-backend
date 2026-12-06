@@ -248,6 +248,39 @@ class PackageSingleResolveAPITests(BaseTestCase):
         self.assertEqual(200, response.status_code, response.content)
         self.assertFalse(TrafficEvent.objects.exists())
 
+    def test_resolve_single_where_quran_pm_resolves_should_record_install_event(self):
+        # Arrange
+        from apps.usage_tracking.models import TrafficEvent, TrafficKind
+
+        asset = self._create_asset_with_versions("install-me-quran", ["1.0.0"])
+
+        # Act
+        response = self.client.get(
+            f"/packages/resolve/{asset.slug}/?version=1.0.0",
+            headers={"user-agent": "quran-pm/1.0.0", "x-quran-pm-install-id": "u-1", "x-quran-pm-command": "add"},
+        )
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        event = TrafficEvent.objects.get(kind=TrafficKind.CLI_INSTALL)
+        self.assertEqual((asset.id, "cli"), (event.asset_id, event.channel))
+
+    def test_resolve_single_where_quran_pm_outdated_check_should_not_record_install(self):
+        # Arrange
+        from apps.usage_tracking.models import TrafficEvent
+
+        asset = self._create_asset_with_versions("check-me-quran", ["1.0.0"])
+
+        # Act
+        response = self.client.get(
+            f"/packages/resolve/{asset.slug}/?version=1.0.0",
+            headers={"user-agent": "quran-pm/1.0.0", "x-quran-pm-command": "outdated"},
+        )
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertFalse(TrafficEvent.objects.exists())
+
 
 class PackageManifestResolveAPITests(BaseTestCase):
     def setUp(self):
