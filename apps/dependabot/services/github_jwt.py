@@ -1,4 +1,4 @@
-"""GitHub App JWT generation for the Itqan Dependabot updater.
+"""GitHub App JWT generation for the Fanar Dependabot updater.
 
 Signs short-lived (max 10 minute) RS256 JWTs that authenticate as a GitHub
 App. The JWT is exchanged at ``POST /app/installations/{id}/access_tokens``

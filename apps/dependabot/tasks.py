@@ -1,4 +1,4 @@
-"""Celery background tasks for Itqan Dependabot PR automation (ITQ-28 / #427).
+"""Celery background tasks for Fanar Dependabot PR automation (ITQ-28 / #427).
 
 Handles fan-out across opted-in repositories, batching, rate-limiting backoff,
 and retry mechanisms for version-bump PRs.

@@ -178,7 +178,7 @@ Each quality is one variant of the same recitation and holds all 114 surahs.
 
 ---
 
-## 4. Itqan Dependabot & asset package manager 📋 — Medium-high priority
+## 4. Fanar Dependabot & asset package manager 📋 — Medium-high priority
 
 ### Problem
 
