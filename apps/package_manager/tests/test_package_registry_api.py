@@ -1,7 +1,9 @@
 from unittest import skipUnless
 
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 from model_bakery import baker
 
 from apps.content.models import (
@@ -279,6 +281,30 @@ class PackageManifestResolveAPITests(BaseTestCase):
         # Results ordered by slug byte sequence
         self.assertEqual("asset-alpha", body["results"][0]["slug"])
         self.assertEqual("asset-beta", body["results"][1]["slug"])
+
+    def test_resolve_manifest_where_many_packages_should_look_up_their_assets_in_one_query(self):
+        # Arrange
+        slugs = [f"asset-{index}" for index in range(4)]
+        for slug in slugs:
+            self._create_asset_with_versions(slug, ["1.0.0"])
+
+        # Act
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.post(
+                "/packages/resolve/manifest/",
+                data={"assets": dict.fromkeys(slugs, "1.0.0")},
+                content_type="application/json",
+            )
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(4, len(response.json()["results"]))
+        asset_lookups = [
+            q["sql"]
+            for q in queries.captured_queries
+            if q["sql"].startswith('SELECT "content_asset"') and '"content_asset"."slug"' in q["sql"]
+        ]
+        self.assertEqual(1, len(asset_lookups), asset_lookups)
 
     def test_resolve_manifest_where_one_unknown_raises_asset_not_found(self):
         self._create_asset_with_versions("known-asset", ["1.0.0"])
