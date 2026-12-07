@@ -15,6 +15,7 @@ from apps.content.models import (
     RecitationQuality,
     RecitationSentenceTiming,
     RecitationSurahTrack,
+    RecitationTimingSource,
     RecitationWordTiming,
     Reciter,
     Riwayah,
@@ -462,6 +463,30 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
             (10_100, 19_400, 9_300), (self.timings[2].start_ms, self.timings[2].end_ms, self.timings[2].duration_ms)
         )
         self.assertEqual(10_100, body["ayahs"][1]["start_ms"])
+
+    def test_put_track_timings_where_tool_timings_change_should_mark_the_source_tool_manual(self):
+        # Arrange (as Munajjam's editor does: tool timings adjusted by hand become "tool+manual")
+        self.authenticate_user(self.staff_user)
+        RecitationTimingSource.objects.create(track=self.track, format_version=2, made_by="munajjam", method="tool")
+
+        # Act
+        response = self._put(self._rows(a_2=(10_100, 19_400)))
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual("tool+manual", RecitationTimingSource.objects.get(track=self.track).method)
+
+    def test_put_track_timings_where_nothing_changes_should_keep_the_source_method(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        RecitationTimingSource.objects.create(track=self.track, format_version=2, made_by="munajjam", method="tool")
+
+        # Act
+        response = self._put(self._rows())
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual("tool", RecitationTimingSource.objects.get(track=self.track).method)
 
     def test_put_track_timings_where_revision_is_stale_should_409(self):
         # Arrange

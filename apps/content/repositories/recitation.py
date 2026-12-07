@@ -14,6 +14,7 @@ from apps.content.models import (
     RecitationAyahTiming,
     RecitationSentenceTiming,
     RecitationSurahTrack,
+    RecitationTimingSource,
     RecitationWordTiming,
     Reciter,
     Riwayah,
@@ -238,7 +239,7 @@ class RecitationRepository(BaseRecitationRepository):
         skips the per-row ``post_delete`` signals (one audit insert and one storage call
         each): the history tombstones are written in one bulk insert instead.
         """
-        for finer in (RecitationWordTiming, RecitationSentenceTiming):
+        for finer in (RecitationWordTiming, RecitationSentenceTiming, RecitationTimingSource):
             # No files and no history on these: a raw delete skips the per-row signals.
             finer.objects.filter(track__asset_id=asset_id, track__quality_id=quality_id)._raw_delete(finer.objects.db)
 
