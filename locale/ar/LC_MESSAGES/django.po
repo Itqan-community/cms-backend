@@ -340,8 +340,27 @@ msgstr "فشل بدء الرفع (خطأ R2: {error_code})."
 msgid "A track for surah {surah_number} already exists in quality {quality_id}."
 msgstr "يوجد بالفعل مقطع للسورة {surah_number} في الجودة {quality_id}."
 
-msgid "Missing surah_id in uploaded JSON"
-msgstr "الحقل surah_id مفقود في ملف JSON المرفوع"
+msgid "Missing surah_number in uploaded JSON"
+msgstr "الحقل surah_number مفقود في ملف JSON المرفوع"
+
+#, python-brace-format
+msgid "Invalid surah_number {value}: expected 1 to 114"
+msgstr "قيمة surah_number غير صالحة {value}: المتوقع من 1 إلى 114"
+
+#, python-brace-format
+msgid "Unsupported format_version {value}"
+msgstr "قيمة format_version غير مدعومة {value}"
+
+#, python-brace-format
+msgid "Unsupported time_origin {value}: times must start at the audio file"
+msgstr "قيمة time_origin غير مدعومة {value}: يجب أن تُحسب الأوقات من بداية الملف الصوتي"
+
+#, python-brace-format
+msgid "Unsupported time_unit {value}: expected second or millisecond"
+msgstr "قيمة time_unit غير مدعومة {value}: المتوقع second أو millisecond"
+
+msgid "Timing JSON must be an object"
+msgstr "يجب أن يكون ملف التوقيت JSON كائنًا"
 
 #, python-brace-format
 msgid "Invalid timing for ayah {ayah_number}: end < start"

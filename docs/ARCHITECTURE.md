@@ -1183,8 +1183,16 @@ untimed ones are rejected with `ayah_not_timed`; it takes the same track lock as
 and does not gate anything. A saved change sends an approved ayah back to `unreviewed`; a flagged
 one stays flagged. The track list returns `reviewed_ayahs_count` (approved ayahs) per track.
 
-**Word and sentence timings.** Alignment files (Munajjam's format: `ayahs[].words[]` and
-`breath_groups[]`, times in seconds) also fill `RecitationWordTiming` (per track, keyed by
+**Timing file format.** `POST /portal/timing/upload/` takes one JSON file per surah in Munajjam's
+alignment format. Format v2 names the surah `surah_number` and declares `format_version` (2),
+`time_unit` (`second` or `millisecond`) and `time_origin` (`start_of_audio_file`); the older v1
+uses `surah_id` and declares nothing (seconds from the start of the audio file). Both are accepted.
+A file with an unsupported `format_version`, `time_unit` or `time_origin`, or a surah outside
+1..114, is refused (`upload_failed`, the reason in `file_errors`) rather than stored with wrong
+times. v2's other fields (`riwayah`, `audio_file`, `audio_sha256`, `reciter_code`, `made_by`, ...)
+are informational and not stored.
+
+**Word and sentence timings.** Alignment files (`ayahs[].words[]` and `breath_groups[]`) also fill `RecitationWordTiming` (per track, keyed by
 `ayah_key` + `order`, the word's place in what was recited, so a reciter's restart
 (`repetition_type` `waqf_ibtida`, `verse_retake`) keeps its repeated words; `position` points at
 the word in the ayah's text) and `RecitationSentenceTiming` (breath groups, numbered `index` 1..n
