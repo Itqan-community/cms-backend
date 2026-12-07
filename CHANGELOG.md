@@ -1,3 +1,40 @@
+## v3.4.0 (2026-12-07)
+
+### Feat
+
+- name the service Fanar API in the health check
+- **timings**: follow the Munajjam v2 / Marqoom spec on timing uploads
+- **timings**: accept Munajjam alignment format v2 uploads
+- **dependabot**: name Fanar Dependabot in the not-opted-in error
+- **dependabot**: sign PRs and messages as Fanar Dependabot
+- **dependabot**: open bump PRs on fanar-dependabot/ branches, still updating open itqan-dependabot/ ones
+- **dependabot**: send the fanar-dependabot user agent to GitHub
+- **dependabot**: rename ENABLE_ITQAN_DEPENDABOT to ENABLE_FANAR_DEPENDABOT, still reading the old name
+- **api**: send X-Fanar-App / X-Fanar-Warning alongside the deprecated X-Itqan-* headers
+- name the CLI quran-pm (`quran add <slug>`) in user-facing and API-doc strings
+- **dependabot**: write the # quran-pm:columns marker in quran-assets.yaml, read both markers
+- **dependabot**: prefer quran-assets.yaml/.lock, falling back to itqan-assets.*
+- **usage**: read the X-Quran-Pm-* install headers, falling back to X-Itqan-*
+- **usage**: count quran-pm user agents as CLI traffic
+
+### Fix
+
+- **docs**: call the API host, not the web app, in the client-version examples
+- **timings**: refuse a fractional format_version or surah_number instead of truncating it
+- **content**: never delete an existing track's audio on a duplicate upload
+- **core**: log path-throttle bursts only from our own web pages
+- **content**: skip the waveform of a track whose audio is missing from storage
+- **core**: time out a stalled SMTP connection after 20 seconds
+- **usage**: skip a Logpush file another import run already stored
+- **content**: log a malformed timing upload as a warning
+- **content**: survive non-UTF-8 ffmpeg output when cutting and decoding audio
+
+### Perf
+
+- **content**: read every user's recent history in one query for personalized recommendations
+- **package-manager**: look up a manifest's assets in one query
+- **core**: count a distinct page by its ids
+
 ## v3.3.0 (2026-12-07)
 
 ### Feat
