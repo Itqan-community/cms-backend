@@ -283,7 +283,7 @@ function BuiltForEcosystem(): ReactNode {
         </Heading>
         <p className={styles.sectionLede}>
           <Translate id="homepage.audience.lede">
-            Whether you ship apps, write papers, or build curricula — Itqan gives you the same trusted foundation.
+            Whether you ship apps, write papers, or build curricula — Fanar gives you the same trusted foundation.
           </Translate>
         </p>
         <div className={styles.buildGrid}>
@@ -343,12 +343,12 @@ const WHY_ITEMS: {
   },
 ];
 
-function WhyItqan(): ReactNode {
+function WhyFanar(): ReactNode {
   return (
     <section className={styles.section}>
       <div className={styles.container}>
         <Heading as="h2" className={styles.sectionTitle}>
-          <Translate id="homepage.why.title">Why Itqan</Translate>
+          <Translate id="homepage.why.title">Why Fanar</Translate>
         </Heading>
         <p className={styles.sectionLede}>
           <Translate id="homepage.why.lede">
@@ -413,7 +413,7 @@ export default function Home(): ReactNode {
       <main>
         <BuiltForEcosystem />
         <WhatYouCanBuild />
-        <WhyItqan />
+        <WhyFanar />
         <BuildItqanCMS />
       </main>
     </Layout>
