@@ -1253,6 +1253,10 @@ msgid "{slug} is open access; no request is needed."
 msgstr "{slug} متاح للجميع؛ لا حاجة إلى طلب."
 
 #, python-brace-format
+msgid "{version} is not a valid version."
+msgstr "{version} ليس رقم إصدار صالحًا."
+
+#, python-brace-format
 msgid "Language {language} is not available for asset {slug}."
 msgstr "اللغة {language} غير متاحة للمورد {slug}."
 

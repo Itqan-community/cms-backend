@@ -5,6 +5,7 @@ from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
 from ninja import Field, Query, Schema
 from ninja.pagination import paginate
+from pydantic import AwareDatetime
 
 from apps.content.asset_tag_schemas import AssetTagOut, CategoryFilter
 from apps.content.models import REVIEWED_CATEGORIES, Asset, AssetAccessRequest, AssetVersion
@@ -20,6 +21,7 @@ from apps.core.ninja_utils.tags import NinjaTag
 from apps.core.utils.media_urls import public_media_url
 from apps.package_manager.services.package_registry import (
     CatalogAccess,
+    PackageChangelog,
     PackageRegistryService,
     PackageRequest,
     ResolvedPackage,
@@ -444,3 +446,108 @@ def download_package_file(request: Request, asset_version_id: int, filename: str
     asset = version.asset
     version = service.ensure_package_file(version)
     return HttpResponseRedirect(_file_url(request, version, asset))
+
+
+MAX_CHANGELOG_ENTRIES = 200
+
+
+class PackageChangelogRequestIn(Schema):
+    name: str | None = Field(None, description="Manifest entry name, echoed back; defaults to the slug.")
+    slug: str
+    language: str | None = Field(None, description="Language rendition; defaults to the asset's source language.")
+    from_version: str | None = Field(
+        None, description="The installed version. Omit for a new entry: only `to_version` is listed."
+    )
+    to_version: str = Field(..., description="The version the update installs.")
+
+
+class PackageChangelogIn(Schema):
+    entries: list[PackageChangelogRequestIn] = Field(..., max_length=MAX_CHANGELOG_ENTRIES)
+
+
+class PackageChangelogVersionOut(Schema):
+    version: str
+    summary_en: str = Field(..., description="Release notes in English; empty when the publisher wrote none.")
+    summary_ar: str = Field(..., description="Release notes in Arabic; empty when the publisher wrote none.")
+    created_at: AwareDatetime
+    withdrawn: bool = Field(False, description="The publisher rolled back past this version; ranges no longer pick it.")
+
+
+class PackageChangelogEntryOut(Schema):
+    name: str
+    slug: str
+    language: str
+    asset_name: str
+    url: str = Field(..., description="The asset's page in the gallery.")
+    versions: list[PackageChangelogVersionOut] = Field(
+        ..., description="Versions in (`from_version`, `to_version`], newest first."
+    )
+
+
+class PackageChangelogOut(Schema):
+    results: list[PackageChangelogEntryOut]
+
+
+def _changelog_to_schema(name: str, changelog: PackageChangelog) -> PackageChangelogEntryOut:
+    asset = changelog.asset
+    return PackageChangelogEntryOut(
+        name=name,
+        slug=asset.slug,
+        language=changelog.asset_language.language,
+        asset_name=asset.name,
+        url=PackageRegistryService.gallery_url(asset),
+        versions=[
+            PackageChangelogVersionOut(
+                version=item.canonical_version,
+                summary_en=(item.version.summary_en or "").strip(),
+                summary_ar=(item.version.summary_ar or "").strip(),
+                created_at=item.version.created_at,
+                withdrawn=item.withdrawn,
+            )
+            for item in changelog.versions
+        ],
+    )
+
+
+@router.post(
+    "packages/changelog/",
+    response={
+        200: PackageChangelogOut,
+        401: NinjaErrorResponse[Literal["authentication_required"]],
+        403: NinjaErrorResponse[Literal["access_denied"]],
+        404: NinjaErrorResponse[Literal["asset_not_found"]] | NinjaErrorResponse[Literal["language_not_found"]],
+        400: NinjaErrorResponse[Literal["validation_error"]]
+        | NinjaErrorResponse[Literal["invalid_version"]]
+        | NinjaErrorResponse[Literal["category_not_installable"]],
+    },
+)
+def package_changelog(request: Request, body: PackageChangelogIn):
+    """Release notes for each update a pull request makes, as Dependabot shows them."""
+    service = PackageRegistryService()
+
+    # Look every slug's Asset up in one query, then check access before reading any version.
+    found = service.find_assets(entry.slug for entry in body.entries)
+    user = getattr(request, "user", None)
+    checked: set[str] = set()
+    for entry in body.entries:
+        asset = found.get(entry.slug)
+        if asset is None:
+            raise asset_not_found(entry.slug)
+        if entry.slug not in checked:
+            enforce_asset_access_on_public_api(user, asset)
+            checked.add(entry.slug)
+
+    results = [
+        _changelog_to_schema(
+            entry.name or entry.slug,
+            service.changelog(
+                entry.slug,
+                to_version=entry.to_version,
+                from_version=entry.from_version,
+                language=entry.language,
+                asset=found[entry.slug],
+            ),
+        )
+        for entry in body.entries
+    ]
+    return 200, PackageChangelogOut(results=results)
