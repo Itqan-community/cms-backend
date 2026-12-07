@@ -356,6 +356,35 @@ class ResolvedPackage:
     latest_in_range: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class ChangelogVersion:
+    """One version in an update's release notes."""
+
+    version: AssetVersion
+    canonical_version: str
+    withdrawn: bool
+
+
+@dataclass(frozen=True, slots=True)
+class PackageChangelog:
+    """The release notes of one manifest entry's update, newest version first."""
+
+    asset: Asset
+    asset_language: AssetLanguage
+    versions: list[ChangelogVersion]
+
+
+def _parse_changelog_version(version: str) -> SemVer:
+    semver = _parse_candidate_version(version)
+    if semver is None:
+        raise ItqanError(
+            error_name="invalid_version",
+            message=_("{version} is not a valid version.").format(version=version),
+            status_code=400,
+        )
+    return semver
+
+
 def asset_not_found(slug: str) -> ItqanError:
     return ItqanError(
         error_name="asset_not_found",
@@ -611,6 +640,11 @@ class PackageRegistryService:
         """The asset's page in the CMS, where access is requested; None for open assets."""
         if asset.is_open_access:
             return None
+        return PackageRegistryService.gallery_url(asset)
+
+    @staticmethod
+    def gallery_url(asset: Asset) -> str:
+        """The asset's public page in the CMS gallery."""
         return f"{settings.FRONTEND_BASE_URL}/gallery/asset/{asset.pk}"
 
     def _ensure_installable(self, asset: Asset) -> None:
@@ -728,6 +762,84 @@ class PackageRegistryService:
             for state in self.version_statuses(asset, rendition)
             if state.status == PackageVersionStatus.RELEASED
         ]
+
+    def changelog(
+        self,
+        slug: str,
+        *,
+        to_version: str,
+        from_version: str | None = None,
+        language: str | None = None,
+        asset: Asset | None = None,
+    ) -> PackageChangelog:
+        """The release notes an update from ``from_version`` to ``to_version`` brings.
+
+        Lists the versions of one language rendition in ``(from_version, to_version]``
+        that consumers could install (released or withdrawn), newest first, as an
+        update pull request shows them. Prereleases between the two are left out,
+        as ranges skip them; ``to_version`` is listed even when it is one. Without
+        ``from_version`` (a newly added entry) only ``to_version`` is listed.
+
+        Raises ItqanError on an unknown asset or language, a non-installable
+        category, or a version that isn't SemVer.
+        """
+        if asset is None:
+            asset = self.repo.get_asset_by_slug(slug)
+            if asset is None:
+                raise asset_not_found(slug)
+        self._ensure_installable(asset)
+        rendition = self.repo.get_available_language(asset, language)
+        if rendition is None:
+            raise ItqanError(
+                error_name="language_not_found",
+                message=_("Language {language} is not available for asset {slug}.").format(
+                    language=language or asset.language, slug=slug
+                ),
+                status_code=404,
+            )
+        upper = _parse_changelog_version(to_version)
+        lower = _parse_changelog_version(from_version) if from_version else None
+        return PackageChangelog(
+            asset=asset,
+            asset_language=rendition,
+            versions=self.changelog_between(asset, rendition, from_version=lower, to_version=upper),
+        )
+
+    def changelog_between(
+        self,
+        asset: Asset,
+        rendition: AssetLanguage,
+        *,
+        from_version: SemVer | None,
+        to_version: SemVer,
+    ) -> list[ChangelogVersion]:
+        """:meth:`changelog` for an asset and rendition already looked up."""
+        found: dict[str, tuple[SemVer, ChangelogVersion]] = {}
+        for state in self.version_statuses(asset, rendition):
+            if state.status not in (PackageVersionStatus.RELEASED, PackageVersionStatus.WITHDRAWN):
+                continue
+            semver = _parse_candidate_version(state.version.name)
+            if semver is None or semver > to_version or (from_version is not None and semver <= from_version):
+                continue
+            if from_version is None and semver != to_version:
+                continue
+            if semver.is_prerelease and semver != to_version:
+                continue
+            # Newest committed first: a duplicate canonical name keeps the newest commit.
+            canonical = semver.to_canonical_string()
+            found.setdefault(
+                canonical,
+                (
+                    semver,
+                    ChangelogVersion(
+                        version=state.version,
+                        canonical_version=canonical,
+                        withdrawn=state.status == PackageVersionStatus.WITHDRAWN,
+                    ),
+                ),
+            )
+        ordered = sorted(found.values(), key=lambda pair: pair[0], reverse=True)
+        return [item for _, item in ordered]
 
     def _released_version_ids(self, asset: Asset, rendition: AssetLanguage, versions: list[AssetVersion]) -> set[int]:
         if asset.category not in PUBLISHED_VERSION_CATEGORIES:
