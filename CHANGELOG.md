@@ -1,3 +1,62 @@
+## v3.3.0 (2026-12-07)
+
+### Feat
+
+- **content**: refuse a review sent against a stale timings revision (B32)
+- **content**: a timings save takes up to 10,000 words or sentences (B32)
+- **content**: save word timings and the sentence list from the timing editor (B32)
+- **content**: the timing editor reads word and sentence timings and ayah confidence (B32)
+- **content**: timing level reports word and sentence when a recitation has them (B32)
+- **content**: keep word and breath-group timings from uploaded alignment files (B32)
+- **content**: word and sentence timings, and ayah confidence (B32)
+- **content**: count reviewed ayahs per recitation track (B32)
+- **content**: mark ayah timings approved or flagged (B32)
+- **content**: save a track's ayah timings with validation and a revision check (B32)
+- **content**: re-slice only the ayahs whose timing changed (B32)
+- **content**: read a track's ayah timings with text and review status (B32)
+- **content**: review status on recitation ayah timings (B32)
+- **scripts**: rebuild Mukhtasar's master spreadsheet from their Fanar assets
+- **issues**: show a report's source app and contact address in the admin
+- **issues**: let apps report an issue for their users through the public API
+- **issues**: show the source app and reply reach of a report in the portal
+- **issues**: email replies on an app report to the address its user left
+- **issues**: let a report come from an app, with an optional contact email
+
+### Fix
+
+- **scripts**: read Mukhtasar assets that name their columns sura and aya
+- **content**: lock the quality row for the JSON rebuild with FOR NO KEY UPDATE
+- **content**: skip upload rows with negative times before rounding them to milliseconds
+- **content**: keep stored word and sentence timings when an upload sends an empty level
+- **content**: rebuild the recitations JSON after a timing save in a retrying task (B32)
+- **content**: a slice job publishes an ayah only if its timing is unchanged (B32)
+- **content**: the ayah overlap check compares each change with every ayah, even after other errors (B32)
+- **content**: match a sentence save's unchanged sentences one to one with the stored ones (B32)
+- **content**: an upload that moves an approved ayah sends it back to unreviewed (B32)
+- **content**: a timing upload locks the quality's tracks like an editor save (B32)
+- **content**: an empty word or breath-group array clears that level; an all-unusable one keeps it (B32)
+- **content**: an infinite word or breath-group time skips that row, not the file (B32)
+- **content**: a word sent twice in one save is refused with duplicate_word (B32)
+- **content**: sentence text counts in the timings revision (B32)
+- **content**: a sentence save re-checks only new or moved sentences (B32)
+- **content**: an upload skips and counts word and breath-group rows with unusable times (B32)
+- **content**: an ayah-only upload that adds an ayah drops stale word and sentence timings (B32)
+- **content**: deleting a quality's timings also deletes its word and sentence timings (B32)
+- **content**: rebuild a quality's recitations JSON under its row lock (B32)
+- **content**: bound saved timing values to the integer column's range (B32)
+- **content**: refuse to save timings for a track with no known length (B32)
+- **content**: check only the requested ayahs when re-slicing part of a track (B32)
+- **content**: lock the track while reviewing ayah timings (B32)
+- **content**: run each after-save step on its own after the timings commit (B32)
+- **content**: store an end inside the track tolerance as the track end (B32)
+- **content**: accept only canonical ayah keys when saving timings (B32)
+- **issues**: keep two identical app reports sent at once from filing twice
+
+### Perf
+
+- **content**: replace word and sentence timings with one delete statement (B32)
+- **content**: build the timing review index concurrently (B32)
+
 ## v3.2.0 (2026-12-02)
 
 ### Feat
