@@ -502,6 +502,7 @@ class TimingLevelsUploadTest(BaseTestCase):
         self.assertIn("001_الفاتحة.json", stats["file_errors"][0])
         self.assertEqual(["WARNING"], [record.levelname for record in logs.records])
 
+
 V2_BASE = {
     "format_version": 2,
     "surah_number": 1,
@@ -669,7 +670,9 @@ class TimingFormatV2UploadTest(BaseTestCase):
             payload_file({**V2_BASE, "time_unit": "millisecond"}, name="unit.json"),
             payload_file({**V2_BASE, "time_origin": "start_of_surah"}, name="origin.json"),
             payload_file({**V2_BASE, "format_version": 3}, name="version.json"),
+            payload_file({**V2_BASE, "format_version": 2.9}, name="fractional_version.json"),
             payload_file({**V2_BASE, "surah_number": 115}, name="surah.json"),
+            payload_file({**V2_BASE, "surah_number": 1.9}, name="fractional_surah.json"),
             payload_file({**V2_BASE, "riwayah": "qalun_an_nafi"}, name="riwayah.json"),
             payload_file({**V2_BASE, "ayah_numbering_system": "madani_last"}, name="numbering.json"),
             payload_file({**V2_BASE, "audio_sha256": "not-a-hash"}, name="sha.json"),
@@ -685,7 +688,9 @@ class TimingFormatV2UploadTest(BaseTestCase):
                 "unit.json",
                 "origin.json",
                 "version.json",
+                "fractional_version.json",
                 "surah.json",
+                "fractional_surah.json",
                 "riwayah.json",
                 "numbering.json",
                 "sha.json",

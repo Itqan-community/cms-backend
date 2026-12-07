@@ -60,11 +60,21 @@ def _text(payload: dict, key: str, max_length: int) -> str:
     return "" if value is None else str(value).strip()[:max_length]
 
 
+def _whole_number(raw) -> int | None:
+    """``raw`` as an int when it is a whole number (``2``, ``2.0``, ``"2"``), else None. Never truncates."""
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return raw
+    if isinstance(raw, float):
+        return int(raw) if raw.is_integer() else None
+    if isinstance(raw, str) and raw.strip().isdigit():
+        return int(raw.strip())
+    return None
+
+
 def _surah_number(raw) -> int:
-    try:
-        surah_number = int(raw)
-    except (TypeError, ValueError):
-        surah_number = 0
+    surah_number = _whole_number(raw) or 0
     if not 1 <= surah_number <= 114:
         raise ValueError(_("Invalid surah_number {value}: expected 1 to 114").format(value=raw))
     return surah_number
@@ -90,10 +100,7 @@ def read_meta(payload: dict, *, require_surah: bool = True) -> TimingFileMeta:
     Raises ValueError, with a message for the uploader, on anything this importer can't honour.
     """
     version = payload.get("format_version", 1)
-    try:
-        format_version = int(version)
-    except (TypeError, ValueError):
-        format_version = MAX_FORMAT_VERSION + 1
+    format_version = _whole_number(version) or 0
     if not 1 <= format_version <= MAX_FORMAT_VERSION:
         raise ValueError(_("Unsupported format_version {value}").format(value=version))
 
