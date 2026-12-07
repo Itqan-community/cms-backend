@@ -500,3 +500,89 @@ class TimingLevelsUploadTest(BaseTestCase):
         self.assertEqual(1, len(stats["file_errors"]))
         self.assertIn("001_الفاتحة.json", stats["file_errors"][0])
         self.assertEqual(["WARNING"], [record.levelname for record in logs.records])
+
+class TimingFormatV2UploadTest(BaseTestCase):
+    """Munajjam's format v2: `surah_number` instead of `surah_id`, with declared units and origin."""
+
+    def setUp(self) -> None:
+        self.asset = baker.make(
+            Asset,
+            name="test",
+            category=CategoryChoice.RECITATION,
+            reciter=baker.make(Reciter, name="Test Reciter", slug="test-reciter"),
+            riwayah=baker.make(Riwayah, name="Test Riwayah"),
+        )
+        self.fatiha = RecitationSurahTrack.objects.create(
+            asset=self.asset,
+            quality=RecitationQuality.objects.get(asset=self.asset, is_default=True),
+            surah_number=1,
+            audio_file=SimpleUploadedFile("001.mp3", b"x"),
+        )
+
+    def _upload(self, *files):
+        return bulk_upload_recitation_ayah_timestamps(asset_id=self.asset.id, files=list(files))
+
+    def test_upload_where_file_is_format_v2_should_store_ayahs_words_and_sentences(self):
+        # Arrange (a real v2 file: El-Minshawi, Al-Fatiha)
+        file = fixture_file("001_v2.json")
+
+        # Act
+        stats = self._upload(file)
+
+        # Assert
+        self.assertEqual([], stats["file_errors"])
+        self.assertEqual((7, 29, 7), (stats["created_total"], stats["words_total"], stats["sentences_total"]))
+        ayah = RecitationAyahTiming.objects.get(track=self.fatiha, ayah_key="1:1")
+        self.assertEqual((6_630, 11_395, 0.93), (ayah.start_ms, ayah.end_ms, ayah.confidence))
+        first = RecitationWordTiming.objects.get(track=self.fatiha, ayah_key="1:1", order=1)
+        self.assertEqual(("بِسْمِ", 1, 6_630, 7_280), (first.text, first.position, first.start_ms, first.end_ms))
+        sentence = RecitationSentenceTiming.objects.get(track=self.fatiha, index=1)
+        self.assertEqual(
+            (1, 1, 6_630, 11_395), (sentence.start_ayah, sentence.end_ayah, sentence.start_ms, sentence.end_ms)
+        )
+
+    def test_upload_where_time_unit_is_millisecond_should_store_times_as_given(self):
+        # Arrange
+        payload = {
+            "format_version": 2,
+            "surah_number": 1,
+            "time_unit": "millisecond",
+            "time_origin": "start_of_audio_file",
+            "ayahs": [
+                {"ayah_number": 1, "start": 6630, "end": 11395, "words": [{"word": "a", "start": 6630, "end": 7280}]}
+            ],
+            "breath_groups": [{"start_time": 6630, "end_time": 11395, "text": "a", "ayah_numbers": [1]}],
+        }
+
+        # Act
+        stats = self._upload(payload_file(payload))
+
+        # Assert
+        self.assertEqual([], stats["file_errors"])
+        ayah = RecitationAyahTiming.objects.get(track=self.fatiha, ayah_key="1:1")
+        self.assertEqual((6_630, 11_395), (ayah.start_ms, ayah.end_ms))
+        word = RecitationWordTiming.objects.get(track=self.fatiha)
+        self.assertEqual((6_630, 7_280), (word.start_ms, word.end_ms))
+        sentence = RecitationSentenceTiming.objects.get(track=self.fatiha)
+        self.assertEqual((6_630, 11_395), (sentence.start_ms, sentence.end_ms))
+
+    def test_upload_where_file_declares_unsupported_metadata_should_refuse_it(self):
+        # Arrange
+        base = {"surah_number": 1, "ayahs": [{"ayah_number": 1, "start": 0, "end": 1}]}
+        files = [
+            payload_file({**base, "time_unit": "frame"}, name="unit.json"),
+            payload_file({**base, "time_origin": "start_of_surah"}, name="origin.json"),
+            payload_file({**base, "format_version": 3}, name="version.json"),
+            payload_file({**base, "surah_number": 115}, name="surah.json"),
+            payload_file({"ayahs": base["ayahs"]}, name="missing.json"),
+        ]
+
+        # Act
+        stats = self._upload(*files)
+
+        # Assert
+        self.assertEqual(
+            ["unit.json", "origin.json", "version.json", "surah.json", "missing.json"],
+            [error.split(":")[0] for error in stats["file_errors"]],
+        )
+        self.assertFalse(RecitationAyahTiming.objects.filter(track=self.fatiha).exists())
