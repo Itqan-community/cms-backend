@@ -1872,6 +1872,35 @@ class RecitationSentenceTiming(BaseModel):
         return f"RecitationSentenceTiming(track={self.track_id}, index={self.index})"
 
 
+class RecitationTimingSource(BaseModel):
+    """Where a track's timings came from: the uploaded alignment file's Marqoom metadata.
+
+    ``audio_sha256`` binds the timings to the exact audio file they were aligned against
+    (Marqoom Audio Data v0.1); the rest is provenance. One row per track, replaced by each
+    upload and dropped with the track's timings. Old (v1) files carry no metadata, so their
+    rows keep only what the file has. ``method`` turns ``tool+manual`` once the timings are
+    edited in the portal, as Munajjam's own editor does.
+    """
+
+    track = models.OneToOneField(RecitationSurahTrack, on_delete=models.CASCADE, related_name="timing_source")
+    format_version = models.PositiveSmallIntegerField(default=1, help_text="Munajjam export format version")
+    audio_sha256 = models.CharField(
+        max_length=64, blank=True, default="", help_text="SHA-256 of the audio file the timings were aligned against"
+    )
+    audio_file = models.CharField(max_length=512, blank=True, default="", help_text="Aligned audio filename")
+    reciter_code = models.CharField(max_length=100, blank=True, default="", help_text="Marqoom reciter code")
+    riwayah = models.CharField(
+        max_length=50, blank=True, default="", help_text='Marqoom riwayah code, e.g. "hafs_an_asim"'
+    )
+    ayah_numbering_system = models.CharField(max_length=30, blank=True, default="", help_text='e.g. "kufi"')
+    made_by = models.CharField(max_length=100, blank=True, default="", help_text='Timing producer, e.g. "munajjam"')
+    method = models.CharField(max_length=30, blank=True, default="", help_text='"tool" or "tool+manual"')
+    alignment_engine = models.CharField(max_length=50, blank=True, default="")
+
+    def __str__(self) -> str:
+        return f"RecitationTimingSource(track={self.track_id}, made_by={self.made_by}, method={self.method})"
+
+
 class ContentIssueReport(BaseModel):
     """Issue reports for Assets."""
 

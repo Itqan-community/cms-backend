@@ -41,6 +41,10 @@ class TimingUploadOut(Schema):
     sentences_skipped: int = Field(0, description="Sentence timings left out: no ayah, or an unusable time")
     missing_tracks: list[int]
     file_errors: list[str]
+    warnings: list[str] = Field(
+        default_factory=list,
+        description="Uploaded but worth a look: e.g. timings running past the audio (an MP3 without a length header)",
+    )
     synced_file_url: str | None
     synced_filename: str
 
@@ -94,6 +98,7 @@ def upload_timing(
         sentences_skipped=stats["sentences_skipped"],
         missing_tracks=stats["missing_tracks"],
         file_errors=stats["file_errors"],
+        warnings=stats["warnings"],
         synced_file_url=synced_file_url,
         synced_filename=filename,
     )
