@@ -26,14 +26,21 @@ from apps.dependabot.services.github_client import (
 )
 from apps.dependabot.services.github_token import GitHubInstallationTokenService
 from apps.dependabot.services.manifest_discovery import ManifestDiscoveryService
-from apps.dependabot.services.pr_updater import PrUpdaterService
+from apps.dependabot.services.pr_updater import ChangelogProvider, PrUpdaterService
 
 
-def _make_updater(client: GitHubContentsClient | None = None) -> PrUpdaterService:
+def _make_updater(
+    client: GitHubContentsClient | None = None,
+    changelog_provider: ChangelogProvider | None = None,
+) -> PrUpdaterService:
     c = client or MagicMock()
     watched_service = MagicMock()
     discovery_service = ManifestDiscoveryService(contents_client=c, watched_service=watched_service)
-    return PrUpdaterService(github_client=c, discovery_service=discovery_service)
+    return PrUpdaterService(
+        github_client=c,
+        discovery_service=discovery_service,
+        changelog_provider=changelog_provider or (lambda version, old, new: []),
+    )
 
 
 OWNER = "itqan-community"
@@ -84,8 +91,11 @@ def _make_asset_and_version(
     version = MagicMock(spec=AssetVersion)
     version.asset = asset
     version.asset_language = asset_language
+    version.pk = 99
     version.name = name
     version.summary = summary
+    version.summary_en = summary
+    version.summary_ar = ""
     version.state = state
     return version
 
