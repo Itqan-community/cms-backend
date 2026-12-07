@@ -24,7 +24,7 @@ description: أرسل اسم تطبيقك ورقم إصداره حتى يمكن 
 ## مثال
 
 ```bash
-curl https://cms.itqan.dev/recitations/ \
+curl {{API_BASE}}/recitations/ \
   -H "X-API-Key: YOUR_API_KEY" \
   -H "X-Client-Name: quran-companion" \
   -H "X-Client-Version: 2.4.1"
@@ -34,7 +34,7 @@ curl https://cms.itqan.dev/recitations/ \
 
 ```javascript
 const client = axios.create({
-  baseURL: 'https://cms.itqan.dev',
+  baseURL: '{{API_BASE}}',
   headers: {
     'X-API-Key': process.env.FANAR_API_KEY,
     'X-Client-Name': 'quran-companion',
