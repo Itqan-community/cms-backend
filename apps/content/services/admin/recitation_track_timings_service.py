@@ -16,6 +16,7 @@ from apps.content.models import (
     RecitationAyahTiming,
     RecitationSentenceTiming,
     RecitationSurahTrack,
+    RecitationTimingSource,
     RecitationWordTiming,
 )
 from apps.content.services.admin.recitation_audio_slicing_service import is_canonical_ayah_key
@@ -260,6 +261,9 @@ class RecitationTrackTimingsService:
         if sentences is not None:
             changed |= self._save_sentences(track, current_sentences, sentences)
 
+        if changed:
+            # As Munajjam's editor does: tool timings adjusted by hand are "tool+manual".
+            RecitationTimingSource.objects.filter(track=track, method="tool").update(method="tool+manual")
         keys = sorted(changed, key=ayah_number)
         logger.info(f"Track timings saved [track_id={track.id}, changed={len(keys)}]")
         return self.read(track), keys, sorted(ayahs_changed, key=ayah_number)

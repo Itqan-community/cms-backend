@@ -16,6 +16,7 @@ from apps.content.models import (
     RecitationQuality,
     RecitationSentenceTiming,
     RecitationSurahTrack,
+    RecitationTimingSource,
     RecitationWordTiming,
     Reciter,
     Riwayah,
@@ -112,6 +113,7 @@ class TimingDeleteSuccessTest(TimingDeleteBaseTest):
             RecitationSentenceTiming.objects.create(
                 track=track, index=1, start_ayah=1, end_ayah=1, start_ms=0, end_ms=1000
             )
+            RecitationTimingSource.objects.create(track=track, format_version=2, audio_sha256="a" * 64)
 
         # Act
         response = self.client.delete(f"{URL}?asset_id={self.asset.id}&quality_id={self.echo_quality.id}")
@@ -120,6 +122,8 @@ class TimingDeleteSuccessTest(TimingDeleteBaseTest):
         self.assertEqual(200, response.status_code, response.content)
         self.assertFalse(RecitationWordTiming.objects.filter(track=self.echo_track).exists())
         self.assertFalse(RecitationSentenceTiming.objects.filter(track=self.echo_track).exists())
+        self.assertFalse(RecitationTimingSource.objects.filter(track=self.echo_track).exists())
+        self.assertTrue(RecitationTimingSource.objects.filter(track=self.default_track).exists())
         self.assertTrue(RecitationWordTiming.objects.filter(track=self.default_track).exists())
         self.assertTrue(RecitationSentenceTiming.objects.filter(track=self.default_track).exists())
 

@@ -223,7 +223,6 @@ class TimingUploadSuccessTest(TimingUploadBaseTest):
             "surah_number": 1,
             "time_unit": "second",
             "time_origin": "start_of_audio_file",
-            "riwayah": "hafs_an_asim",
             "ayahs": [{"ayah_number": 1, "start": 6.63, "end": 11.395, "words": []}],
             "breath_groups": [],
         }
@@ -234,7 +233,8 @@ class TimingUploadSuccessTest(TimingUploadBaseTest):
 
         # Assert
         self.assertEqual(200, response.status_code, response.content)
-        self.assertEqual((1, []), (response.json()["created_total"], response.json()["file_errors"]))
+        body = response.json()
+        self.assertEqual((1, [], []), (body["created_total"], body["file_errors"], body["warnings"]))
         timing = RecitationAyahTiming.objects.get(track=self.track, ayah_key="1:1")
         self.assertEqual((6_630, 11_395), (timing.start_ms, timing.end_ms))
 
@@ -365,7 +365,7 @@ class TimingUploadErrorTest(TimingUploadBaseTest):
         # Arrange
         self.authenticate_user(self.staff_user)
         self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPLOAD_TIMING)
-        payload = {"surah_number": 1, "time_unit": "frame", "ayahs": [{"ayah_number": 1, "start": 0, "end": 1}]}
+        payload = {"surah_number": 1, "time_unit": "millisecond", "ayahs": [{"ayah_number": 1, "start": 0, "end": 1}]}
         timing_file = SimpleUploadedFile("001.json", json.dumps(payload).encode(), content_type="application/json")
 
         # Act

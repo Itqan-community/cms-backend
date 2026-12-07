@@ -16,7 +16,17 @@ from apps.content.models import (
     RecitationQuality,
     RecitationSentenceTiming,
     RecitationSurahTrack,
+    RecitationTimingSource,
     RecitationWordTiming,
+)
+from apps.content.services.admin.timing_file_format import (
+    NUMBERING_BY_RIWAYAH,
+    TimingFileMeta,
+    check_against_recitation,
+    is_manifest,
+    manifest_hashes,
+    read_meta,
+    riwayah_code_of,
 )
 from apps.core.ninja_utils.errors import ItqanError
 
@@ -66,6 +76,7 @@ class SentenceRow:
 @dataclass(frozen=True)
 class ParsedTimingFile:
     surah_number: int
+    meta: TimingFileMeta
     ayahs: list[AyahRow]
     # None when the file has no usable rows for that level; the stored rows are then kept.
     words: list[WordRow] | None
@@ -79,66 +90,20 @@ class ParsedTimingFile:
 WORD_TEXT_MAX = 100
 
 
-# Format v2 states its time unit; ms per unit. v1 files carry none and are in seconds.
-MS_PER_TIME_UNIT = {"second": 1000, "millisecond": 1}
-# Format v2 states where times are counted from; only the start of the surah's audio file is supported.
-SUPPORTED_TIME_ORIGINS = frozenset({"start_of_audio_file"})
-# The newest alignment format_version this parser understands.
-MAX_FORMAT_VERSION = 2
+def _sec_to_ms(time_in_sec: float) -> int:
+    return int(round(float(time_in_sec) * 1000))
 
 
-def _sec_to_ms(time_in_sec: float, ms_per_unit: int = 1000) -> int:
-    return int(round(float(time_in_sec) * ms_per_unit))
-
-
-def _time_ms(item: dict, key: str, ms_per_unit: int = 1000) -> int | None:
+def _time_ms(item: dict, key: str) -> int | None:
     """A row's time in ms, or None when it is missing, not a number, infinite or negative (unstorable)."""
     try:
-        value = float(item[key])
+        seconds = float(item[key])
         # Checked before rounding: a time just below zero would otherwise round to 0 ms.
-        if not value >= 0:  # also refuses NaN
+        if not seconds >= 0:  # also refuses NaN
             return None
-        return _sec_to_ms(value, ms_per_unit)
+        return _sec_to_ms(seconds)
     except (KeyError, TypeError, ValueError, OverflowError):  # OverflowError: an infinite time
         return None
-
-
-def _surah_number(payload: dict) -> int:
-    """The file's surah: `surah_number` (format v2) or `surah_id` (v1)."""
-    raw = payload.get("surah_number", payload.get("surah_id"))
-    if raw is None:
-        raise ValueError(_("Missing surah_number in uploaded JSON"))
-    try:
-        surah_number = int(raw)
-    except (TypeError, ValueError):
-        surah_number = 0
-    if not 1 <= surah_number <= 114:
-        raise ValueError(_("Invalid surah_number {value}: expected 1 to 114").format(value=raw))
-    return surah_number
-
-
-def _ms_per_unit(payload: dict) -> int:
-    """Check the file's declared format and return how many ms one of its time units is.
-
-    v1 files declare nothing (seconds from the start of the audio file). v2 files declare
-    `format_version`, `time_unit` and `time_origin`; values this parser can't honour are refused
-    rather than stored as wrong times.
-    """
-    version = payload.get("format_version")
-    if version is not None:
-        try:
-            version_number = int(version)
-        except (TypeError, ValueError):
-            version_number = MAX_FORMAT_VERSION + 1
-        if version_number > MAX_FORMAT_VERSION:
-            raise ValueError(_("Unsupported format_version {value}").format(value=version))
-    origin = payload.get("time_origin")
-    if origin is not None and origin not in SUPPORTED_TIME_ORIGINS:
-        raise ValueError(_("Unsupported time_origin {value}: times must start at the audio file").format(value=origin))
-    unit = payload.get("time_unit", "second")
-    if unit not in MS_PER_TIME_UNIT:
-        raise ValueError(_("Unsupported time_unit {value}: expected second or millisecond").format(value=unit))
-    return MS_PER_TIME_UNIT[unit]
 
 
 def _optional_float(value) -> float | None:
@@ -153,11 +118,14 @@ def _repetition_type(item: dict) -> str:
 
 
 def _parse_words(
-    surah_number: int, ayah_number: int, words: list[dict], ms_per_unit: int = 1000
+    surah_number: int, ayah_number: int, words: list[dict], *, known_positions: bool
 ) -> tuple[list[WordRow], int]:
     """Words of one ayah in recited order, and how many were skipped for unusable times.
 
-    A repeated word points at the earlier word it repeats. A skipped word still takes its
+    In a v1 file each entry is one written word, so its place in the text is counted, and a
+    repeated word points at the earlier word it repeats. A v2 file's entries are spoken segments
+    that may hold several written words ("array indexes are not Quran word positions"), so
+    ``known_positions`` is off and ``position`` stays unknown. A skipped word still takes its
     order and position, so the others keep theirs.
     """
     rows: list[WordRow] = []
@@ -167,13 +135,15 @@ def _parse_words(
     for order, word in enumerate(words, start=1):
         text = str(word.get("word") or "")[:WORD_TEXT_MAX]
         repetition = _repetition_type(word)
-        if repetition:
+        if not known_positions:
+            word_position = None
+        elif repetition:
             word_position = position_by_text.get(text)
         else:
             position += 1
             word_position = position
             position_by_text[text] = position
-        start_ms, end_ms = _time_ms(word, "start", ms_per_unit), _time_ms(word, "end", ms_per_unit)
+        start_ms, end_ms = _time_ms(word, "start"), _time_ms(word, "end")
         if start_ms is None or end_ms is None:
             skipped += 1
             continue
@@ -192,15 +162,14 @@ def _parse_words(
     return rows, skipped
 
 
-def _parse_sentences(groups: list[dict], ms_per_unit: int = 1000) -> tuple[list[SentenceRow], int]:
+def _parse_sentences(groups: list[dict]) -> tuple[list[SentenceRow], int]:
     """Breath groups as sentences, in time order, and how many were skipped (no ayah numbers,
     or a missing, non-numeric or negative time). A group may span ayahs: min to max."""
     rows: list[SentenceRow] = []
     skipped = 0
     for group in groups:
         ayah_numbers = [int(n) for n in group.get("ayah_numbers") or []]
-        start_ms = _time_ms(group, "start_time", ms_per_unit)
-        end_ms = _time_ms(group, "end_time", ms_per_unit)
+        start_ms, end_ms = _time_ms(group, "start_time"), _time_ms(group, "end_time")
         if not ayah_numbers or start_ms is None or end_ms is None:
             skipped += 1
             continue
@@ -218,17 +187,27 @@ def _parse_sentences(groups: list[dict], ms_per_unit: int = 1000) -> tuple[list[
     return sorted(rows, key=lambda row: (row.start_ms, row.end_ms)), skipped
 
 
+def _load_json(data: bytes) -> dict:
+    payload = json.loads(data.decode("utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError(_("Timing JSON must be an object"))
+    return payload
+
+
 def _parse_json_bytes(data: bytes) -> ParsedTimingFile:
+    return _parse_payload(_load_json(data))
+
+
+def _parse_payload(payload: dict) -> ParsedTimingFile:
     """
     Parse an uploaded timing JSON: Munajjam's alignment format (v2, or the older v1), or just its ayahs.
-    Expected schema:
+    Expected schema (times in seconds from the start of the audio file):
       {
         "surah_number": 1..114,        # v1 files call it "surah_id"
-        "format_version": 2?,          # v2 metadata, all optional: newer versions are refused
-        "time_unit": "second"?,        # or "millisecond"; v1 files are in seconds
-        "time_origin": "start_of_audio_file"?,
+        "format_version": 2?, "riwayah"?, "ayah_numbering_system"?, "time_unit"?, "time_origin"?,
+        "audio_sha256"?, "audio_file"?, "reciter_code"?, "made_by"?, "method"?,   # see timing_file_format
         "ayahs": [
-          {"ayah_number": int, "start": time, "end": time,
+          {"ayah_number": int, "start": float_seconds, "end": float_seconds,
            "similarity": 0..1?,                                   # optional
            "words": [{"word", "start", "end", "confidence"?, "is_repetition"?, "repetition_type"?}]?},
           ...
@@ -236,16 +215,11 @@ def _parse_json_bytes(data: bytes) -> ParsedTimingFile:
         "breath_groups": [{"start_time", "end_time", "text", "ayah_numbers": [int],
                            "similarity"?, "is_repetition"?, "repetition_type"?}]?   # optional
       }
-    Other v2 fields (riwayah, audio_file, audio_sha256, reciter_code, made_by, ...) are informational
-    and ignored. Words and breath groups (sentences) are kept as they are, even an odd one (end
-    before start): the timing editor points them out for review.
+    Words and breath groups (sentences) are kept as they are, even an odd one (end before start):
+    the timing editor points them out for review.
     """
-    payload = json.loads(data.decode("utf-8"))
-    if not isinstance(payload, dict):
-        raise ValueError(_("Timing JSON must be an object"))
-
-    surah_number = _surah_number(payload)
-    ms_per_unit = _ms_per_unit(payload)
+    meta = read_meta(payload)
+    surah_number = meta.surah_number
     ayahs = payload.get("ayahs") or []
     rows: list[AyahRow] = []
     words: list[WordRow] | None = None
@@ -253,8 +227,8 @@ def _parse_json_bytes(data: bytes) -> ParsedTimingFile:
 
     for item in ayahs:
         ayah_number = int(item["ayah_number"])
-        start_ms = _sec_to_ms(item["start"], ms_per_unit)
-        end_ms = _sec_to_ms(item["end"], ms_per_unit)
+        start_ms = _sec_to_ms(item["start"])
+        end_ms = _sec_to_ms(item["end"])
         if end_ms < start_ms:
             raise ValueError(_("Invalid timing for ayah {ayah_number}: end < start").format(ayah_number=ayah_number))
         rows.append(
@@ -268,13 +242,15 @@ def _parse_json_bytes(data: bytes) -> ParsedTimingFile:
         )
         # The ayahs' "words" arrays together make up the file's word level for the track.
         if isinstance(item.get("words"), list):
-            ayah_words, skipped = _parse_words(surah_number, ayah_number, item["words"], ms_per_unit)
+            ayah_words, skipped = _parse_words(
+                surah_number, ayah_number, item["words"], known_positions=meta.format_version < 2
+            )
             words = words if words is not None else []
             words.extend(ayah_words)
             words_skipped += skipped
 
     groups = payload.get("breath_groups")
-    sentences, sentences_skipped = _parse_sentences(groups, ms_per_unit) if isinstance(groups, list) else (None, 0)
+    sentences, sentences_skipped = _parse_sentences(groups) if isinstance(groups, list) else (None, 0)
     # A level with no usable rows (empty, or every row unusable) is treated as absent: the stored
     # rows (no history) are kept rather than wiped by a file with nothing to put in their place.
     if words == []:
@@ -283,6 +259,7 @@ def _parse_json_bytes(data: bytes) -> ParsedTimingFile:
         sentences = None
     return ParsedTimingFile(
         surah_number=surah_number,
+        meta=meta,
         ayahs=rows,
         words=words,
         sentences=sentences,
@@ -301,6 +278,7 @@ class ResultDict(TypedDict):
     sentences_skipped: int
     missing_tracks: list[int]
     file_errors: list[str]
+    warnings: list[str]
 
 
 def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quality_id: int | None = None) -> ResultDict:
@@ -315,7 +293,7 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
     All changes are executed within a single atomic transaction.
     Returns a stats dict with counts and details.
     """
-    asset = Asset.objects.get(pk=asset_id)
+    asset = Asset.objects.select_related("riwayah").get(pk=asset_id)
 
     if quality_id is not None:
         quality = RecitationQuality.objects.filter(pk=quality_id, asset_id=asset_id).first()
@@ -342,6 +320,9 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
     sentences_skipped = 0
     missing_tracks: list[int] = []
     file_errors: list[str] = []
+    warnings: list[str] = []
+    recitation_riwayah = riwayah_code_of(asset.riwayah)
+    parsed_files = _read_files(files, recitation_riwayah, file_errors)
 
     try:
         with transaction.atomic():
@@ -353,24 +334,12 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
                 RecitationSurahTrack.objects.filter(asset=asset, quality=quality)
                 .select_for_update(of=("self",))
                 .order_by("id")
-                .only("id", "surah_number")
+                .only("id", "surah_number", "duration_ms")
             )
             track_by_surah = {t.surah_number: t for t in tracks}
-            for f in files:
-                try:
-                    parsed = _parse_json_bytes(f.read())
-                    surah_number, rows = parsed.surah_number, parsed.ayahs
-                except (ValueError, KeyError, TypeError, AttributeError) as e:
-                    # A malformed file is the uploader's mistake, and file_errors already tells
-                    # them about it. Keep it out of the error log (Sentry 157183160).
-                    logger.warning(f"Rejected timestamp file {f.name}: {e}")
-                    file_errors.append(f"{f.name}: {e}")
-                    continue
-                except Exception as e:
-                    logger.exception(f"Failed to parse timestamp file {f.name}: {e}")
-                    file_errors.append(f"{f.name}: {e}")
-                    continue
-
+            sources: list[RecitationTimingSource] = []
+            for parsed in parsed_files:
+                surah_number, rows = parsed.surah_number, parsed.ayahs
                 track = track_by_surah.get(surah_number)
                 if not track:
                     missing_tracks.append(surah_number)
@@ -445,6 +414,12 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
                 sentences_total += _replace_finer_timings(track, parsed, times_changed, words=False)
                 words_skipped += parsed.words_skipped
                 sentences_skipped += parsed.sentences_skipped
+                sources.append(_timing_source(track, parsed.meta, recitation_riwayah))
+                warning = _audio_length_warning(track, rows)
+                if warning:
+                    warnings.append(warning)
+
+            _replace_timing_sources(sources)
 
     except Exception as e:
         logger.error(f"Bulk timestamp upload failed for asset {asset_id}: {e}")
@@ -452,6 +427,7 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
         # The whole upload rolled back: nothing counted above was kept.
         created_total = updated_total = skipped_total = 0
         words_total = sentences_total = words_skipped = sentences_skipped = 0
+        warnings = []
 
     logger.info(
         f"Ayah timestamps upload complete [asset_id={asset_id}, created={created_total}, updated={updated_total}, skipped={skipped_total}, missing_tracks={len(missing_tracks)}, errors={len(file_errors)}]"
@@ -466,7 +442,105 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
         "sentences_skipped": sentences_skipped,
         "missing_tracks": sorted(set(missing_tracks)),
         "file_errors": file_errors,
+        "warnings": warnings,
     }
+
+
+def _read_files(files: Iterable, recitation_riwayah: str, file_errors: list[str]) -> list[ParsedTimingFile]:
+    """Parse and check every uploaded file before anything is written.
+
+    A file that can't be read, or whose metadata doesn't fit the recitation, is reported in
+    ``file_errors`` and left out. A batch manifest (``khatmah_manifest.json``) is not a surah
+    file: its metadata is checked like one, and each surah file must carry the ``audio_sha256``
+    the manifest lists for it.
+    """
+    parsed_files: list[tuple[str, ParsedTimingFile]] = []
+    manifests: list[tuple[str, dict[int, str]]] = []
+    for f in files:
+        try:
+            payload = _load_json(f.read())
+            if is_manifest(payload):
+                check_against_recitation(read_meta(payload, require_surah=False), recitation_riwayah)
+                manifests.append((f.name, manifest_hashes(payload)))
+                continue
+            parsed = _parse_payload(payload)
+            check_against_recitation(parsed.meta, recitation_riwayah)
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            # A malformed file is the uploader's mistake, and file_errors already tells
+            # them about it. Keep it out of the error log (Sentry 157183160).
+            logger.warning(f"Rejected timestamp file {f.name}: {e}")
+            file_errors.append(f"{f.name}: {e}")
+            continue
+        except Exception as e:
+            logger.exception(f"Failed to parse timestamp file {f.name}: {e}")
+            file_errors.append(f"{f.name}: {e}")
+            continue
+        parsed_files.append((f.name, parsed))
+
+    accepted: list[ParsedTimingFile] = []
+    for name, parsed in parsed_files:
+        mismatch = next(
+            (
+                manifest_name
+                for manifest_name, hashes in manifests
+                if hashes.get(parsed.surah_number, parsed.meta.audio_sha256) != parsed.meta.audio_sha256
+            ),
+            None,
+        )
+        if mismatch:
+            file_errors.append(f"{name}: " + str(_("audio_sha256 does not match {manifest}").format(manifest=mismatch)))
+            continue
+        accepted.append(parsed)
+    return accepted
+
+
+def _timing_source(
+    track: RecitationSurahTrack, meta: TimingFileMeta, recitation_riwayah: str
+) -> RecitationTimingSource:
+    """The track's timing provenance from its file. A v1 file without metadata is in the recitation's riwayah."""
+    riwayah = meta.riwayah or recitation_riwayah
+    return RecitationTimingSource(
+        track=track,
+        format_version=meta.format_version,
+        audio_sha256=meta.audio_sha256,
+        audio_file=meta.audio_file,
+        reciter_code=meta.reciter_code,
+        riwayah=riwayah,
+        ayah_numbering_system=meta.ayah_numbering_system or NUMBERING_BY_RIWAYAH.get(riwayah, ""),
+        made_by=meta.made_by,
+        method=meta.method,
+        alignment_engine=meta.alignment_engine,
+    )
+
+
+def _replace_timing_sources(sources: list[RecitationTimingSource]) -> None:
+    """Each uploaded track's provenance replaces the one it had (two statements for any number of tracks)."""
+    if not sources:
+        return
+    RecitationTimingSource.objects.filter(track__in=[source.track for source in sources]).delete()
+    RecitationTimingSource.objects.bulk_create(sources, batch_size=500)
+
+
+def _seconds(ms: int) -> str:
+    return f"{ms / 1000:.3f}"
+
+
+def _audio_length_warning(track: RecitationSurahTrack, rows: list[AyahRow]) -> str | None:
+    """A warning when the timings run past the track's audio, the sign of an MP3 without a length header.
+
+    Such a file plays accurately where it is decoded whole (Munajjam aligns against WAV) but its
+    length is misread elsewhere, so the timings drift in browsers. Not an error: the times are
+    kept as uploaded.
+    """
+    last_end = max((row.end_ms for row in rows), default=0)
+    if not track.duration_ms or last_end <= track.duration_ms:
+        return None
+    return str(
+        _(
+            "Surah {surah}: the timings end at {end}s but the audio file is {duration}s long. The MP3 may "
+            "lack a length header (Xing/Info): re-encode it or repair the header."
+        ).format(surah=track.surah_number, end=_seconds(last_end), duration=_seconds(track.duration_ms))
+    )
 
 
 def _delete_all(model, track: RecitationSurahTrack) -> None:
