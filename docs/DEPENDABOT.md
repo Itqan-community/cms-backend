@@ -161,3 +161,15 @@ also commits the manifest when the new version's columns differ from what the bl
 (a minor version may add a column). That commit changes only the block's lines — every other
 byte, the version line included, is kept — and is skipped for single-column versions; an
 invalid manifest leaves the PR lockfile-only. Other categories' manifests are never touched.
+
+## 10. Release notes in the PR body
+
+A bump PR's body carries the release notes of every version it brings in, not only the new
+one: each version the registry serves between the lockfile's version (exclusive) and the new
+one, newest first, with the English summary and then the Arabic one in a right-to-left block
+(shown once when both are the same). A version the publisher withdrew is marked. The versions
+come from `PackageRegistryService.changelog_between`, the rule `POST /packages/changelog/` uses
+(see PACKAGE_ARTIFACT.md §9.1d). If the registry can't list them, the body keeps the new
+version's notes. GitHub caps a body at 65,536 characters, so when the notes don't fit, the
+oldest are left out and the asset's gallery page is linked instead. A superseded PR gets the
+new body, covering everything from the lockfile's version to the newest one.
