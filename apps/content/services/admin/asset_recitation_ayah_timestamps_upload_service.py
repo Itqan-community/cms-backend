@@ -79,20 +79,66 @@ class ParsedTimingFile:
 WORD_TEXT_MAX = 100
 
 
-def _sec_to_ms(time_in_sec: float) -> int:
-    return int(round(float(time_in_sec) * 1000))
+# Format v2 states its time unit; ms per unit. v1 files carry none and are in seconds.
+MS_PER_TIME_UNIT = {"second": 1000, "millisecond": 1}
+# Format v2 states where times are counted from; only the start of the surah's audio file is supported.
+SUPPORTED_TIME_ORIGINS = frozenset({"start_of_audio_file"})
+# The newest alignment format_version this parser understands.
+MAX_FORMAT_VERSION = 2
 
 
-def _time_ms(item: dict, key: str) -> int | None:
+def _sec_to_ms(time_in_sec: float, ms_per_unit: int = 1000) -> int:
+    return int(round(float(time_in_sec) * ms_per_unit))
+
+
+def _time_ms(item: dict, key: str, ms_per_unit: int = 1000) -> int | None:
     """A row's time in ms, or None when it is missing, not a number, infinite or negative (unstorable)."""
     try:
-        seconds = float(item[key])
+        value = float(item[key])
         # Checked before rounding: a time just below zero would otherwise round to 0 ms.
-        if not seconds >= 0:  # also refuses NaN
+        if not value >= 0:  # also refuses NaN
             return None
-        return _sec_to_ms(seconds)
+        return _sec_to_ms(value, ms_per_unit)
     except (KeyError, TypeError, ValueError, OverflowError):  # OverflowError: an infinite time
         return None
+
+
+def _surah_number(payload: dict) -> int:
+    """The file's surah: `surah_number` (format v2) or `surah_id` (v1)."""
+    raw = payload.get("surah_number", payload.get("surah_id"))
+    if raw is None:
+        raise ValueError(_("Missing surah_number in uploaded JSON"))
+    try:
+        surah_number = int(raw)
+    except (TypeError, ValueError):
+        surah_number = 0
+    if not 1 <= surah_number <= 114:
+        raise ValueError(_("Invalid surah_number {value}: expected 1 to 114").format(value=raw))
+    return surah_number
+
+
+def _ms_per_unit(payload: dict) -> int:
+    """Check the file's declared format and return how many ms one of its time units is.
+
+    v1 files declare nothing (seconds from the start of the audio file). v2 files declare
+    `format_version`, `time_unit` and `time_origin`; values this parser can't honour are refused
+    rather than stored as wrong times.
+    """
+    version = payload.get("format_version")
+    if version is not None:
+        try:
+            version_number = int(version)
+        except (TypeError, ValueError):
+            version_number = MAX_FORMAT_VERSION + 1
+        if version_number > MAX_FORMAT_VERSION:
+            raise ValueError(_("Unsupported format_version {value}").format(value=version))
+    origin = payload.get("time_origin")
+    if origin is not None and origin not in SUPPORTED_TIME_ORIGINS:
+        raise ValueError(_("Unsupported time_origin {value}: times must start at the audio file").format(value=origin))
+    unit = payload.get("time_unit", "second")
+    if unit not in MS_PER_TIME_UNIT:
+        raise ValueError(_("Unsupported time_unit {value}: expected second or millisecond").format(value=unit))
+    return MS_PER_TIME_UNIT[unit]
 
 
 def _optional_float(value) -> float | None:
@@ -106,7 +152,9 @@ def _repetition_type(item: dict) -> str:
     return str(item.get("repetition_type") or "repetition")[:20]
 
 
-def _parse_words(surah_number: int, ayah_number: int, words: list[dict]) -> tuple[list[WordRow], int]:
+def _parse_words(
+    surah_number: int, ayah_number: int, words: list[dict], ms_per_unit: int = 1000
+) -> tuple[list[WordRow], int]:
     """Words of one ayah in recited order, and how many were skipped for unusable times.
 
     A repeated word points at the earlier word it repeats. A skipped word still takes its
@@ -125,7 +173,7 @@ def _parse_words(surah_number: int, ayah_number: int, words: list[dict]) -> tupl
             position += 1
             word_position = position
             position_by_text[text] = position
-        start_ms, end_ms = _time_ms(word, "start"), _time_ms(word, "end")
+        start_ms, end_ms = _time_ms(word, "start", ms_per_unit), _time_ms(word, "end", ms_per_unit)
         if start_ms is None or end_ms is None:
             skipped += 1
             continue
@@ -144,14 +192,15 @@ def _parse_words(surah_number: int, ayah_number: int, words: list[dict]) -> tupl
     return rows, skipped
 
 
-def _parse_sentences(groups: list[dict]) -> tuple[list[SentenceRow], int]:
+def _parse_sentences(groups: list[dict], ms_per_unit: int = 1000) -> tuple[list[SentenceRow], int]:
     """Breath groups as sentences, in time order, and how many were skipped (no ayah numbers,
     or a missing, non-numeric or negative time). A group may span ayahs: min to max."""
     rows: list[SentenceRow] = []
     skipped = 0
     for group in groups:
         ayah_numbers = [int(n) for n in group.get("ayah_numbers") or []]
-        start_ms, end_ms = _time_ms(group, "start_time"), _time_ms(group, "end_time")
+        start_ms = _time_ms(group, "start_time", ms_per_unit)
+        end_ms = _time_ms(group, "end_time", ms_per_unit)
         if not ayah_numbers or start_ms is None or end_ms is None:
             skipped += 1
             continue
@@ -171,12 +220,15 @@ def _parse_sentences(groups: list[dict]) -> tuple[list[SentenceRow], int]:
 
 def _parse_json_bytes(data: bytes) -> ParsedTimingFile:
     """
-    Parse an uploaded timing JSON (Munajjam's alignment format, or just its ayahs).
+    Parse an uploaded timing JSON: Munajjam's alignment format (v2, or the older v1), or just its ayahs.
     Expected schema:
       {
-        "surah_id": 1..114,
+        "surah_number": 1..114,        # v1 files call it "surah_id"
+        "format_version": 2?,          # v2 metadata, all optional: newer versions are refused
+        "time_unit": "second"?,        # or "millisecond"; v1 files are in seconds
+        "time_origin": "start_of_audio_file"?,
         "ayahs": [
-          {"ayah_number": int, "start": float_seconds, "end": float_seconds,
+          {"ayah_number": int, "start": time, "end": time,
            "similarity": 0..1?,                                   # optional
            "words": [{"word", "start", "end", "confidence"?, "is_repetition"?, "repetition_type"?}]?},
           ...
@@ -184,14 +236,16 @@ def _parse_json_bytes(data: bytes) -> ParsedTimingFile:
         "breath_groups": [{"start_time", "end_time", "text", "ayah_numbers": [int],
                            "similarity"?, "is_repetition"?, "repetition_type"?}]?   # optional
       }
-    Words and breath groups (sentences) are kept as they are, even an odd one (end before start):
-    the timing editor points them out for review.
+    Other v2 fields (riwayah, audio_file, audio_sha256, reciter_code, made_by, ...) are informational
+    and ignored. Words and breath groups (sentences) are kept as they are, even an odd one (end
+    before start): the timing editor points them out for review.
     """
     payload = json.loads(data.decode("utf-8"))
-    if "surah_id" not in payload:
-        raise ValueError(_("Missing surah_id in uploaded JSON"))
+    if not isinstance(payload, dict):
+        raise ValueError(_("Timing JSON must be an object"))
 
-    surah_number = int(payload["surah_id"])
+    surah_number = _surah_number(payload)
+    ms_per_unit = _ms_per_unit(payload)
     ayahs = payload.get("ayahs") or []
     rows: list[AyahRow] = []
     words: list[WordRow] | None = None
@@ -199,8 +253,8 @@ def _parse_json_bytes(data: bytes) -> ParsedTimingFile:
 
     for item in ayahs:
         ayah_number = int(item["ayah_number"])
-        start_ms = _sec_to_ms(item["start"])
-        end_ms = _sec_to_ms(item["end"])
+        start_ms = _sec_to_ms(item["start"], ms_per_unit)
+        end_ms = _sec_to_ms(item["end"], ms_per_unit)
         if end_ms < start_ms:
             raise ValueError(_("Invalid timing for ayah {ayah_number}: end < start").format(ayah_number=ayah_number))
         rows.append(
@@ -214,13 +268,13 @@ def _parse_json_bytes(data: bytes) -> ParsedTimingFile:
         )
         # The ayahs' "words" arrays together make up the file's word level for the track.
         if isinstance(item.get("words"), list):
-            ayah_words, skipped = _parse_words(surah_number, ayah_number, item["words"])
+            ayah_words, skipped = _parse_words(surah_number, ayah_number, item["words"], ms_per_unit)
             words = words if words is not None else []
             words.extend(ayah_words)
             words_skipped += skipped
 
     groups = payload.get("breath_groups")
-    sentences, sentences_skipped = _parse_sentences(groups) if isinstance(groups, list) else (None, 0)
+    sentences, sentences_skipped = _parse_sentences(groups, ms_per_unit) if isinstance(groups, list) else (None, 0)
     # A level with no usable rows (empty, or every row unusable) is treated as absent: the stored
     # rows (no history) are kept rather than wiped by a file with nothing to put in their place.
     if words == []:
