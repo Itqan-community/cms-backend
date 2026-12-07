@@ -526,12 +526,12 @@
   },
 
   "homepage.why.title": {
-    "message": "لماذا إتقان",
-    "description": "Why Itqan section heading"
+    "message": "لماذا فنار",
+    "description": "Why Fanar section heading"
   },
   "homepage.why.lede": {
     "message": "بنية تحتية مبنية على الثقة والانفتاح والتعاون المجتمعي",
-    "description": "Why Itqan section lede"
+    "description": "Why Fanar section lede"
   },
   "homepage.why.nonprofit.label": {
     "message": "غير ربحي",
