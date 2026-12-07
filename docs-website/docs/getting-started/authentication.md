@@ -4,7 +4,7 @@ sidebar_position: 2
 
 # Authentication
 
-Itqan APIs use an **API key** to identify your application. Public read endpoints currently work without one, but we recommend creating a key now — it unlocks account-aware features, higher rate limits, and keeps your integration ready as authentication rolls out more widely.
+Fanar APIs use an **API key** to identify your application. Public read endpoints currently work without one, but we recommend creating a key now — it unlocks account-aware features, higher rate limits, and keeps your integration ready as authentication rolls out more widely.
 
 ## Get an API key
 
