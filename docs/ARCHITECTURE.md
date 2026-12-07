@@ -909,6 +909,7 @@ erDiagram
     RecitationQuality ||--o{ RecitationSurahTrack : "contains"
     Asset ||--o{ RecitationSurahTrack : "owns (denormalized)"
     RecitationSurahTrack ||--o{ RecitationAyahTiming : "has timings"
+    RecitationSurahTrack ||--o| RecitationTimingSource : "timings came from"
     Asset }o--|| Reciter : "performed by"
     Asset }o--|| Riwayah : "follows"
 
@@ -942,6 +943,15 @@ erDiagram
         int duration_ms
         file audio_file
         int size_bytes
+    }
+
+    RECITATIONTIMINGSOURCE {
+        int format_version
+        string audio_sha256
+        string riwayah
+        string ayah_numbering_system
+        string made_by
+        string method
     }
 ```
 
@@ -1184,18 +1194,30 @@ and does not gate anything. A saved change sends an approved ayah back to `unrev
 one stays flagged. The track list returns `reviewed_ayahs_count` (approved ayahs) per track.
 
 **Timing file format.** `POST /portal/timing/upload/` takes one JSON file per surah in Munajjam's
-alignment format. Format v2 names the surah `surah_number` and declares `format_version` (2),
-`time_unit` (`second` or `millisecond`) and `time_origin` (`start_of_audio_file`); the older v1
-uses `surah_id` and declares nothing (seconds from the start of the audio file). Both are accepted.
-A file with an unsupported `format_version`, `time_unit` or `time_origin`, or a surah outside
-1..114, is refused (`upload_failed`, the reason in `file_errors`) rather than stored with wrong
-times. v2's other fields (`riwayah`, `audio_file`, `audio_sha256`, `reciter_code`, `made_by`, ...)
-are informational and not stored.
+alignment format (`apps/content/services/admin/timing_file_format.py`). Format v2 follows Marqoom
+Terminology v0.1 and Marqoom Quranic Audio Data v0.1: it names the surah `surah_number` and declares
+`format_version` (2), `riwayah` (`hafs_an_asim`, `warsh_an_nafi`), `ayah_numbering_system` (`kufi`
+for Hafs, `madani_last` for Warsh), `time_unit` (`second`), `time_origin` (`start_of_audio_file`)
+and `audio_sha256`, the fingerprint binding the timings to the exact audio file. The older v1 uses
+`surah_id` and `riwaya` (legacy codes `hafsh`/`hafs`/`warsh` are normalised); a v1 file without
+metadata takes the recitation's riwayah. A file is refused (`upload_failed`, the reason in
+`file_errors`) for an unsupported `format_version`, riwayah, time unit or time origin, a numbering
+that doesn't fit its riwayah, a riwayah or numbering other than the recitation's (recognised from the
+`Riwayah` name: Hafs/حفص, Warsh/ورش), a malformed `audio_sha256`, or a surah outside 1..114. Every
+file is checked before anything is written. A batch's `khatmah_manifest.json` may be uploaded with
+the surah files: it is not imported, but each surah file must carry the `audio_sha256` it lists. Each
+track's provenance (`audio_sha256`, `audio_file`, `reciter_code`, `riwayah`, `ayah_numbering_system`,
+`made_by`, `method`, `alignment_engine`, `format_version`) is kept in `RecitationTimingSource`
+(one per track, replaced by each upload, dropped with the quality's timings); an editor save that
+changes anything turns `method` `tool` into `tool+manual`. When the timings end past the track's
+`duration_ms` the upload succeeds with a `warnings` entry: the MP3 probably lacks a length header
+(`Xing`/`Info`), so browsers misread its length.
 
 **Word and sentence timings.** Alignment files (`ayahs[].words[]` and `breath_groups[]`) also fill `RecitationWordTiming` (per track, keyed by
 `ayah_key` + `order`, the word's place in what was recited, so a reciter's restart
 (`repetition_type` `waqf_ibtida`, `verse_retake`) keeps its repeated words; `position` points at
-the word in the ayah's text) and `RecitationSentenceTiming` (breath groups, numbered `index` 1..n
+the word in the ayah's text for v1 files and stays null for v2, whose entries are spoken segments
+that may hold several written words) and `RecitationSentenceTiming` (breath groups, numbered `index` 1..n
 in time order, `start_ayah`..`end_ayah`). Ayah `similarity` lands in
 `RecitationAyahTiming.confidence`. An upload replaces a level the file carries; a file without it
 keeps the stored rows unless an ayah moved or was added, when they are dropped (deleting a

@@ -340,25 +340,6 @@ msgstr "فشل بدء الرفع (خطأ R2: {error_code})."
 msgid "A track for surah {surah_number} already exists in quality {quality_id}."
 msgstr "يوجد بالفعل مقطع للسورة {surah_number} في الجودة {quality_id}."
 
-msgid "Missing surah_number in uploaded JSON"
-msgstr "الحقل surah_number مفقود في ملف JSON المرفوع"
-
-#, python-brace-format
-msgid "Invalid surah_number {value}: expected 1 to 114"
-msgstr "قيمة surah_number غير صالحة {value}: المتوقع من 1 إلى 114"
-
-#, python-brace-format
-msgid "Unsupported format_version {value}"
-msgstr "قيمة format_version غير مدعومة {value}"
-
-#, python-brace-format
-msgid "Unsupported time_origin {value}: times must start at the audio file"
-msgstr "قيمة time_origin غير مدعومة {value}: يجب أن تُحسب الأوقات من بداية الملف الصوتي"
-
-#, python-brace-format
-msgid "Unsupported time_unit {value}: expected second or millisecond"
-msgstr "قيمة time_unit غير مدعومة {value}: المتوقع second أو millisecond"
-
 msgid "Timing JSON must be an object"
 msgstr "يجب أن يكون ملف التوقيت JSON كائنًا"
 
@@ -369,6 +350,14 @@ msgstr "توقيت غير صالح للآية {ayah_number}: النهاية قب
 #, python-brace-format
 msgid "Quality {quality_id} not found for asset {asset_id}."
 msgstr "لم يتم العثور على الجودة {quality_id} للأصل {asset_id}."
+
+#, python-brace-format
+msgid "audio_sha256 does not match {manifest}"
+msgstr "قيمة audio_sha256 لا تطابق {manifest}"
+
+#, python-brace-format
+msgid "Surah {surah}: the timings end at {end}s but the audio file is {duration}s long. The MP3 may lack a length header (Xing/Info): re-encode it or repair the header."
+msgstr "السورة {surah}: تنتهي التوقيتات عند {end} ث بينما طول الملف الصوتي {duration} ث. قد يفتقر ملف MP3 إلى ترويسة الطول (Xing/Info): أعد ترميزه أو أصلح الترويسة."
 
 #, python-brace-format
 msgid "Asset {asset_id} not found"
@@ -445,6 +434,44 @@ msgstr "انتهت مهلة فك ترميز صوت المقطع {track_id}."
 #, python-brace-format
 msgid "Could not decode the audio of track {track_id}."
 msgstr "تعذّر فك ترميز صوت المقطع {track_id}."
+
+#, python-brace-format
+msgid "Invalid surah_number {value}: expected 1 to 114"
+msgstr "قيمة surah_number غير صالحة {value}: المتوقع من 1 إلى 114"
+
+#, python-brace-format
+msgid "Unsupported riwayah {value}"
+msgstr "الرواية {value} غير مدعومة"
+
+#, python-brace-format
+msgid "Unsupported format_version {value}"
+msgstr "قيمة format_version غير مدعومة {value}"
+
+#, python-brace-format
+msgid "Unsupported time_unit {value}: times must be in seconds"
+msgstr "قيمة time_unit غير مدعومة {value}: يجب أن تكون الأوقات بالثواني"
+
+#, python-brace-format
+msgid "Unsupported time_origin {value}: times must start at the audio file"
+msgstr "قيمة time_origin غير مدعومة {value}: يجب أن تُحسب الأوقات من بداية الملف الصوتي"
+
+msgid "Missing surah_number in uploaded JSON"
+msgstr "الحقل surah_number مفقود في ملف JSON المرفوع"
+
+#, python-brace-format
+msgid "ayah_numbering_system {numbering} does not fit riwayah {riwayah} (expected {expected})"
+msgstr "نظام الترقيم {numbering} لا يناسب الرواية {riwayah} (المتوقع {expected})"
+
+msgid "Invalid audio_sha256: expected 64 lowercase hexadecimal characters"
+msgstr "قيمة audio_sha256 غير صالحة: المتوقع 64 خانة ست عشرية بأحرف صغيرة"
+
+#, python-brace-format
+msgid "riwayah {riwayah} does not match this recitation's riwayah"
+msgstr "الرواية {riwayah} لا تطابق رواية هذه التلاوة"
+
+#, python-brace-format
+msgid "ayah_numbering_system {numbering} does not match this recitation's numbering"
+msgstr "نظام الترقيم {numbering} لا يطابق ترقيم هذه التلاوة"
 
 msgid "Fill in at least one Arabic field to translate."
 msgstr "املأ حقلاً عربياً واحداً على الأقل للترجمة."
