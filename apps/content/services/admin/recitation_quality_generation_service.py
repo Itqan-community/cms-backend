@@ -29,11 +29,12 @@ from typing import Any
 from botocore.exceptions import BotoCoreError, ClientError
 from django.db import transaction
 from django.db.models import Q
-from django.utils.translation import gettext_lazy as _
+from django.utils.translation import get_language, gettext_lazy as _
 
 from apps.content.models import Asset, RecitationQuality, RecitationSurahTrack
 from apps.content.repositories.recitation_generated_track import RecitationGeneratedTrackRepository, TimingsCopy
 from apps.content.services.admin.recitation_waveform_peaks_service import RecitationWaveformPeaksService
+from apps.core.mixins.constants import QURAN_SURAHS
 from apps.core.ninja_utils.errors import ItqanError
 
 logger = logging.getLogger(__name__)
@@ -93,6 +94,28 @@ def validate_bitrates(bitrates_kbps: list[int]) -> list[int]:
             status_code=400,
         )
     return sorted(set(bitrates_kbps), reverse=True)
+
+
+def surah_display_name(surah_number: int) -> str:
+    """The surah's name in the active language ("Al-Mulk" / "الملك"), as format_issue_context does."""
+    meta = QURAN_SURAHS.get(surah_number)
+    if meta is None:
+        return str(surah_number)
+    return meta["name"] if (get_language() or "").startswith("ar") else meta["name_en"]
+
+
+def generation_error_message(error_name: str, surah_number: int) -> str:
+    """The stored generation error code as a message naming the surah, in the active language; "" for none."""
+    if not error_name:
+        return ""
+    surah = surah_display_name(surah_number)
+    messages = {
+        "source_audio_missing": _("The audio file of {surah} is missing from storage, so no copies were made."),
+        "transcode_failed": _("ffmpeg could not process the audio file of {surah}."),
+        "ffmpeg_unavailable": _("ffmpeg is not installed on the server, so the copies of {surah} could not be made."),
+        "storage_error": _("The copies of {surah} could not be saved. Try again."),
+    }
+    return str(messages.get(error_name, _("Making the copies of {surah} failed."))).format(surah=surah)
 
 
 def generated_quality_names(source: RecitationQuality, bitrate_kbps: int) -> tuple[str, str]:
@@ -366,7 +389,7 @@ class RecitationQualityGenerationService:
                 result["generated"].append({"bitrate_kbps": bitrate, "track_id": copy.track.id, "offset_ms": offset_ms})
         except ItqanError as exc:
             if exc.error_name != "storage_error":
-                self.mark_failed(track.id, str(exc.message))
+                self.mark_failed(track.id, exc.error_name)
             raise
         finally:
             shutil.rmtree(temp_dir, ignore_errors=True)
@@ -426,8 +449,9 @@ class RecitationQualityGenerationService:
                 transaction.on_commit(lambda t=track_id: generate_track_qualities_task.delay(t), robust=True)
         return {"queued": len(queued_ids), "skipped_in_progress": skipped}
 
-    def mark_failed(self, track_id: int, reason: str) -> None:
-        self.repository.set_generation_status(track_id, RecitationSurahTrack.GenerationStatus.FAILED, reason[:500])
+    def mark_failed(self, track_id: int, error_name: str) -> None:
+        """Store the failure as its error code; the portal words it in the reader's language."""
+        self.repository.set_generation_status(track_id, RecitationSurahTrack.GenerationStatus.FAILED, error_name[:500])
 
     def sync_timings(self, source_track_ids: list[int]) -> int:
         """Copy each source's current timings onto its generated tracks; return how many were updated."""

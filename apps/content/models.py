@@ -1732,7 +1732,13 @@ class RecitationSurahTrack(DeleteFilesOnDeleteMixin, BaseModel):
         default=list, blank=True, help_text="Source tracks: the bitrates (kbps) asked for at upload."
     )
     generation_error = models.CharField(
-        max_length=500, blank=True, default="", help_text="Source tracks: why the last generation failed."
+        max_length=500,
+        blank=True,
+        default="",
+        help_text=(
+            "Source tracks: error code of the last failed generation (e.g. transcode_failed); "
+            "the portal shows it as a message naming the surah."
+        ),
     )
 
     class Meta:

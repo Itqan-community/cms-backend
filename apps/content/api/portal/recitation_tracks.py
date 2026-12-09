@@ -6,7 +6,10 @@ from ninja.pagination import paginate
 
 from apps.content.cache import invalidate_recitation_quality_cache
 from apps.content.models import Asset, CategoryChoice, RecitationSurahTrack
-from apps.content.services.admin.recitation_quality_generation_service import RecitationQualityGenerationService
+from apps.content.services.admin.recitation_quality_generation_service import (
+    RecitationQualityGenerationService,
+    generation_error_message,
+)
 from apps.content.services.admin.recitation_waveform_peaks_service import WAVEFORM_PEAKS_PER_SECOND
 from apps.content.services.recitation import RecitationService
 from apps.content.services.recitation_quality_resolution import find_quality_by_token
@@ -42,7 +45,7 @@ class RecitationTrackOut(TimingCoverageOut):
         "", description="Source track: state of the job making its lower-bitrate copies"
     )
     generation_bitrates_kbps: list[int] = []
-    generation_error: str = ""
+    generation_error: str = Field("", description="Why the last copies failed, naming the surah; empty if none")
 
     @staticmethod
     def resolve_audio_url(obj: RecitationSurahTrack) -> str | None:
@@ -64,6 +67,11 @@ class RecitationTrackOut(TimingCoverageOut):
     @staticmethod
     def resolve_filename(obj: RecitationSurahTrack) -> str | None:
         return obj.original_filename
+
+    @staticmethod
+    def resolve_generation_error(obj: RecitationSurahTrack) -> str:
+        # Stored as an error code by the worker; worded here in the reader's language.
+        return generation_error_message(obj.generation_error, obj.surah_number)
 
 
 @router.get(

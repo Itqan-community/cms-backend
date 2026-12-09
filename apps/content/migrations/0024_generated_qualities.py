@@ -54,7 +54,7 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='recitationsurahtrack',
             name='generation_error',
-            field=models.CharField(blank=True, default='', help_text='Source tracks: why the last generation failed.', max_length=500),
+            field=models.CharField(blank=True, default='', help_text='Source tracks: error code of the last failed generation (e.g. transcode_failed); the portal shows it as a message naming the surah.', max_length=500),
         ),
         migrations.AddField(
             model_name='recitationsurahtrack',

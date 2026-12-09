@@ -66,7 +66,7 @@ class GeneratedQualitiesAPITest(BaseTestCase):
             duration_ms=5_000,
             audio_file=f"uploads/assets/{self.asset.id}/recitations/{self.quality.id}/001.mp3",
             generation_status=RecitationSurahTrack.GenerationStatus.FAILED,
-            generation_error="ffmpeg could not process the audio file.",
+            generation_error="transcode_failed",
         )
         self.copy = baker.make(
             RecitationSurahTrack,
@@ -274,10 +274,24 @@ class GeneratedQualitiesAPITest(BaseTestCase):
         self.assertEqual(200, source_resp.status_code, source_resp.content)
         source_row = source_resp.json()["results"][0]
         self.assertEqual("failed", source_row["generation_status"])
-        self.assertEqual("ffmpeg could not process the audio file.", source_row["generation_error"])
+        self.assertEqual("ffmpeg could not process the audio file of Al-Fatihah.", source_row["generation_error"])
         copy_row = copy_resp.json()["results"][0]
         self.assertEqual(self.source.id, copy_row["generated_from_id"])
         self.assertEqual(64, copy_row["bitrate_kbps"])
+
+    def test_list_tracks_where_reader_arabic_should_name_the_surah_in_arabic(self):
+        # Arrange
+        self.authenticate_user(self.staff_user, language="ar")
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_READ_RECITATION)
+
+        # Act
+        response = self.client.get(f"/portal/recitations/{self.asset.slug}/recitation-tracks/")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        message = response.json()["results"][0]["generation_error"]
+        self.assertIn("الفاتحة", message)
+        self.assertNotIn("Al-Fatihah", message)
 
     def test_list_qualities_where_generated_should_label_it_and_count_failures(self):
         # Arrange

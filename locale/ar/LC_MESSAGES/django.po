@@ -416,6 +416,26 @@ msgstr "تعذر تقطيع صوت الآية باستخدام ffmpeg."
 msgid "Unsupported bitrate(s): {invalid}. Choose from {choices} kbps."
 msgstr "معدل بت غير مدعوم: {invalid}. اختر من {choices} كيلوبت/ث."
 
+#, python-brace-format
+msgid "The audio file of {surah} is missing from storage, so no copies were made."
+msgstr "الملف الصوتي لسورة {surah} غير موجود في التخزين، فلم تُنشأ نسخ."
+
+#, python-brace-format
+msgid "ffmpeg could not process the audio file of {surah}."
+msgstr "تعذّر على ffmpeg معالجة الملف الصوتي لسورة {surah}."
+
+#, python-brace-format
+msgid "ffmpeg is not installed on the server, so the copies of {surah} could not be made."
+msgstr "ffmpeg غير مثبّت على الخادم، فتعذّر إنشاء نسخ سورة {surah}."
+
+#, python-brace-format
+msgid "The copies of {surah} could not be saved. Try again."
+msgstr "تعذّر حفظ نسخ سورة {surah}. حاول مرة أخرى."
+
+#, python-brace-format
+msgid "Making the copies of {surah} failed."
+msgstr "فشل إنشاء نسخ سورة {surah}."
+
 msgid "ffmpeg binary not found; lower qualities cannot be generated."
 msgstr "لم يُعثر على ffmpeg؛ لا يمكن توليد جودات أقل."
 

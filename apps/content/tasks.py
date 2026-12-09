@@ -521,7 +521,7 @@ def generate_track_qualities_task(self, track_id: int) -> dict | None:
                     f"retry={self.request.retries + 1}/{self.max_retries}]"
                 )
                 raise self.retry(exc=exc, countdown=60 * (self.request.retries + 1)) from exc
-            service.mark_failed(track_id, str(exc.message))
+            service.mark_failed(track_id, exc.error_name)
         logger.error(
             f"Task failed [task=generate_track_qualities_task, task_id={self.request.id}, track_id={track_id}, "
             f"error_name={exc.error_name}]"
