@@ -4,7 +4,6 @@ from typing import TYPE_CHECKING, Any
 
 from django.db import models, transaction
 from django.db.models import Count, Prefetch, Q
-from django.utils import timezone
 
 from apps.content.models import (
     Asset,
@@ -21,6 +20,7 @@ from apps.content.models import (
     StatusChoice,
 )
 from apps.content.repositories.base import BaseRecitationRepository
+from apps.content.repositories.bulk_history import bulk_create_deletion_history
 
 if TYPE_CHECKING:
     from django.db.models import QuerySet
@@ -249,21 +249,7 @@ class RecitationRepository(BaseRecitationRepository):
         if not timings:
             return 0, []
 
-        history_model = RecitationAyahTiming.history.model
-        now = timezone.now()
-        history_model.objects.bulk_create(
-            [
-                history_model(
-                    history_date=now,
-                    history_user=history_model.get_default_history_user(timing),
-                    history_change_reason="",
-                    history_type="-",
-                    **{field.attname: getattr(timing, field.attname) for field in history_model.tracked_fields},
-                )
-                for timing in timings
-            ],
-            batch_size=2000,
-        )
+        bulk_create_deletion_history(RecitationAyahTiming, timings)
 
         deleted = RecitationAyahTiming.objects.filter(id__in=[t.id for t in timings])._raw_delete(
             RecitationAyahTiming.objects.db
