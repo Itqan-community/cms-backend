@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+from django.db import OperationalError
+
 from apps.content.models import AssetVersion
 from apps.core.ninja_utils.errors import ItqanError
 from apps.dependabot.services.pr_body import BumpDetails, ReleaseNote, render_pr_body
@@ -122,3 +124,37 @@ def test_release_notes_where_registry_fails_should_keep_the_new_version_notes():
 
     # Assert
     assert notes == [ReleaseNote(version="1.2.0", summary_en="New fonts", summary_ar="")]
+
+
+def test_release_notes_where_history_read_hits_database_error_should_keep_the_new_version_notes():
+    # Arrange
+    new = _version(3, en="New fonts")
+
+    def provider(version, old, new_semver):
+        raise OperationalError("connection lost")
+
+    updater = PrUpdaterService(github_client=MagicMock(), discovery_service=MagicMock(), changelog_provider=provider)
+
+    # Act
+    notes = updater._release_notes(new, _parse_candidate_version("1.0.0"), _parse_candidate_version("1.2.0"))
+
+    # Assert
+    assert notes == [ReleaseNote(version="1.2.0", summary_en="New fonts", summary_ar="")]
+
+
+def test_release_notes_where_new_version_was_withdrawn_should_keep_the_mark():
+    # Arrange
+    new = _version(3, en="New fonts")
+    updater = PrUpdaterService(
+        github_client=MagicMock(),
+        discovery_service=MagicMock(),
+        changelog_provider=lambda version, old, new_semver: [
+            ChangelogVersion(version=new, canonical_version="1.2.0", withdrawn=True)
+        ],
+    )
+
+    # Act
+    notes = updater._release_notes(new, _parse_candidate_version("1.0.0"), _parse_candidate_version("1.2.0"))
+
+    # Assert
+    assert notes == [ReleaseNote(version="1.2.0", summary_en="New fonts", summary_ar="", withdrawn=True)]
