@@ -447,18 +447,41 @@ def delete_storage_files_task(file_names: list[str]) -> None:
     logger.info(f"Task completed [task=delete_storage_files_task, files={len(file_names)}, failed={failed}]")
 
 
+_FILE_CLEANUP_CHUNK = 100
+
+
 @shared_task(soft_time_limit=1500, time_limit=1560, ignore_result=True)
 def delete_recitation_track_files_task(file_names: list[str]) -> None:
     """
     Best-effort removal of the files of bulk-deleted recitation tracks and their ayah timings.
 
-    Track and sliced-ayah keys are fixed per surah/ayah, so a track re-uploaded before this
-    task runs (a busy worker can lag minutes behind) owns the same key again: names a row
-    still stores are kept.
+    Track, peaks and sliced-ayah keys are fixed per surah/ayah, so a track re-uploaded before
+    or while this task runs owns the same key again. Each chunk of names is locked
+    (``lock_storage_keys``, also held by every writer of those keys), re-checked against the
+    rows, and only names no row stores are deleted, all under the lock.
     """
-    from apps.content.repositories.recitation_track import RecitationTrackRepository
+    from django.core.files.storage import default_storage
 
-    in_use = RecitationTrackRepository().get_file_names_in_use(file_names)
-    if in_use:
-        logger.warning(f"Kept recitation files a row uses again [files={len(in_use)}]")
-    delete_storage_files_task([name for name in file_names if name not in in_use])
+    from apps.content.repositories.recitation_track import RecitationTrackRepository
+    from apps.content.repositories.storage_key_locks import lock_storage_keys
+
+    repo = RecitationTrackRepository()
+    kept = failed = 0
+    for start in range(0, len(file_names), _FILE_CLEANUP_CHUNK):
+        chunk = file_names[start : start + _FILE_CLEANUP_CHUNK]
+        with transaction.atomic():
+            lock_storage_keys(chunk)
+            in_use = repo.get_file_names_in_use(chunk)
+            kept += len(in_use)
+            for name in chunk:
+                if name in in_use:
+                    continue
+                try:
+                    default_storage.delete(name)
+                except Exception as e:
+                    failed += 1
+                    logger.warning(f"Failed to delete file {name}: {e}")
+    logger.info(
+        f"Task completed [task=delete_recitation_track_files_task, files={len(file_names)}, "
+        f"kept_in_use={kept}, failed={failed}]"
+    )

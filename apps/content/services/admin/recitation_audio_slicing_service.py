@@ -15,6 +15,7 @@ from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 
 from apps.content.models import RecitationAyahTiming, RecitationSurahTrack
+from apps.content.repositories.storage_key_locks import lock_storage_keys
 from apps.core.ninja_utils.errors import ItqanError
 
 logger = logging.getLogger(__name__)
@@ -179,6 +180,8 @@ class RecitationAudioSlicingService:
                 # through the upload, so a save editing it waits until the slice is stored and
                 # its own (later) job overwrites it; a save that landed first makes this job skip.
                 with transaction.atomic():
+                    # Also keeps a cleanup of a deleted track's slices off this fixed key.
+                    lock_storage_keys([key])
                     current = (
                         RecitationAyahTiming.objects.select_for_update()
                         .filter(pk=timing.pk)

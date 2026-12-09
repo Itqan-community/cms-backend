@@ -1174,7 +1174,10 @@ single delete and up to a whole quality for a bulk one. Like the timing delete i
 track and ayah-timing tombstones in bulk and raw-deletes the rows, so the request runs a fixed
 number of queries whatever the count. After commit `delete_recitation_track_files_task` removes
 the track MP3s, waveform peaks and sliced ayah MP3s, skipping any name a row stores again (a
-re-upload of the same surah reuses the key), and `sync_recitations_json_task` rebuilds the JSON
+re-upload of the same surah reuses the key). It works in chunks under per-key Postgres advisory
+locks (`lock_storage_keys`), which every writer of those fixed keys also holds from publishing
+the object until its row is saved (upload finish, peaks save, ayah slicer), so a concurrent
+re-upload can't lose its file; and `sync_recitations_json_task` rebuilds the JSON
 of each affected quality; the public recitation caches of those qualities are cleared.
 
 **Timing editor and review (portal).** The portal timestamp editor works on one track at a
