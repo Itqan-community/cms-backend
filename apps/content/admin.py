@@ -123,6 +123,7 @@ class AssetAdmin(AuditedModelAdmin):
         "in_public_api",
         "in_cli",
         "in_tenants",
+        "shelf",
         "publisher",
         "format",
         "created_at",
@@ -190,7 +191,7 @@ class AssetAdmin(AuditedModelAdmin):
         (
             "Distribution channels",
             {
-                "fields": ("in_gallery", "in_public_api", "in_cli", "in_tenants"),
+                "fields": ("in_gallery", "in_public_api", "in_cli", "in_tenants", "shelf"),
             },
         ),
         (
@@ -1020,7 +1021,8 @@ class ContentIssueReportAdmin(AuditedModelAdmin):
         "status",
         "created_at",
     ]
-    list_filter = ["status", "created_at"]
+    # Reports on community shelf packages are how Itqan staff find shelves to take down.
+    list_filter = ["status", ("asset__shelf", admin.EmptyFieldListFilter), "created_at"]
     search_fields = ["reporter__email", "contact_email", "source_app__name", "description", "asset__name"]
     readonly_fields = [
         "context_display",

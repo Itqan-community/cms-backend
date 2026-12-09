@@ -21,6 +21,7 @@ from apps.content.services.asset_content import (
 from apps.content.services.asset_slug import AssetSlugService
 from apps.content.version_text import VersionText
 from apps.core.ninja_utils.errors import ItqanError
+from apps.package_manager.services.shelf import guard_shelf_suspension
 from apps.publishers.models import Publisher
 
 logger = logging.getLogger(__name__)
@@ -179,6 +180,7 @@ class FontService:
         asset = self._get_font_or_404(font_slug, publisher_q=publisher_q)
 
         guard_channel_changes(asset, fields)
+        guard_shelf_suspension(asset, fields)
 
         # Validate name fields if user is trying to update them
         if "name_ar" in fields or "name_en" in fields:
