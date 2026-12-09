@@ -333,6 +333,26 @@ class RecitationVersionServiceTest(RecitationVersionTestMixin, BaseTestCase):
         self.assertEqual(RecitationTimingSource.objects.get(track=live[2]).made_by, "munajjam")
         self.assertEqual(self.service.pending_changes(self.quality), [])
 
+    def test_restore_where_live_has_unpublished_changes_should_publish_them_first(self):
+        # Arrange
+        t1 = self.make_track(1)
+        v1 = self.service.publish(self.quality, user=self.user)
+        freeze_audio_names(self.service.repo.unfrozen_audio_names(v1.id))
+        RecitationAyahTiming.objects.filter(track=t1, ayah_key="1:2").update(end_ms=1500)
+
+        # Act
+        with self.captureOnCommitCallbacks(execute=True):
+            restored = self.service.restore(v1, user=self.user)
+
+        # Assert
+        names = list(AssetVersion.objects.filter(recitation_quality=self.quality).order_by("created_at", "id"))
+        self.assertEqual([v.name for v in names], ["1.0", "1.1", "1.2"])
+        self.assertIn("before restoring", names[1].summary_en)
+        saved = names[1].recitation_tracks.get().timings.data["ayahs"][1]
+        self.assertEqual(saved[2], 1500)
+        self.assertEqual(restored.name, "1.2")
+        self.assertEqual(RecitationAyahTiming.objects.get(track=t1, ayah_key="1:2").end_ms, 2000)
+
     def test_restore_where_version_audio_was_lost_should_raise_version_audio_unavailable(self):
         # Arrange
         t1 = self.make_track(1, audio=b"original")
