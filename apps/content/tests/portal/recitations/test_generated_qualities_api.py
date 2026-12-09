@@ -1,0 +1,331 @@
+from unittest.mock import patch
+
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+from model_bakery import baker
+
+from apps.content import tasks
+from apps.content.api.portal import recitation_tracks_upload
+from apps.content.api.portal.recitation_tracks_upload import (
+    AssetRecitationAudioTracksDirectUploadService,
+    sync_asset_recitations_json_file,
+)
+from apps.content.models import (
+    Asset,
+    CategoryChoice,
+    Qiraah,
+    RecitationAyahTiming,
+    RecitationQuality,
+    RecitationSurahTrack,
+    Reciter,
+    Riwayah,
+    StatusChoice,
+)
+from apps.core.permissions import PermissionChoice
+from apps.core.tests.base import BaseTestCase
+from apps.publishers.models import Publisher
+from apps.users.models import User
+
+_FINISH_RESULT = {
+    "trackId": 55,
+    "assetId": 0,
+    "qualityId": 0,
+    "surahNumber": 2,
+    "sizeBytes": 777,
+    "finishedAt": "2026-12-09T12:00:00+03:00",
+    "key": "k",
+    "generationStatus": "pending",
+}
+
+
+class GeneratedQualitiesAPITest(BaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.staff_user = User.objects.create_user(email="genq-staff@example.com", name="Staff", is_staff=True)
+        qiraah = baker.make(Qiraah, name="Q")
+        self.asset = baker.make(
+            Asset,
+            publisher=baker.make(Publisher, name="GenQ Publisher"),
+            status=StatusChoice.READY,
+            category=CategoryChoice.RECITATION,
+            reciter=baker.make(Reciter, name="R", slug="r-genq-api"),
+            qiraah=qiraah,
+            riwayah=baker.make(Riwayah, name="Rw", qiraah=qiraah),
+            name="GenQ Recitation",
+            slug="genq-recitation",
+        )
+        self.quality = RecitationQuality.objects.get(asset=self.asset, is_default=True)
+        self.generated_quality = RecitationQuality.objects.create(
+            asset=self.asset, name="64 kbps", name_en="64 kbps", generated_from=self.quality, generated_bitrate_kbps=64
+        )
+        self.source = baker.make(
+            RecitationSurahTrack,
+            asset=self.asset,
+            quality=self.quality,
+            surah_number=1,
+            duration_ms=5_000,
+            audio_file=f"uploads/assets/{self.asset.id}/recitations/{self.quality.id}/001.mp3",
+            generation_status=RecitationSurahTrack.GenerationStatus.FAILED,
+            generation_error="ffmpeg could not process the audio file.",
+        )
+        self.copy = baker.make(
+            RecitationSurahTrack,
+            asset=self.asset,
+            quality=self.generated_quality,
+            surah_number=1,
+            duration_ms=5_000,
+            audio_file=f"uploads/assets/{self.asset.id}/recitations/{self.generated_quality.id}/001.mp3",
+            generated_from=self.source,
+            bitrate_kbps=64,
+        )
+        self.upload_key = f"uploads/assets/{self.asset.id}/recitations/{self.quality.id}/002.mp3"
+
+    def _finish(self, **extra):
+        body = {
+            "asset_id": self.asset.id,
+            "filename": "002.mp3",
+            "key": self.upload_key,
+            "upload_id": "u",
+            "parts": [{"ETag": '"e"', "PartNumber": 1}],
+            **extra,
+        }
+        with (
+            patch.object(
+                AssetRecitationAudioTracksDirectUploadService,
+                AssetRecitationAudioTracksDirectUploadService.finish_upload.__name__,
+                return_value={**_FINISH_RESULT, "assetId": self.asset.id, "qualityId": self.quality.id},
+            ) as finish_upload,
+            patch.object(recitation_tracks_upload, sync_asset_recitations_json_file.__name__),
+        ):
+            response = self.client.post("/portal/recitation-tracks/uploads/finish/", body, format="json")
+        return response, finish_upload
+
+    def test_finish_upload_where_generation_requested_should_pass_resolved_bitrates(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPDATE_RECITATION)
+
+        # Act
+        response, finish_upload = self._finish(generate_lower_qualities=True, generated_bitrates_kbps=[32, 64])
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual("pending", response.json()["generation_status"])
+        self.assertEqual([64, 32], finish_upload.call_args.kwargs["generation_bitrates_kbps"])
+
+    def test_finish_upload_where_recitation_default_on_should_use_its_bitrates(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPDATE_RECITATION)
+        Asset.objects.filter(pk=self.asset.pk).update(generate_lower_qualities=True, generated_bitrates_kbps=[96])
+
+        # Act
+        response, finish_upload = self._finish()
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual([96], finish_upload.call_args.kwargs["generation_bitrates_kbps"])
+
+    def test_finish_upload_where_bitrate_unsupported_should_return_invalid_bitrate_before_completing(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPDATE_RECITATION)
+
+        # Act
+        response, finish_upload = self._finish(generate_lower_qualities=True, generated_bitrates_kbps=[320])
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("invalid_bitrate", response.json()["error_name"])
+        finish_upload.assert_not_called()
+
+    def test_start_upload_where_quality_generated_should_return_generated_quality_read_only(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPDATE_RECITATION)
+
+        # Act
+        response = self.client.post(
+            "/portal/recitation-tracks/uploads/start/",
+            {"asset_id": self.asset.id, "filename": "002.mp3", "quality_id": self.generated_quality.id},
+            format="json",
+        )
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("generated_quality_read_only", response.json()["error_name"])
+
+    def test_save_track_timings_where_track_generated_should_return_generated_quality_read_only(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPLOAD_TIMING)
+
+        # Act
+        response = self.client.put(
+            f"/portal/recitation-tracks/{self.copy.id}/timings/",
+            {"revision": "x", "ayahs": [{"ayah_key": "1:1", "start_ms": 0, "end_ms": 1000}]},
+            format="json",
+        )
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("generated_quality_read_only", response.json()["error_name"])
+
+    def test_delete_timing_where_quality_generated_should_return_generated_quality_read_only(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPLOAD_TIMING)
+
+        # Act
+        response = self.client.delete(
+            f"/portal/timing/?asset_id={self.asset.id}&quality_id={self.generated_quality.id}"
+        )
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("generated_quality_read_only", response.json()["error_name"])
+
+    def test_delete_timing_where_source_quality_has_copies_should_queue_their_timings_sync(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPLOAD_TIMING)
+        RecitationAyahTiming.objects.create(track=self.source, ayah_key="1:1", start_ms=0, end_ms=1000)
+
+        # Act
+        with (
+            patch.object(tasks.sync_generated_timings_task, "delay") as sync_copies,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self.client.delete(f"/portal/timing/?asset_id={self.asset.id}&quality_id={self.quality.id}")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        sync_copies.assert_called_once_with([self.source.id])
+
+    def test_generate_qualities_where_failed_track_should_requeue_it(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPDATE_RECITATION)
+
+        # Act
+        with (
+            patch.object(tasks.generate_track_qualities_task, "delay") as generate,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self.client.post(
+                "/portal/recitation-tracks/generate-qualities/",
+                {"track_ids": [self.source.id], "bitrates_kbps": [64]},
+                format="json",
+            )
+
+        # Assert
+        self.assertEqual(202, response.status_code, response.content)
+        self.assertEqual({"queued": 1, "skipped_in_progress": 0}, response.json())
+        generate.assert_called_once_with(self.source.id)
+        self.source.refresh_from_db()
+        self.assertEqual(RecitationSurahTrack.GenerationStatus.PENDING, self.source.generation_status)
+        self.assertEqual("", self.source.generation_error)
+
+    def test_generate_qualities_where_track_is_a_copy_should_return_track_not_found(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPDATE_RECITATION)
+
+        # Act
+        response = self.client.post(
+            "/portal/recitation-tracks/generate-qualities/", {"track_ids": [self.copy.id]}, format="json"
+        )
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("track_not_found", response.json()["error_name"])
+
+    def test_generate_qualities_where_job_in_progress_should_skip_it(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPDATE_RECITATION)
+        RecitationSurahTrack.objects.filter(pk=self.source.pk).update(
+            generation_status=RecitationSurahTrack.GenerationStatus.RUNNING
+        )
+
+        # Act
+        with patch.object(tasks.generate_track_qualities_task, "delay") as generate:
+            response = self.client.post(
+                "/portal/recitation-tracks/generate-qualities/", {"track_ids": [self.source.id]}, format="json"
+            )
+
+        # Assert
+        self.assertEqual(202, response.status_code, response.content)
+        self.assertEqual({"queued": 0, "skipped_in_progress": 1}, response.json())
+        generate.assert_not_called()
+
+    def test_list_tracks_where_quality_generated_should_return_generation_fields(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_READ_RECITATION)
+
+        # Act
+        source_resp = self.client.get(f"/portal/recitations/{self.asset.slug}/recitation-tracks/")
+        copy_resp = self.client.get(
+            f"/portal/recitations/{self.asset.slug}/recitation-tracks/?quality={self.generated_quality.slug}"
+        )
+
+        # Assert
+        self.assertEqual(200, source_resp.status_code, source_resp.content)
+        source_row = source_resp.json()["results"][0]
+        self.assertEqual("failed", source_row["generation_status"])
+        self.assertEqual("ffmpeg could not process the audio file.", source_row["generation_error"])
+        copy_row = copy_resp.json()["results"][0]
+        self.assertEqual(self.source.id, copy_row["generated_from_id"])
+        self.assertEqual(64, copy_row["bitrate_kbps"])
+
+    def test_list_qualities_where_generated_should_label_it_and_count_failures(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_READ_RECITATION)
+
+        # Act
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(f"/portal/recitations/{self.asset.slug}/qualities/")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        rows = {row["id"]: row for row in response.json()}
+        self.assertEqual(self.quality.id, rows[self.generated_quality.id]["generated_from_id"])
+        self.assertEqual(64, rows[self.generated_quality.id]["generated_bitrate_kbps"])
+        self.assertIsNone(rows[self.quality.id]["generated_from_id"])
+        self.assertEqual(1, rows[self.quality.id]["failed_generation_tracks_count"])
+        self.assertLessEqual(len(queries), 12)
+
+    def test_patch_recitation_where_generation_defaults_given_should_store_them(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPDATE_RECITATION)
+
+        # Act
+        response = self.client.patch(
+            f"/portal/recitations/{self.asset.slug}/",
+            {"generate_lower_qualities": True, "generated_bitrates_kbps": [32, 128]},
+            format="json",
+        )
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertTrue(response.json()["generate_lower_qualities"])
+        self.assertEqual([128, 32], response.json()["generated_bitrates_kbps"])
+        nested = {q["id"]: q for q in response.json()["qualities"]}
+        self.assertEqual(64, nested[self.generated_quality.id]["generated_bitrate_kbps"])
+
+    def test_patch_recitation_where_bitrate_unsupported_should_return_invalid_bitrate(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPDATE_RECITATION)
+
+        # Act
+        response = self.client.patch(
+            f"/portal/recitations/{self.asset.slug}/", {"generated_bitrates_kbps": [100]}, format="json"
+        )
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("invalid_bitrate", response.json()["error_name"])
