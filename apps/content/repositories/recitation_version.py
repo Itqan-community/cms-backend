@@ -225,6 +225,15 @@ class RecitationVersionRepository:
             .first()
         )
 
+    def version_by_name(self, quality_id: int, name: str) -> AssetVersion | None:
+        """A version consumers may get (never one an admin removed)."""
+        return self.versions(quality_id).filter(name=name, removed_at__isnull=True).first()
+
+    def public_versions(self, quality_id: int) -> QuerySet[AssetVersion]:
+        return (
+            self.versions(quality_id).filter(removed_at__isnull=True).annotate(tracks_count=Count("recitation_tracks"))
+        )
+
     def version_names(self, quality_id: int) -> list[str]:
         return list(AssetVersion.objects.filter(recitation_quality_id=quality_id).values_list("name", flat=True))
 
