@@ -1166,6 +1166,20 @@ per-row signals, since a full recitation has ~6,200 of them; sliced ayah MP3s ar
 `delete_storage_files_task` after commit. The quality's recitations JSON is then re-synced
 (tracks with empty `ayahs_timings`) and the public recitation caches are cleared.
 
+**Deleting surah tracks (portal).** `DELETE /portal/recitation-tracks/` with `{"track_ids": [...]}`
+(`portal_delete_recitation`, publisher scope through the track's asset) deletes the tracks with
+their ayah, word and sentence timings in one transaction, all or none: an id outside the scope
+or unknown answers 400 `track_not_found` and nothing is deleted. The portal sends one id for a
+single delete and up to a whole quality for a bulk one. Like the timing delete it writes the
+track and ayah-timing tombstones in bulk and raw-deletes the rows, so the request runs a fixed
+number of queries whatever the count. After commit `delete_recitation_track_files_task` removes
+the track MP3s, waveform peaks and sliced ayah MP3s, skipping any name a row stores again (a
+re-upload of the same surah reuses the key). It works in chunks under per-key Postgres advisory
+locks (`lock_storage_keys`), which every writer of those fixed keys also holds from publishing
+the object until its row is saved (upload finish, peaks save, ayah slicer), so a concurrent
+re-upload can't lose its file; and `sync_recitations_json_task` rebuilds the JSON
+of each affected quality; the public recitation caches of those qualities are cleared.
+
 **Timing editor and review (portal).** The portal timestamp editor works on one track at a
 time through `apps/content/api/portal/recitation_timings.py`:
 `GET /portal/recitation-tracks/{id}/timings/` (`portal_read_recitation`) lists every ayah of the

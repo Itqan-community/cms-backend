@@ -3,10 +3,19 @@ from __future__ import annotations
 from datetime import datetime
 
 from django.core.files.base import ContentFile
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from apps.content.models import RecitationSurahTrack
+from apps.content.models import (
+    RecitationAyahTiming,
+    RecitationSentenceTiming,
+    RecitationSurahTrack,
+    RecitationTimingSource,
+    RecitationWordTiming,
+)
+from apps.content.repositories.bulk_history import bulk_create_deletion_history
+from apps.content.repositories.storage_key_locks import lock_storage_keys
 
 
 class RecitationTrackRepository:
@@ -24,12 +33,19 @@ class RecitationTrackRepository:
         return set(self.model.objects.filter(quality_id=quality_id).values_list("surah_number", flat=True))
 
     def get_recitation_tracks_by_ids(
-        self, track_ids: list[int], publisher_q: Q | None = None
+        self, track_ids: list[int], publisher_q: Q | None = None, lock: bool = False
     ) -> list[RecitationSurahTrack]:
-        """Return tracks whose IDs are in track_ids, optionally scoped by publisher membership via the parent asset."""
-        qs = self.model.objects.filter(id__in=track_ids)
+        """
+        Return tracks whose IDs are in track_ids, optionally scoped by publisher membership via the parent asset.
+
+        ``lock`` takes a row lock on the tracks (inside a transaction), so two deletes of the
+        same tracks can't both write their history.
+        """
+        qs = self.model.objects.filter(id__in=track_ids).select_related("quality")
         if publisher_q is not None:
             qs = qs.filter(publisher_q)
+        if lock:
+            qs = qs.select_for_update(of=("self",))
         return list(qs)
 
     def create_recitation_track(
@@ -55,10 +71,40 @@ class RecitationTrackRepository:
             upload_finished_at=upload_finished_at,
         )
 
-    def delete_recitation_tracks(self, tracks: list[RecitationSurahTrack]) -> None:
-        """Delete tracks one by one (triggering model signals and mixins)."""
+    def delete_recitation_tracks(self, tracks: list[RecitationSurahTrack]) -> list[str]:
+        """
+        Delete ``tracks`` with their ayah, word and sentence timings; return their storage names.
+
+        A full quality is 114 tracks and ~6,200 ayah timings. Deleting them through the ORM
+        fires the per-row ``post_delete`` signals (one audit insert and one storage call each),
+        which takes minutes. Rows are raw-deleted instead, the history tombstones are written
+        in bulk, and the caller removes the returned files once the transaction commits.
+        """
+        track_ids = [track.id for track in tracks]
+        if not track_ids:
+            return []
+
+        # No files and no history on these: a raw delete skips the per-row signals.
+        for finer in (RecitationWordTiming, RecitationSentenceTiming, RecitationTimingSource):
+            finer.objects.filter(track_id__in=track_ids)._raw_delete(finer.objects.db)
+
+        timings = list(RecitationAyahTiming.objects.filter(track_id__in=track_ids).order_by("id"))
+        bulk_create_deletion_history(RecitationAyahTiming, timings)
+        bulk_create_deletion_history(self.model, tracks)
+        RecitationAyahTiming.objects.filter(track_id__in=track_ids)._raw_delete(RecitationAyahTiming.objects.db)
+        self.model.objects.filter(id__in=track_ids)._raw_delete(self.model.objects.db)
+
+        file_names = [timing.audio_file.name for timing in timings if timing.audio_file]
         for track in tracks:
-            track.delete()
+            file_names.extend(f.name for f in (track.audio_file, track.waveform_peaks) if f)
+        return file_names
+
+    def get_file_names_in_use(self, names: list[str]) -> set[str]:
+        """The subset of ``names`` that a track or an ayah timing still stores."""
+        in_use = set(self.model.objects.filter(audio_file__in=names).values_list("audio_file", flat=True))
+        in_use |= set(self.model.objects.filter(waveform_peaks__in=names).values_list("waveform_peaks", flat=True))
+        in_use |= set(RecitationAyahTiming.objects.filter(audio_file__in=names).values_list("audio_file", flat=True))
+        return in_use
 
     def save_waveform_peaks(self, track: RecitationSurahTrack, peaks: bytes) -> None:
         """Replace the track's stored waveform peaks with ``peaks``.
@@ -69,8 +115,13 @@ class RecitationTrackRepository:
         """
         field = track.waveform_peaks
         previous = field.name
-        name = field.storage.save(field.field.generate_filename(track, "waveform_peaks.bin"), ContentFile(peaks))
-        self.model.objects.filter(pk=track.pk).update(waveform_peaks=name, updated_at=timezone.now())
+        target = field.field.generate_filename(track, "waveform_peaks.bin")
+        # The key is fixed per quality and surah: hold its lock until the row points at the
+        # new file, so a cleanup of a deleted track's peaks can't remove it in between.
+        with transaction.atomic():
+            lock_storage_keys([target])
+            name = field.storage.save(target, ContentFile(peaks))
+            self.model.objects.filter(pk=track.pk).update(waveform_peaks=name, updated_at=timezone.now())
         track.waveform_peaks.name = name
         if previous and previous != name:
             field.storage.delete(previous)

@@ -18,6 +18,7 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 from apps.content.repositories.recitation_track import RecitationTrackRepository
+from apps.content.repositories.storage_key_locks import lock_storage_keys
 from apps.content.services.recitation import RecitationService
 from apps.content.services.recitation_quality_resolution import resolve_quality_for_asset
 from apps.content.tasks import compute_track_waveform_peaks_task
@@ -200,6 +201,26 @@ class AssetRecitationAudioTracksDirectUploadService:
         duration_ms: int | None = None,
         size_bytes: int | None = None,
         quality_id: int | None = None,
+    ) -> dict[str, Any]:
+        # The key is fixed per surah: hold its lock from publishing the object until the
+        # track row exists, so the file cleanup of a just-deleted track of the same surah
+        # can't delete the new object in between (it re-checks the rows under this lock).
+        with transaction.atomic():
+            lock_storage_keys([key])
+            return self._finish_upload_locked(
+                key, upload_id, parts, asset_id, filename, duration_ms, size_bytes, quality_id
+            )
+
+    def _finish_upload_locked(
+        self,
+        key: str,
+        upload_id: str,
+        parts: list[dict[str, Any]],
+        asset_id: int,
+        filename: str,
+        duration_ms: int | None,
+        size_bytes: int | None,
+        quality_id: int | None,
     ) -> dict[str, Any]:
         s3 = self._get_s3_client()
         r2_key = self._to_r2_key(key)

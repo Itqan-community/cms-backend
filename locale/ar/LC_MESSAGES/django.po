@@ -101,9 +101,6 @@ msgstr "المورد ذو المعرف {slug} غير موجود."
 msgid "Quality {quality} not found."
 msgstr "لم يتم العثور على الجودة {quality}."
 
-msgid "Some track IDs are invalid or do not exist."
-msgstr "بعض معرّفات المقاطع غير صالحة أو غير موجودة."
-
 msgid "The column mapping must map each field to a column number."
 msgstr "يجب أن تربط مطابقة الأعمدة كل حقل برقم عمود."
 
@@ -837,6 +834,9 @@ msgstr "يوجد تخطيط مصحف بهذا الاسم بالفعل."
 msgid "This layout is used by one or more assets and cannot be deleted."
 msgstr "هذا التخطيط مستخدم في مادة أو أكثر ولا يمكن حذفه."
 
+msgid "Some track IDs are invalid or do not exist."
+msgstr "بعض معرّفات المقاطع غير صالحة أو غير موجودة."
+
 msgid "Recitation name (Arabic or English) is required."
 msgstr "اسم التلاوة (بالعربية أو الإنجليزية) مطلوب."
 
@@ -1251,6 +1251,10 @@ msgstr "لا يمكن أن يكون الغرض فارغًا."
 #, python-brace-format
 msgid "{slug} is open access; no request is needed."
 msgstr "{slug} متاح للجميع؛ لا حاجة إلى طلب."
+
+#, python-brace-format
+msgid "{version} is not a valid version."
+msgstr "{version} ليس رقم إصدار صالحًا."
 
 #, python-brace-format
 msgid "Language {language} is not available for asset {slug}."
