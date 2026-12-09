@@ -947,8 +947,8 @@ msgid "Only the newest version of a quality can be deleted."
 msgstr "لا يمكن حذف إلا أحدث إصدار للجودة."
 
 #, python-brace-format
-msgid "The audio of surah {surah} in this version is no longer stored, so it can't be restored."
-msgstr "لم يعد صوت السورة {surah} في هذا الإصدار محفوظًا، فلا يمكن استعادته."
+msgid "The audio of Surah {surah} in this version is no longer stored, so it can't be restored."
+msgstr "لم يعد صوت سورة {surah} في هذا الإصدار محفوظًا، فلا يمكن استعادته."
 
 #, python-brace-format
 msgid "Restored from version {name}"

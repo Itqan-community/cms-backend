@@ -47,6 +47,18 @@ class SurahChange:
     timings_changed: bool
 
 
+def surah_display_name(surah_number: int) -> str:
+    """The surah's name in the active language ("Al-Mulk" / "الملك"), for user-facing messages."""
+    from django.utils.translation import get_language
+
+    from apps.core.mixins.constants import QURAN_SURAHS
+
+    surah = QURAN_SURAHS.get(surah_number)
+    if not surah:
+        return str(surah_number)
+    return surah["name"] if (get_language() or "").startswith("ar") else surah["name_en"]
+
+
 def _same_audio(live: LiveTrack, entry: RecitationVersionTrack) -> bool:
     """Whether a live track still has the file a version entry was taken from."""
     return (
@@ -372,8 +384,8 @@ class RecitationVersionService:
                         raise ItqanError(
                             error_name="version_audio_unavailable",
                             message=_(
-                                "The audio of surah {surah} in this version is no longer stored, so it can't be restored."
-                            ).format(surah=entry.surah_number),
+                                "The audio of Surah {surah} in this version is no longer stored, so it can't be restored."
+                            ).format(surah=surah_display_name(entry.surah_number)),
                             status_code=409,
                         )
                     target = (

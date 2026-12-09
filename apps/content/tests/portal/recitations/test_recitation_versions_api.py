@@ -247,3 +247,22 @@ class RecitationVersionsApiTest(RecitationVersionTestMixin, BaseTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["name"], "1.2")
         self.assertEqual(RecitationAyahTiming.objects.get(ayah_key="1:2").end_ms, 2000)
+
+    def test_restore_version_where_audio_lost_should_name_the_surah_in_the_request_language(self):
+        # Arrange
+        self.authenticate_user(self.user, language="ar")
+        self.give_permission(self.user, PermissionChoice.PORTAL_UPDATE_RECITATION)
+        track = self.make_track(67, audio=b"original")
+        v1 = RecitationVersionService().publish(self.quality, user=self.user)
+        self.replace_audio(track, b"replaced")
+        RecitationVersionService().publish(self.quality, user=self.user)
+
+        # Act
+        response = self.client.post(f"{self.base}{v1.id}/restore/", {}, format="json")
+
+        # Assert
+        self.assertEqual(response.status_code, 409)
+        body = response.json()
+        self.assertEqual(body["error_name"], "version_audio_unavailable")
+        self.assertIn("الملك", body["message"])
+        self.assertNotIn("67", body["message"])
