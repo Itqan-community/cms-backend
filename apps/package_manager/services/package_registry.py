@@ -20,6 +20,7 @@ from apps.content.models import (
 )
 from apps.core.ninja_utils.errors import ItqanError
 from apps.package_manager.repositories.package_registry import PackageRegistryRepository
+from apps.package_manager.services.package_formats import check_format
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import AnonymousUser
@@ -294,6 +295,8 @@ class PackageRequest:
     # The manifest's range when ``version`` is a lockfile pin; only used to
     # report the newest version the range allows.
     constraint: str | None = None
+    # File format to serve; None means the version's stored file.
+    format: str | None = None
 
 
 class CatalogAccess(StrEnum):
@@ -354,6 +357,8 @@ class ResolvedPackage:
     # request's range allows (None when the request has no range).
     latest_version: str | None = None
     latest_in_range: str | None = None
+    # The requested file format (normalized); None for the stored file.
+    format: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -417,6 +422,7 @@ class PackageRegistryService:
         language: str | None = None,
         asset: Asset | None = None,
         range_constraint: str | None = None,
+        format: str | None = None,
     ) -> ResolvedPackage:
         """Resolve a single asset slug + constraint to a concrete AssetVersion.
 
@@ -424,6 +430,8 @@ class PackageRegistryService:
         scoped to ``language`` (or the asset's source language when None).
         ``range_constraint`` is the manifest's range when ``version_constraint``
         is a lockfile pin; it only sets the result's ``latest_in_range``.
+        ``format`` asks for the file in another format (400 ``format_not_available``
+        when the asset isn't served in it).
 
         Raises ItqanError on failure with the appropriate error_name and status_code.
         """
@@ -437,6 +445,7 @@ class PackageRegistryService:
                     status_code=404,
                 )
         self._ensure_installable(asset)
+        file_format = check_format(asset, format)
 
         # 2. Pick the language rendition whose timeline is resolved.
         asset_language = self.repo.get_available_language(asset, language)
@@ -527,6 +536,7 @@ class PackageRegistryService:
                 withdrawn=best_av.pk in withdrawn_ids,
                 latest_version=latest_version,
                 latest_in_range=_newest_in_range(released, range_constraint),
+                format=file_format,
             )
 
         # 9. Range constraint: only released versions; no match -> 400.
@@ -554,6 +564,7 @@ class PackageRegistryService:
             requested_constraint=version_constraint,
             latest_version=latest_version,
             latest_in_range=_best_sv.to_canonical_string(),
+            format=file_format,
         )
 
     def resolve_manifest(
@@ -592,6 +603,7 @@ class PackageRegistryService:
                 language=request.language,
                 asset=pre_fetched,
                 range_constraint=request.constraint,
+                format=request.format,
             )
             result.name = name
             results.append(result)
