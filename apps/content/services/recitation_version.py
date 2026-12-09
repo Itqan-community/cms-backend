@@ -354,6 +354,7 @@ class RecitationVersionService:
 
         with transaction.atomic():
             quality = self.repo.lock_quality(version.recitation_quality_id)
+            self._save_pending_before_restore(quality, version, user)
             entries = self.repo.entries_with_timings(version.id)
             live = {t.surah_number: t for t in self.repo.live_tracks(quality.id, lock=True)}
             wanted = {e.surah_number for e in entries}
@@ -466,6 +467,19 @@ class RecitationVersionService:
             f"audio={len(peaks)}, timings={len(reslice)}, deleted={len(gone)}]"
         )
         return restored
+
+    def _save_pending_before_restore(self, quality: RecitationQuality, version: AssetVersion, user) -> None:
+        """Live changes not in any version would be lost by a restore: publish them first."""
+        latest = self.repo.latest_version(quality.id)
+        if latest is None or not _diff(self.repo.live_tracks(quality.id), self.repo.entries(latest.id)):
+            return
+        with override("en"):
+            summary_en = str(_("Changes saved before restoring version {name}").format(name=version.name))
+        with override("ar"):
+            summary_ar = str(_("Changes saved before restoring version {name}").format(name=version.name))
+        self._publish_locked(
+            quality, user=user, bump="minor", label_en="", label_ar="", summary_en=summary_en, summary_ar=summary_ar
+        )
 
 
 # ---- freezing audio ---------------------------------------------------------------------------

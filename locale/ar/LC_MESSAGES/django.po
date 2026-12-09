@@ -954,6 +954,10 @@ msgstr "لم يعد صوت السورة {surah} في هذا الإصدار مح�
 msgid "Restored from version {name}"
 msgstr "استُعيد من الإصدار {name}"
 
+#, python-brace-format
+msgid "Changes saved before restoring version {name}"
+msgstr "تغييرات حُفظت قبل استعادة الإصدار {name}"
+
 msgid "Reciter name (Arabic or English) is required."
 msgstr "اسم القارئ (بالعربية أو الإنجليزية) مطلوب."
 
