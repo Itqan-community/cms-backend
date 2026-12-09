@@ -193,3 +193,14 @@ class PackageChangelogTests(BaseTestCase):
         self.assertEqual(200, response.status_code, response.content)
         self.assertEqual(11, len(response.json()["results"][0]["versions"]))
         self.assertEqual(len(few), len(many))
+
+    def test_package_changelog_where_from_version_empty_should_return_400(self):
+        # Arrange
+        self._commit("1.0.0")
+
+        # Act
+        response = self._changelog({"slug": "m1", "from_version": "", "to_version": "1.0.0"})
+
+        # Assert
+        self.assertEqual(400, response.status_code)
+        self.assertEqual("invalid_version", response.json()["error_name"])
