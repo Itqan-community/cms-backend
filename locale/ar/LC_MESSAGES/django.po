@@ -1253,6 +1253,17 @@ msgid "{slug} is open access; no request is needed."
 msgstr "{slug} متاح للجميع؛ لا حاجة إلى طلب."
 
 #, python-brace-format
+msgid "{slug} is available as {formats}, not {format}."
+msgstr "{slug} متاح بالصيغ {formats}، وليس {format}."
+
+#, python-brace-format
+msgid "{slug} is only available in its uploaded format; leave out format."
+msgstr "{slug} متاح بصيغته المرفوعة فقط؛ احذف format."
+
+msgid "This package version has no downloadable content."
+msgstr "لا يحتوي إصدار الحزمة هذا على محتوى قابل للتنزيل."
+
+#, python-brace-format
 msgid "{version} is not a valid version."
 msgstr "{version} ليس رقم إصدار صالحًا."
 
@@ -1302,9 +1313,6 @@ msgstr "هذا هو الإصدار المقدَّم للمستخدمين. انش
 
 msgid "This version is not removed."
 msgstr "هذا الإصدار غير مُزال."
-
-msgid "This package version has no downloadable content."
-msgstr "لا يحتوي إصدار الحزمة هذا على محتوى قابل للتنزيل."
 
 msgid "Thank you. We will get back to you soon."
 msgstr "شكرًا لك. سنتواصل معك قريبًا."
