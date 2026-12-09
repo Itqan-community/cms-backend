@@ -32,12 +32,24 @@ class QualityOut(TimingCoverageOut):
     is_default: bool
     is_visible: bool
     tracks_count: int = 0
+    generated_from_id: int | None = Field(None, description="Set on a generated quality: the source quality's id")
+    generated_bitrate_kbps: int | None = None
+    generating_tracks_count: int = Field(0, description="Tracks whose lower-bitrate copies are being made")
+    failed_generation_tracks_count: int = Field(0, description="Tracks whose lower-bitrate copies failed")
     created_at: AwareDatetime
     updated_at: AwareDatetime
 
     @staticmethod
     def resolve_tracks_count(obj) -> int:
         return getattr(obj, "tracks_count", 0)
+
+    @staticmethod
+    def resolve_generating_tracks_count(obj) -> int:
+        return getattr(obj, "generating_tracks_count", 0)
+
+    @staticmethod
+    def resolve_failed_generation_tracks_count(obj) -> int:
+        return getattr(obj, "failed_generation_tracks_count", 0)
 
 
 class QualityCreateIn(Schema):

@@ -48,6 +48,17 @@ class RecitationTrackRepository:
             qs = qs.select_for_update(of=("self",))
         return list(qs)
 
+    def get_generated_tracks_of(self, source_ids: list[int], exclude_ids: list[int]) -> list[RecitationSurahTrack]:
+        """The generated copies of ``source_ids`` (row-locked; call inside a transaction), minus ``exclude_ids``."""
+        if not source_ids:
+            return []
+        return list(
+            self.model.objects.filter(generated_from_id__in=source_ids)
+            .exclude(id__in=exclude_ids)
+            .select_related("quality")
+            .select_for_update(of=("self",))
+        )
+
     def create_recitation_track(
         self,
         asset_id: int,
@@ -58,8 +69,12 @@ class RecitationTrackRepository:
         duration_ms: int = 0,
         size_bytes: int = 0,
         upload_finished_at: datetime | None = None,
+        generation_bitrates_kbps: list[int] | None = None,
     ) -> RecitationSurahTrack:
-        """Persist a new RecitationSurahTrack row and return it."""
+        """Persist a new RecitationSurahTrack row and return it.
+
+        ``generation_bitrates_kbps`` marks it as waiting for its lower-bitrate copies.
+        """
         return self.model.objects.create(
             asset_id=asset_id,
             quality_id=quality_id,
@@ -69,6 +84,12 @@ class RecitationTrackRepository:
             duration_ms=duration_ms,
             size_bytes=size_bytes,
             upload_finished_at=upload_finished_at,
+            generation_bitrates_kbps=list(generation_bitrates_kbps or []),
+            generation_status=(
+                RecitationSurahTrack.GenerationStatus.PENDING
+                if generation_bitrates_kbps
+                else RecitationSurahTrack.GenerationStatus.NONE
+            ),
         )
 
     def delete_recitation_tracks(self, tracks: list[RecitationSurahTrack]) -> list[str]:

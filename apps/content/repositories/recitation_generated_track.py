@@ -1,0 +1,258 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from django.core.files import File
+from django.db import IntegrityError, transaction
+from django.db.models import Q
+from django.utils import timezone
+from simple_history.utils import bulk_create_with_history
+
+from apps.content.models import (
+    RecitationAyahTiming,
+    RecitationQuality,
+    RecitationSentenceTiming,
+    RecitationSurahTrack,
+    RecitationTimingSource,
+    RecitationWordTiming,
+)
+from apps.content.repositories.bulk_history import bulk_create_deletion_history
+from apps.content.repositories.storage_key_locks import lock_storage_keys
+
+if TYPE_CHECKING:
+    from apps.content.services.admin.recitation_quality_generation_service import AudioProbe
+
+
+@dataclass
+class TimingsCopy:
+    """What copying timings onto a generated track left to do after commit."""
+
+    track: RecitationSurahTrack
+    stale_files: list[str]
+    slice_audio: bool
+
+
+def generated_track_key(asset_id: int, quality_id: int, surah_number: int) -> str:
+    """Same layout as uploaded tracks (``_build_key``), under the generated quality."""
+    return f"uploads/assets/{asset_id}/recitations/{quality_id}/{surah_number:03}.mp3"
+
+
+def _shift(value: int, offset_ms: int, limit: int | None) -> int:
+    shifted = max(0, value + offset_ms)
+    return min(shifted, limit) if limit else shifted
+
+
+class RecitationGeneratedTrackRepository:
+    def __init__(self) -> None:
+        self.model = RecitationSurahTrack
+
+    # Status and audio-field writes are queryset updates (as save_waveform_peaks): save() would
+    # re-derive duration from the audio file, and a history row per status flip is noise.
+    def set_generation_status(self, track_id: int, status: str, error: str = "") -> None:
+        self.model.objects.filter(pk=track_id).update(
+            generation_status=status, generation_error=error, updated_at=timezone.now()
+        )
+
+    def request_generation(self, track_ids: list[int], bitrates_kbps: list[int]) -> int:
+        """Mark source tracks as waiting for the generation job with these bitrates."""
+        return self.model.objects.filter(pk__in=track_ids, generated_from__isnull=True).update(
+            generation_status=RecitationSurahTrack.GenerationStatus.PENDING,
+            generation_bitrates_kbps=bitrates_kbps,
+            generation_error="",
+            updated_at=timezone.now(),
+        )
+
+    def save_audio_fields(self, track_id: int, probe: AudioProbe, sha256: str) -> None:
+        self.model.objects.filter(pk=track_id).update(
+            bitrate_kbps=probe.bitrate_kbps,
+            sample_rate_hz=probe.sample_rate_hz,
+            channels=probe.channels,
+            sha256=sha256,
+        )
+
+    def get_or_create_generated_quality(
+        self, source: RecitationQuality, bitrate_kbps: int, names: tuple[str, str]
+    ) -> RecitationQuality:
+        existing = RecitationQuality.objects.filter(generated_from=source, generated_bitrate_kbps=bitrate_kbps).first()
+        if existing is not None:
+            return existing
+        name_ar, name_en = names
+        try:
+            with transaction.atomic():
+                return RecitationQuality.objects.create(
+                    asset_id=source.asset_id,
+                    name=name_ar,
+                    name_ar=name_ar,
+                    name_en=name_en,
+                    generated_from=source,
+                    generated_bitrate_kbps=bitrate_kbps,
+                )
+        except IntegrityError:
+            # Two jobs of the same source quality raced to create it.
+            return RecitationQuality.objects.get(generated_from=source, generated_bitrate_kbps=bitrate_kbps)
+
+    def store_generated_track(
+        self,
+        *,
+        source_id: int,
+        bitrate_kbps: int,
+        file_path: Path,
+        probe: AudioProbe,
+        sha256: str,
+        offset_ms: int,
+        quality_names: tuple[str, str],
+    ) -> TimingsCopy | None:
+        """Store one transcoded copy as (or over) the generated track of ``source_id`` at ``bitrate_kbps``.
+
+        Call inside ``transaction.atomic()``. Returns None when the source was deleted
+        meanwhile (nothing is stored). The file key is fixed per quality and surah, so its
+        lock is held until the row points at it, as for uploads.
+        """
+        source = (
+            RecitationSurahTrack.objects.select_for_update(of=("self",))
+            .select_related("quality")
+            .filter(pk=source_id)
+            .first()
+        )
+        if source is None:
+            return None
+        quality = self.get_or_create_generated_quality(source.quality, bitrate_kbps, quality_names)
+        key = generated_track_key(source.asset_id, quality.id, source.surah_number)
+        lock_storage_keys([key])
+
+        existing = (
+            RecitationSurahTrack.objects.select_for_update().filter(quality=quality, surah_number=source.surah_number)
+        ).first()
+        storage = RecitationSurahTrack._meta.get_field("audio_file").storage
+        with open(file_path, "rb") as fh:
+            name = storage.save(key, File(fh, name=key))
+
+        stem = (source.original_filename or f"{source.surah_number:03}.mp3").rsplit(".", 1)[0]
+        values = {
+            "audio_file": name,
+            "original_filename": f"{stem}_{bitrate_kbps}kbps.mp3",
+            "duration_ms": probe.duration_ms or source.duration_ms,
+            "size_bytes": file_path.stat().st_size,
+            "upload_finished_at": timezone.now(),
+            "generated_from_id": source.id,
+            "timing_offset_ms": offset_ms,
+            "bitrate_kbps": probe.bitrate_kbps or bitrate_kbps,
+            "sample_rate_hz": probe.sample_rate_hz,
+            "channels": probe.channels,
+            "sha256": sha256,
+        }
+        stale_files: list[str] = []
+        if existing is not None:
+            previous = existing.audio_file.name
+            for field, value in values.items():
+                setattr(existing, field, value)
+            existing.save()
+            track = existing
+            if previous and previous != name:
+                stale_files.append(previous)
+        else:
+            track = RecitationSurahTrack.objects.create(
+                asset_id=source.asset_id, quality=quality, surah_number=source.surah_number, **values
+            )
+
+        copy = self.copy_timings(source, track)
+        copy.stale_files.extend(stale_files)
+        return copy
+
+    def copy_timings(self, source: RecitationSurahTrack, generated: RecitationSurahTrack) -> TimingsCopy:
+        """Replace ``generated``'s ayah, word and sentence timings with the source's, shifted by its offset.
+
+        Times are clamped to [0, duration]. The old ayah timings' sliced files are returned
+        for removal after commit; the new ones are sliced again when the source has slices.
+        """
+        offset = generated.timing_offset_ms
+        limit = generated.duration_ms or None
+
+        for finer in (RecitationWordTiming, RecitationSentenceTiming, RecitationTimingSource):
+            finer.objects.filter(track_id=generated.id)._raw_delete(finer.objects.db)
+        old_ayahs = list(RecitationAyahTiming.objects.filter(track_id=generated.id).order_by("id"))
+        if old_ayahs:
+            bulk_create_deletion_history(RecitationAyahTiming, old_ayahs)
+            RecitationAyahTiming.objects.filter(track_id=generated.id)._raw_delete(RecitationAyahTiming.objects.db)
+        stale_files = [t.audio_file.name for t in old_ayahs if t.audio_file]
+
+        ayahs = []
+        slice_audio = False
+        for t in RecitationAyahTiming.objects.filter(track_id=source.id).order_by("id"):
+            start, end = _shift(t.start_ms, offset, limit), _shift(t.end_ms, offset, limit)
+            slice_audio = slice_audio or bool(t.audio_file)
+            ayahs.append(
+                RecitationAyahTiming(
+                    track_id=generated.id,
+                    ayah_key=t.ayah_key,
+                    start_ms=start,
+                    end_ms=end,
+                    duration_ms=max(0, end - start),
+                    review_status=t.review_status,
+                    reviewed_by_id=t.reviewed_by_id,
+                    reviewed_at=t.reviewed_at,
+                    confidence=t.confidence,
+                )
+            )
+        bulk_create_with_history(ayahs, RecitationAyahTiming, batch_size=1000)
+
+        RecitationWordTiming.objects.bulk_create(
+            RecitationWordTiming(
+                track_id=generated.id,
+                ayah_key=w.ayah_key,
+                order=w.order,
+                position=w.position,
+                text=w.text,
+                start_ms=_shift(w.start_ms, offset, limit),
+                end_ms=_shift(w.end_ms, offset, limit),
+                confidence=w.confidence,
+                repetition_type=w.repetition_type,
+            )
+            for w in RecitationWordTiming.objects.filter(track_id=source.id).order_by("id")
+        )
+        RecitationSentenceTiming.objects.bulk_create(
+            RecitationSentenceTiming(
+                track_id=generated.id,
+                index=s.index,
+                start_ayah=s.start_ayah,
+                end_ayah=s.end_ayah,
+                text=s.text,
+                start_ms=_shift(s.start_ms, offset, limit),
+                end_ms=_shift(s.end_ms, offset, limit),
+                confidence=s.confidence,
+                repetition_type=s.repetition_type,
+            )
+            for s in RecitationSentenceTiming.objects.filter(track_id=source.id).order_by("id")
+        )
+        timing_source = RecitationTimingSource.objects.filter(track_id=source.id).first()
+        if timing_source is not None:
+            timing_source.pk = None
+            timing_source.id = None
+            timing_source.track_id = generated.id
+            timing_source._state.adding = True
+            timing_source.save()
+
+        return TimingsCopy(track=generated, stale_files=stale_files, slice_audio=slice_audio)
+
+    def generated_tracks_of(self, source_ids: list[int], lock: bool = False) -> list[RecitationSurahTrack]:
+        qs = RecitationSurahTrack.objects.filter(generated_from_id__in=source_ids).select_related("quality")
+        if lock:
+            qs = qs.select_for_update(of=("self",))
+        return list(qs.order_by("id"))
+
+    def source_ids_with_copies(self, *, track_ids: list[int] | None = None, quality_id: int | None = None) -> list[int]:
+        """Source track ids (of these tracks, or of this quality) that have generated copies."""
+        q = Q()
+        if track_ids is not None:
+            q &= Q(generated_from_id__in=track_ids)
+        if quality_id is not None:
+            q &= Q(generated_from__quality_id=quality_id)
+        return sorted(
+            set(
+                RecitationSurahTrack.objects.filter(q, generated_from__isnull=False).values_list(
+                    "generated_from_id", flat=True
+                )
+            )
+        )

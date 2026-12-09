@@ -8,6 +8,7 @@ from ninja import Field, Schema
 
 from apps.content.cache import invalidate_recitation_quality_cache
 from apps.content.models import RecitationQuality
+from apps.content.services.admin.recitation_quality_generation_service import schedule_generated_timings_sync
 from apps.content.services.admin.recitation_track_timings_service import RecitationTrackTimingsService
 from apps.content.tasks import slice_recitation_track_task, sync_recitations_json_task
 from apps.core.ninja_utils.errors import NinjaErrorResponse
@@ -169,7 +170,8 @@ class TimingsConflictExtra(Schema):
     response={
         200: TrackTimingsSaveOut,
         400: NinjaErrorResponse[Literal["validation_error"], list[TimingValidationErrorItem] | list[dict[str, Any]]]
-        | NinjaErrorResponse[Literal["track_duration_unknown"]],
+        | NinjaErrorResponse[Literal["track_duration_unknown"]]
+        | NinjaErrorResponse[Literal["generated_quality_read_only"]],
         401: NinjaErrorResponse[Literal["authentication_error"]],
         403: NinjaErrorResponse[Literal["permission_denied"]],
         404: NinjaErrorResponse[Literal["track_not_found"]],
@@ -203,6 +205,9 @@ def save_track_timings(request: Request, track_id: int, data: TrackTimingsIn):
             words=[item.dict() for item in data.words],
             sentences=None if data.sentences is None else [item.dict() for item in data.sentences],
         )
+        if changed:
+            # Generated (lower-bitrate) copies of this track get the new timings too.
+            schedule_generated_timings_sync(track_ids=[timings.track_id])
         if ayahs_changed:
             asset_id, quality_id, track_id_ = timings.asset_id, timings.quality_id, timings.track_id
 

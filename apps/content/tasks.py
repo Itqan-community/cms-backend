@@ -485,3 +485,73 @@ def delete_recitation_track_files_task(file_names: list[str]) -> None:
         f"Task completed [task=delete_recitation_track_files_task, files={len(file_names)}, "
         f"kept_in_use={kept}, failed={failed}]"
     )
+
+
+@shared_task(
+    bind=True,
+    max_retries=3,
+    soft_time_limit=3000,
+    time_limit=3300,
+)
+def generate_track_qualities_task(self, track_id: int) -> dict | None:
+    """
+    Transcode one uploaded track into its requested lower bitrates (generated qualities).
+
+    Routed to the "transcode" queue (CELERY_TASK_ROUTES), which only the
+    celery-transcode-worker consumes, one job at a time: transcoding is CPU-heavy and must
+    not hold the default worker's slots. Retries transient storage failures with the same
+    linear backoff as the peaks task; any other failure is stored on the track
+    (generation_status "failed") for the portal to show, and not retried.
+
+    Time limits: LAME encodes a two-hour surah in about two to three minutes per bitrate on
+    one thread; up to six bitrates plus the offset analysis stay well inside 50 minutes.
+    """
+    logger.info(f"Task started [task=generate_track_qualities_task, task_id={self.request.id}, track_id={track_id}]")
+    from apps.content.services.admin.recitation_quality_generation_service import RecitationQualityGenerationService
+    from apps.core.ninja_utils.errors import ItqanError
+
+    service = RecitationQualityGenerationService()
+    try:
+        result = service.generate_for_track(track_id)
+    except ItqanError as exc:
+        if exc.error_name == "storage_error":
+            if self.request.retries < self.max_retries:
+                logger.warning(
+                    f"Retrying generate_track_qualities_task [task_id={self.request.id}, track_id={track_id}, "
+                    f"retry={self.request.retries + 1}/{self.max_retries}]"
+                )
+                raise self.retry(exc=exc, countdown=60 * (self.request.retries + 1)) from exc
+            service.mark_failed(track_id, str(exc.message))
+        logger.error(
+            f"Task failed [task=generate_track_qualities_task, task_id={self.request.id}, track_id={track_id}, "
+            f"error_name={exc.error_name}]"
+        )
+        return None
+
+    logger.info(
+        f"Task completed [task=generate_track_qualities_task, task_id={self.request.id}, track_id={track_id}, "
+        f"generated={len(result['generated'])}, skipped={result['skipped']}]"
+    )
+    return result
+
+
+@shared_task(
+    bind=True,
+    autoretry_for=(Exception,),
+    retry_backoff=30,
+    retry_backoff_max=600,
+    retry_jitter=True,
+    max_retries=5,
+    soft_time_limit=300,
+    time_limit=360,
+)
+def sync_generated_timings_task(self, source_track_ids: list[int]) -> int:
+    """Copy the current timings of these source tracks onto their generated tracks (with each offset)."""
+    from apps.content.services.admin.recitation_quality_generation_service import RecitationQualityGenerationService
+
+    updated = RecitationQualityGenerationService().sync_timings(source_track_ids)
+    logger.info(
+        f"Task completed [task=sync_generated_timings_task, task_id={self.request.id}, "
+        f"sources={len(source_track_ids)}, updated={updated}]"
+    )
+    return updated

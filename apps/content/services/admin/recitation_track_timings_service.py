@@ -210,6 +210,12 @@ class RecitationTrackTimingsService:
         approved ayah goes back to unreviewed; a flagged one stays flagged until approved.
         """
         track = self.get_track(track_id, publisher_q, for_update=True)
+        if track.generated_from_id:
+            raise ItqanError(
+                error_name="generated_quality_read_only",
+                message=_("This track is a generated copy; its timings follow the source track. Edit those instead."),
+                status_code=400,
+            )
         rows = self.timing_rows(track)
         current_words, current_sentences = word_rows(track), sentence_rows(track)
         current = timings_revision(rows, current_words, current_sentences)

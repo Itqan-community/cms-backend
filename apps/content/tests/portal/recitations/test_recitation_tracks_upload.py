@@ -442,6 +442,7 @@ class RecitationTracksUploadAPITest(BaseTestCase):
             duration_ms=2000,
             size_bytes=777,
             quality_id=None,
+            generation_bitrates_kbps=[],
         )
 
     def test_finish_upload_where_upload_succeeds_should_sync_recitations_json_file(self):

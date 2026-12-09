@@ -293,6 +293,21 @@ msgstr "عرض"
 msgid "API Access"
 msgstr "الوصول إلى واجهة البرمجة (API)"
 
+msgid "Not requested"
+msgstr "لم يُطلب"
+
+msgid "Generating"
+msgstr "قيد التوليد"
+
+msgid "Done"
+msgstr "تم"
+
+msgid "Nothing to generate"
+msgstr "لا شيء للتوليد"
+
+msgid "Failed"
+msgstr "فشل"
+
 msgid "Unreviewed"
 msgstr "لم تُراجَع"
 
@@ -398,8 +413,31 @@ msgid "Failed to slice ayah audio with ffmpeg."
 msgstr "تعذر تقطيع صوت الآية باستخدام ffmpeg."
 
 #, python-brace-format
+msgid "Unsupported bitrate(s): {invalid}. Choose from {choices} kbps."
+msgstr "معدل بت غير مدعوم: {invalid}. اختر من {choices} كيلوبت/ث."
+
+msgid "ffmpeg binary not found; lower qualities cannot be generated."
+msgstr "لم يُعثر على ffmpeg؛ لا يمكن توليد جودات أقل."
+
+msgid "Processing the audio timed out."
+msgstr "انتهت مهلة معالجة الصوت."
+
+msgid "ffmpeg could not process the audio file."
+msgstr "تعذّر على ffmpeg معالجة الملف الصوتي."
+
+#, python-brace-format
+msgid "Failed to store a generated copy of track {track_id}."
+msgstr "تعذّر حفظ نسخة مولّدة من المقطع {track_id}."
+
+msgid "Some track IDs are invalid, generated copies, or do not exist."
+msgstr "بعض معرّفات المقاطع غير صالحة أو نسخ مولّدة أو غير موجودة."
+
+#, python-brace-format
 msgid "Recitation track with id {id} not found."
 msgstr "لم يُعثر على مقطع التلاوة ذي المعرّف {id}."
+
+msgid "This track is a generated copy; its timings follow the source track. Edit those instead."
+msgstr "هذا المقطع نسخة مولّدة، وتزمينه يتبع المقطع الأصلي. عدّل تزمين الأصل بدلًا منه."
 
 msgid "Someone else saved this surah's timings. Reload to see them."
 msgstr "حفظ شخص آخر تزمين هذه السورة. أعد التحميل لرؤيته."
@@ -911,6 +949,9 @@ msgstr "تمت إعادة تسمية المعامل folder إلى quality. اس�
 #, python-brace-format
 msgid "Quality {quality_id} does not belong to asset {asset_id}."
 msgstr "الجودة {quality_id} لا تنتمي إلى الأصل {asset_id}."
+
+msgid "This quality is generated from another quality. Upload audio or timings to the source quality instead."
+msgstr "هذه الجودة مولّدة من جودة أخرى. ارفع الصوت أو التزمين إلى الجودة الأصلية بدلًا منها."
 
 msgid "Audio storage is not configured."
 msgstr "التخزين الصوتي غير مُعد."

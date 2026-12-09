@@ -349,6 +349,13 @@ CELERY_TASK_SOFT_TIME_LIMIT = 60
 CELERY_WORKER_SEND_TASK_EVENTS = True
 CELERY_TASK_SEND_SENT_EVENT = True
 CELERY_WORKER_HIJACK_ROOT_LOGGER = False
+# Transcoding recitation audio is CPU-heavy: it runs on its own queue, consumed by the
+# celery-transcode-worker service (concurrency 1), so it never takes the slots of the
+# default worker (waveform peaks, slicing, emails) and uploads never wait on it.
+RECITATION_TRANSCODE_QUEUE = "transcode"
+CELERY_TASK_ROUTES = {
+    "apps.content.tasks.generate_track_qualities_task": {"queue": RECITATION_TRANSCODE_QUEUE},
+}
 
 PENDING_ACCESS_REQUEST_NOTIFICATION_HOUR = config("PENDING_ACCESS_REQUEST_NOTIFICATION_HOUR", default=9, cast=int)
 
