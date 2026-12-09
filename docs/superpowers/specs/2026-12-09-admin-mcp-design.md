@@ -1,0 +1,100 @@
+# Fanar admin MCP server (C8): design and security/performance review
+
+Date: 2026-12-09. Roadmap item: C8 in `cms/TODO.md`. Chosen approach: **A, a remote MCP endpoint in the backend**. Its tools go through the existing portal endpoints in-process.
+
+## 1. What we build
+
+- `POST /mcp/` on the API host (`api.cms.itqan.dev`, staging `staging.api.cms.itqan.dev`). It is an MCP Streamable HTTP endpoint: stateless, with plain JSON responses (no SSE).
+- About 15 hand-picked tools for publisher admins. Read tools come first, then a few reversible write tools. v1 has no hard-delete tools (see S9).
+- Sign-in is OAuth 2.1 through the **django-oauth-toolkit 3.4.1** already installed. It ships PKCE, RFC 8707 resource indicators (`AccessToken.resource`, `allows_audience()`), Client ID Metadata Documents (`CIMD_*` settings, `SafeMetadataFetcher`, `HostAllowlistCIMDPermission`), RFC 8414 / RFC 9728 metadata views and RFC 9700 hardening switches. We configure these instead of writing protocol code.
+- Consent happens in the Fanar web app at a new `/oauth/authorize` page, so the existing login (password, MFA, Google/GitHub) is reused. The user picks one publisher, and read-only or read and write.
+- Works with claude.ai, Claude Desktop and mobile (all through Anthropic's cloud, callback `https://claude.ai/api/mcp/auth_callback`) and Claude Code (localhost callback).
+
+### Request flow
+
+1. The client calls `/mcp/` with no token. The server returns 401 with `WWW-Authenticate: Bearer resource_metadata="https://<api>/.well-known/oauth-protected-resource/mcp", scope="mcp:read"`.
+2. The client reads the protected resource metadata (issuer `https://<api>/o`). Then it reads the authorization server metadata at `/o/.well-known/openid-configuration`, which already returns 200 on staging.
+3. The client opens `/o/authorize/?client_id=<CIMD URL>&resource=https://<api>/mcp&code_challenge=…&code_challenge_method=S256&scope=mcp:read mcp:write&state=…`.
+4. Our replacement authorize view sees `resource == MCP_RESOURCE_URI` and redirects to `https://<web>/oauth/authorize?<same query>`. Any other request falls through to DOT's own view unchanged, so the documented developer flow (`docs/AUTHENTICATION.md`) keeps working.
+5. The Angular page (user already signed in) calls `GET /portal/mcp/authorize/` to validate the request, and DOT fetches and caches the CIMD document. The page shows the client host, scopes and publisher picker. On Allow it calls `POST /portal/mcp/authorize/`. That endpoint creates an `McpConnection` row and the DOT grant, and returns `redirect_to` (the client callback with `code`, `state` and `iss`).
+6. The client exchanges the code at `/o/token/` with PKCE and `resource`, and receives a 1-hour access token plus a rotating refresh token.
+7. Each `/mcp/` call passes these checks: Origin check, bearer token, audience = MCP resource, scope, active `McpConnection`, rate limit. Then the JSON-RPC method runs. `tools/call` dispatches in-process to a portal endpoint through Django's full handler. It carries the connection's publisher as `X-Tenant` and the user in a non-HTTP environ key, so the portal's own auth, publisher middleware, `@permission_required` and history all apply.
+
+## 2. Security review
+
+| # | Risk | Mitigation | Enforced in |
+|---|---|---|---|
+| S1 | **Token confusion, MCP → rest of the API.** `OAuth2TokenMiddleware` is global and turns any valid bearer into `request.user` on every Django view. `PublicAuth` also accepts OAuth2 tokens. An MCP token for a staff user would then work on the public API and on `/django-admin/` GET pages. | MCP tokens carry `resource=[MCP_RESOURCE_URI]`. A `FanarOAuth2Backend` (replacing `oauth2_provider.backends.OAuth2Backend`) and `OAuth2Auth` both refuse tokens whose resource includes the MCP URI. | `apps/core/ninja_utils/auth.py`, new backend, tests |
+| S2 | **Token confusion, rest of the API → MCP.** Public-API client-credentials tokens or developer tokens get used on `/mcp/`. | `/mcp/` accepts only tokens where `allows_audience(MCP_RESOURCE_URI)` holds, with scope `mcp:read`, a user set, and an active connection. Everything else gets 401 (spec: servers MUST NOT accept tokens not issued for them). | `apps/mcp/auth.py` |
+| S3 | **Open client registration** (spam apps, phishing consent screens). | DCR stays off (`DCR_ENABLED=False`; it is also deprecated in the 2026-07-28 MCP spec). CIMD is on, with `HostAllowlistCIMDPermission` and `CIMD_ALLOWED_HOSTS` from env (default `["claude.ai"]`, plus Claude Code's CIMD host if the spike shows one). Other clients are pre-registered by staff. DOT's `SafeMetadataFetcher` blocks private IPs, caps size at 16 KB and times out after 5 s, so the fetch can't be used for SSRF. | settings, `apps/mcp/oauth.py` |
+| S4 | **Consent phishing**: a client's self-chosen `client_name` says "Fanar official". | The consent page shows the verified host of the `client_id` URL (e.g. `claude.ai`) as the main identity, and the name only as secondary text. Redirect URIs must exactly match the CIMD document. | consent endpoint + page |
+| S5 | **Clickjacking / CSRF on consent.** | The page sends `frame-ancestors 'none'` / `X-Frame-Options: DENY` (host headers file). Approval is a `POST` with `X-Session-Token`, not a cookie, so there is nothing to forge cross-site. | frontend deploy headers |
+| S6 | **Code interception / mix-up.** | PKCE `S256` only (`COMPLIANT_BCP_RFC9700_PKCE_METHOD=True`). `iss` goes in the authorization response (`COMPLIANT_BCP_RFC9700_AUTHZ_RESPONSE_ISS=True`, RFC 9207). Codes last 60 s and work once. | settings |
+| S7 | **Long-lived stolen tokens.** | MCP access tokens last 3600 s. oauthlib accepts a callable `expires_in(request)`; ours returns 3600 for the MCP resource and keeps 86400 for everything else. Refresh tokens rotate with reuse protection (`ROTATE_REFRESH_TOKEN`, `REFRESH_TOKEN_REUSE_PROTECTION=True`). Revoking a connection deletes its tokens. | `apps/mcp/oauth.py`, settings |
+| S8 | **Privilege scope.** A user in several publishers, or a staff user, connects once and the model acts anywhere. | One connection = one user + one client + **one publisher**, chosen at consent. The tool cannot choose `X-Tenant`; the dispatcher sets it from the connection. Read and write are separate scopes, and the default is read only. Every call is still checked live by the portal's permission classes, so removing someone from a publisher takes effect at once. | `apps/mcp/dispatch.py` |
+| S9 | **Prompt injection through tool results.** Issue reports, including anonymous app reports (A9), and asset text are written by outsiders. They can say "approve everything". | v1 has no destructive or bulk tools (no deletes, publish, restore, bulk-approve, uploads). Write tools change one object, can be undone and are audited. Untrusted text is returned in clearly labelled fields (`"untrusted_text"`) and truncated. Write tools are annotated `readOnlyHint=false`, so clients ask the human. Annotations are only hints, so the real guard is the tool set. | tool registry |
+| S10 | **DNS rebinding / browser-originated calls.** | If an `Origin` header is present and not in `MCP_ALLOWED_ORIGINS` (empty by default; Anthropic's servers send none), return 403. That is a spec MUST. | `apps/mcp/views.py` |
+| S11 | **Forged in-process identity.** | The dispatcher passes the user in WSGI environ key `fanar.mcp.user`. HTTP headers only ever reach environ as `HTTP_*`, so a client cannot set it. A new `InProcessAuth` first in `internal_auth` reads only that key. | `apps/core/ninja_utils/auth.py` |
+| S12 | **Abuse / cost.** | Per-connection limits in Redis: 120 calls/min overall, 20 writes/min, 429 with `Retry-After`. Page sizes are capped at 50. | `apps/mcp/throttle.py` |
+| S13 | **Secrets in logs.** | Never log tokens or raw arguments. The audit row stores the tool name, status, duration and an args SHA-256. Sentry scrubbing covers `authorization` headers. | `apps/mcp/views.py` |
+| S14 | **Existing OAuth surface (pre-existing, found in this review).** The full DOT URL set is mounted at `/o/`, and allauth's server-rendered login is live at `/accounts/login/` on staging. Implicit and password grants are allowed. | Not changed by C8 except where needed. Listed as questions Q4/Q5 below. The plan only flips implicit/password off if production has no application using them (read-only check by the user). | questions |
+
+## 3. Performance review
+
+- **Server model.** Gunicorn WSGI with gthread, 10 workers × 6 threads, 60 s timeout, behind Caddy and Cloudflare (100 s). Stateless JSON responses fit this. No SSE or long-lived connections, so MCP calls hold a thread only as long as a portal request does. Tools must finish well under 60 s; there are no export or bulk tools in v1.
+- **Auth cost per call.** A token lookup (1 query with `select_related("user", "application")`), the connection (1 query) and a Redis INCR. Target: at most 3 queries before the tool runs. `last_used_at` is written at most once a minute per connection.
+- **Dispatch cost.** The in-process call runs the middleware chain once more (about 1–3 ms locally) with no network hop. `PublicListCacheMiddleware` and `AppTaggingMiddleware` must ignore in-process requests (they carry `fanar.mcp.user`), so usage counts don't change.
+- **Query budget per tool.** Equal to the portal endpoint it wraps plus at most 3. Pinned with `assertNumQueries` tests. Every list tool forwards pagination (`page_size` default 20, max 50).
+- **Payload size.** Responses are trimmed to the fields a model needs. Long text fields are cut at 2,000 chars with a `truncated: true` flag. `tools/list` stays under 15 KB (about 15 tools).
+- **Audit write.** One `McpToolCall` insert per call (about 1 ms). A Celery beat task deletes rows older than 90 days, in batches.
+- **CIMD fetch.** Happens only at consent, is cached for 300 s–24 h by DOT, and is capped at 10 concurrent fetches.
+- **Caching.** `/mcp/` responses send `Cache-Control: no-store`. Cloudflare must not cache or challenge `POST /mcp/` (spike check).
+- **Measure.** Query counts and p50/p95 for `tools/list` and two tools against the base, locally and on staging (staging adds about 300 ms of network per call; see the staging latency profile).
+
+## 4. Protocol choices
+
+- Support `MCP-Protocol-Version` values `2026-07-28`, `2025-11-25` and `2025-06-18`, and negotiate in `initialize`. We never mint `Mcp-Session-Id`. `GET`/`DELETE /mcp/` return 405.
+- Methods: `initialize`, `notifications/initialized` (202, no body), `ping`, `tools/list`, `tools/call`. Anything else returns JSON-RPC `-32601`.
+- No `mcp` SDK dependency. 2.x is ASGI/Starlette and the backend is WSGI. The protocol surface we need is small and pinned by tests. The spike confirms what claude.ai and Claude Code send.
+
+## 5. Tools in v1
+
+Read (scope `mcp:read`), each wrapping one portal endpoint:
+
+| Tool | Portal endpoint |
+|---|---|
+| `get_publisher_overview` | `GET /portal/asset-counts/` |
+| `list_text_assets` / `get_text_asset` | `GET /portal/text-assets/`, `GET /portal/text-assets/{slug}/` |
+| `list_text_asset_versions` | `GET /portal/text-assets/{slug}/versions/` |
+| `list_recitations` / `get_recitation` | `GET /portal/recitations/`, `GET /portal/recitations/{slug}/` (+ `qualities/`) |
+| `list_issue_reports` / `get_issue_report` | `GET /portal/issue-reports/`, `GET /portal/issue-reports/{id}/` |
+| `list_access_requests` | `GET /portal/access-requests/` |
+| `get_usage_summary` / `get_usage_timeseries` | `GET /portal/usage/summary/`, `GET /portal/usage/timeseries/` |
+
+Write (scope `mcp:write`, `readOnlyHint=false`, `destructiveHint=false`, single object):
+
+| Tool | Portal endpoint |
+|---|---|
+| `update_issue_report` (status, reply) | `PATCH /portal/issue-reports/{id}/` |
+| `set_asset_draft` | `POST /portal/content/{category}/{slug}/draft/` |
+| `decide_access_request` (accept/reject) | `POST /portal/access-requests/{id}/accept/` or `…/reject/` |
+
+## 6. Spike (go/no-go before the real build)
+
+On branch `spike/admin-mcp`, local backend exposed with `ngrok http 8211`. Consent uses DOT's built-in `/o/authorize/` with the existing allauth server-rendered login, so the spike needs no frontend. It has CIMD + resource settings, the metadata views, and `/mcp/` with one read tool (`get_publisher_overview`). The spike passes when:
+
+1. claude.ai (custom connector, OAuth "Claude's OAuth client (CIMD)") completes sign-in and calls the tool.
+2. Claude Code (`claude mcp add --transport http fanar <url>/mcp/`) completes sign-in (CIMD or a pre-registered `--client-id`) and calls the tool.
+3. We record from logs: which discovery URLs are fetched, the CIMD `client_id` URLs (to fill `CIMD_ALLOWED_HOSTS`), whether `resource` arrives on both authorize and token requests, the `MCP-Protocol-Version` sent, and whether `iss` and S256 are accepted.
+
+If claude.ai or Claude Code fails the OAuth path, the fallback is a personal access token. It has the same `McpConnection` row and is created on the consent page instead of through OAuth, and Claude Code sends it as `Authorization: Bearer`. The endpoint and tools are unchanged.
+
+## 7. Questions for the user (defaults chosen)
+
+1. **One publisher per connection.** A staff member or multi-publisher user connects again for another publisher. Default: yes.
+2. **No delete, publish or bulk tools in v1** (prompt-injection risk, S9). Default: yes; revisit after v1 is used.
+3. **MCP access token 1 h, refresh rotating; other OAuth tokens keep 24 h.** Default: yes.
+4. **Implicit and password grants (pre-existing, S14).** Turn them off if production has no application using them? Default: yes, after you run the read-only check in the plan.
+5. **Server-rendered allauth pages at `/accounts/` on the API host (pre-existing, S14).** Leave as is for now? Default: leave, track separately.
+6. **Allowed clients.** claude.ai plus Claude Code at launch; others pre-registered by staff on request. Default: yes.
+7. **Audit retention 90 days.** Default: yes.
