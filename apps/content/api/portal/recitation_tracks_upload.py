@@ -103,6 +103,7 @@ class UploadStartOut(Schema):
         403: NinjaErrorResponse[Literal["permission_denied"]],
         404: NinjaErrorResponse[Literal["asset_not_found"]] | NinjaErrorResponse[Literal["quality_not_found"]],
         409: NinjaErrorResponse[Literal["duplicate_track"]],
+        503: NinjaErrorResponse[Literal["upload_storage_unavailable"]],
     },
 )
 @permission_required(
@@ -143,6 +144,7 @@ class UploadSignPartOut(Schema):
         401: NinjaErrorResponse[Literal["authentication_error"]],
         403: NinjaErrorResponse[Literal["permission_denied"]],
         404: NinjaErrorResponse[Literal["asset_not_found"]] | NinjaErrorResponse[Literal["quality_not_found"]],
+        503: NinjaErrorResponse[Literal["upload_storage_unavailable"]],
     },
 )
 @permission_required(
@@ -210,6 +212,7 @@ class UploadFinishOut(Schema):
         403: NinjaErrorResponse[Literal["permission_denied"]],
         404: NinjaErrorResponse[Literal["asset_not_found"]] | NinjaErrorResponse[Literal["quality_not_found"]],
         409: NinjaErrorResponse[Literal["duplicate_track"]],
+        503: NinjaErrorResponse[Literal["upload_storage_unavailable"]],
     },
 )
 @permission_required(
@@ -279,6 +282,7 @@ class UploadAbortOut(Schema):
         401: NinjaErrorResponse[Literal["authentication_error"]],
         403: NinjaErrorResponse[Literal["permission_denied"]],
         404: NinjaErrorResponse[Literal["asset_not_found"]] | NinjaErrorResponse[Literal["quality_not_found"]],
+        503: NinjaErrorResponse[Literal["upload_storage_unavailable"]],
     },
 )
 @permission_required(
