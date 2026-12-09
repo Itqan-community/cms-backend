@@ -445,3 +445,20 @@ def delete_storage_files_task(file_names: list[str]) -> None:
             failed += 1
             logger.warning(f"Failed to delete file {name}: {e}")
     logger.info(f"Task completed [task=delete_storage_files_task, files={len(file_names)}, failed={failed}]")
+
+
+@shared_task(soft_time_limit=1500, time_limit=1560, ignore_result=True)
+def delete_recitation_track_files_task(file_names: list[str]) -> None:
+    """
+    Best-effort removal of the files of bulk-deleted recitation tracks and their ayah timings.
+
+    Track and sliced-ayah keys are fixed per surah/ayah, so a track re-uploaded before this
+    task runs (a busy worker can lag minutes behind) owns the same key again: names a row
+    still stores are kept.
+    """
+    from apps.content.repositories.recitation_track import RecitationTrackRepository
+
+    in_use = RecitationTrackRepository().get_file_names_in_use(file_names)
+    if in_use:
+        logger.warning(f"Kept recitation files a row uses again [files={len(in_use)}]")
+    delete_storage_files_task([name for name in file_names if name not in in_use])

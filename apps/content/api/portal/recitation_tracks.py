@@ -4,9 +4,10 @@ from django.utils.translation import gettext_lazy as _
 from ninja import Query, Schema
 from ninja.pagination import paginate
 
+from apps.content.cache import invalidate_recitation_quality_cache
 from apps.content.models import Asset, CategoryChoice, RecitationSurahTrack
-from apps.content.repositories.recitation_track import RecitationTrackRepository
 from apps.content.services.admin.recitation_waveform_peaks_service import WAVEFORM_PEAKS_PER_SECOND
+from apps.content.services.recitation import RecitationService
 from apps.content.services.recitation_quality_resolution import find_quality_by_token
 from apps.content.timing_coverage import TimingCoverageOut, track_reviewed_ayahs_expression, with_track_timing_coverage
 from apps.core.ninja_utils.errors import ItqanError, NinjaErrorResponse
@@ -106,21 +107,19 @@ class DeleteTracksIn(Schema):
     "recitation-tracks/",
     response={
         204: None,
+        400: NinjaErrorResponse[Literal["track_not_found"]],
         401: NinjaErrorResponse[Literal["authentication_error"]],
         403: NinjaErrorResponse[Literal["permission_denied"]],
     },
 )
 @permission_required([permission_class(PermissionChoice.PORTAL_DELETE_RECITATION)])
 def delete_tracks(request: Request, data: DeleteTracksIn):
-    repo = RecitationTrackRepository()
-    tracks = repo.get_recitation_tracks_by_ids(data.track_ids, publisher_q=request.publisher_q("asset__publisher"))
+    """Delete surah tracks, with their timings, in one request (all of them or none).
 
-    if not data.track_ids or len(tracks) != len(data.track_ids):
-        raise ItqanError(
-            error_name="track_not_found",
-            message=_("Some track IDs are invalid or do not exist."),
-            status_code=400,
-        )
-
-    repo.delete_recitation_tracks(tracks)
+    Their files are removed by a task, and the recitations JSON of each affected
+    quality is rebuilt.
+    """
+    qualities = RecitationService().delete_tracks(data.track_ids, publisher_q=request.publisher_q("asset__publisher"))
+    for quality in qualities:
+        invalidate_recitation_quality_cache(quality.asset_id, quality)
     return 204, None
