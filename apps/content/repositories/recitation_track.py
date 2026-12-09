@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from django.core.files.base import ContentFile
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -14,6 +15,7 @@ from apps.content.models import (
     RecitationWordTiming,
 )
 from apps.content.repositories.bulk_history import bulk_create_deletion_history
+from apps.content.repositories.storage_key_locks import lock_storage_keys
 
 
 class RecitationTrackRepository:
@@ -113,8 +115,13 @@ class RecitationTrackRepository:
         """
         field = track.waveform_peaks
         previous = field.name
-        name = field.storage.save(field.field.generate_filename(track, "waveform_peaks.bin"), ContentFile(peaks))
-        self.model.objects.filter(pk=track.pk).update(waveform_peaks=name, updated_at=timezone.now())
+        target = field.field.generate_filename(track, "waveform_peaks.bin")
+        # The key is fixed per quality and surah: hold its lock until the row points at the
+        # new file, so a cleanup of a deleted track's peaks can't remove it in between.
+        with transaction.atomic():
+            lock_storage_keys([target])
+            name = field.storage.save(target, ContentFile(peaks))
+            self.model.objects.filter(pk=track.pk).update(waveform_peaks=name, updated_at=timezone.now())
         track.waveform_peaks.name = name
         if previous and previous != name:
             field.storage.delete(previous)
