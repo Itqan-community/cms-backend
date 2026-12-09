@@ -78,6 +78,8 @@ class QualityOut(Schema):
     slug: str
     is_default: bool
     is_visible: bool
+    generated_from_id: int | None = None
+    generated_bitrate_kbps: int | None = None
     published_version: str | None = Field(
         None, description="The version apps get (B40); null until a first version is published"
     )
@@ -153,6 +155,8 @@ class RecitationDetailOut(Schema):
     ayah_timings_url: AbsoluteUrl | None = None
     qualities: list[QualityOut] = []
     timing_level: TimingLevel | None = Field(None, description=TIMING_LEVEL_DESCRIPTION)
+    generate_lower_qualities: bool = Field(False, description="Default for uploads: make lower-bitrate copies")
+    generated_bitrates_kbps: list[int] = Field(default_factory=list, description="Default bitrates for the copies")
 
     @staticmethod
     def resolve_thumbnail_url(obj: Asset) -> str | None:
@@ -263,6 +267,8 @@ class RecitationPatchIn(Schema):
     in_tenants: bool | None = None
     status: StatusChoice | None = None
     confirm_channel_change: bool = False
+    generate_lower_qualities: bool | None = None
+    generated_bitrates_kbps: list[int] | None = Field(default=None, max_length=6)
 
 
 # --- Filter Schema ---
@@ -466,7 +472,8 @@ def update_recitation_put(
     response={
         200: RecitationDetailOut,
         400: NinjaErrorResponse[Literal["recitation_name_required"]]
-        | NinjaErrorResponse[Literal["invalid_riwayah_qiraah_combo"]],
+        | NinjaErrorResponse[Literal["invalid_riwayah_qiraah_combo"]]
+        | NinjaErrorResponse[Literal["invalid_bitrate"]],
         409: ChannelConflictResponse,
         404: NinjaErrorResponse[Literal["recitation_not_found"]]
         | NinjaErrorResponse[Literal["publisher_not_found"]]
