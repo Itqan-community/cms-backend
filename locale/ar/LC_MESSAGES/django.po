@@ -1245,6 +1245,21 @@ msgstr "يجب أن ينتهي اسم الملف برقم السورة من 3 أ
 msgid "Surah number is out of range 1..114: {num}"
 msgstr "رقم السورة خارج النطاق 1..114: {num}"
 
+#, python-brace-format
+msgid "Shelf {id} not found."
+msgstr "الرف {id} غير موجود."
+
+#, python-brace-format
+msgid "Asset {id} not found."
+msgstr "المادة {id} غير موجودة."
+
+msgid "Publisher not found."
+msgstr "الناشر غير موجود."
+
+#, python-brace-format
+msgid "Asset {id} is not on this shelf."
+msgstr "المادة {id} ليست على هذا الرف."
+
 msgid "A valid API key is required."
 msgstr "يلزم مفتاح API صالح."
 
