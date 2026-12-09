@@ -6,7 +6,7 @@ from django.db.models import Q
 from django.http import HttpResponse
 from django.utils.translation import gettext_lazy as _
 from ninja import Query, Schema
-from pydantic import Field
+from pydantic import AwareDatetime, Field
 
 from apps.content.cache import (
     RECITATION_ASSET_META_CACHE_TTL,
@@ -20,6 +20,7 @@ from apps.content.repositories.recitation import RecitationRepository
 from apps.content.services.asset_access import enforce_asset_access_on_public_api
 from apps.content.services.recitation import RecitationService
 from apps.content.services.recitation_quality_resolution import reject_renamed_folder_param
+from apps.content.services.recitation_version import RecitationVersionService
 from apps.core.mixins.constants import QURAN_SURAHS
 from apps.core.ninja_utils.errors import ItqanError, NinjaErrorResponse
 from apps.core.ninja_utils.paginations import DEFAULT_PAGE_SIZE, PUBLIC_RECITATION_MAX_PAGE_SIZE
@@ -64,7 +65,9 @@ class RecitationSurahTrackPageOut(Schema):
         200: RecitationSurahTrackPageOut,
         401: NinjaErrorResponse[Literal["authentication_required"]],
         403: NinjaErrorResponse[Literal["access_denied"]],
-        404: NinjaErrorResponse[Literal["asset_not_found"]] | NinjaErrorResponse[Literal["quality_not_found"]],
+        404: NinjaErrorResponse[Literal["asset_not_found"]]
+        | NinjaErrorResponse[Literal["quality_not_found"]]
+        | NinjaErrorResponse[Literal["version_not_found"]],
     },
 )
 def list_recitation_tracks(
@@ -73,9 +76,19 @@ def list_recitation_tracks(
     page: int = Query(1, ge=1, le=114),
     page_size: int = Query(DEFAULT_PAGE_SIZE, ge=1),
     quality: str | None = Query(None),
+    version: str | None = Query(
+        None,
+        description=(
+            "A version number of the quality (e.g. `1.2`, see `/recitations/{asset_id}/versions/`): "
+            "serves the audio and ayah timings exactly as they were in that version. "
+            "Omit it for the current tracks."
+        ),
+    ),
 ):
     reject_renamed_folder_param(request)
     page_size = min(page_size, PUBLIC_RECITATION_MAX_PAGE_SIZE)
+    if version is not None:
+        return _list_version_tracks(request, asset_id, quality, version, page, page_size)
 
     # Key on the *requested* quality rather than the resolved one: resolving it would
     # need a DB read before the cache lookup, defeating the warm-cache no-query
@@ -171,3 +184,84 @@ def list_recitation_tracks(
     resp = HttpResponse(response_bytes, content_type="application/json")
     resp["Cache-Control"] = public_recitation_cache_control(asset.is_open_access)
     return resp
+
+
+def _public_asset(request: Request, asset_id: int):
+    repo = RecitationRepository()
+    asset = repo.get_asset_object(asset_id, Q(in_public_api=True))
+    if not asset:
+        raise ItqanError(
+            error_name="asset_not_found",
+            message=_("Asset with id {id} not found.").format(id=asset_id),
+            status_code=404,
+        )
+    enforce_asset_access_on_public_api(getattr(request, "user", None), asset)
+    return asset
+
+
+def _list_version_tracks(
+    request: Request, asset_id: int, quality: str | None, version: str, page: int, page_size: int
+) -> HttpResponse:
+    """One version of a quality. Not cached server-side: a version's audio moves from the live
+    key to its own file once frozen, and pinned reads are rare."""
+    asset = _public_asset(request, asset_id)
+    service = RecitationVersionService()
+    resolved = service.resolve_public_quality(asset.id, quality)
+    tracks = service.public_tracks(service.public_version(resolved, version))
+    results = []
+    for track in tracks:
+        surah = QURAN_SURAHS[track["surah_number"]]
+        results.append(
+            {
+                "surah_number": track["surah_number"],
+                "surah_name": surah["name"],
+                "surah_name_en": surah["name_en"],
+                "audio_url": f"{CLOUDFLARE_R2_PUBLIC_BASE_URL}/media/{track['audio_name']}",
+                "duration_ms": track["duration_ms"],
+                "size_bytes": track["size_bytes"],
+                "revelation_order": surah["revelation_order"],
+                "revelation_place": surah["revelation_place"],
+                "ayahs_count": surah["ayahs_count"],
+                "ayahs_timings": track["ayahs_timings"],
+            }
+        )
+    offset = (page - 1) * page_size
+    body = json.dumps({"results": results[offset : offset + page_size], "count": len(results)}).encode()
+    resp = HttpResponse(body, content_type="application/json")
+    resp["Cache-Control"] = public_recitation_cache_control(asset.is_open_access)
+    return resp
+
+
+class RecitationVersionPublicOut(Schema):
+    name: str = Field(..., description="Version number (`major.minor`); pass it as `?version=`.")
+    label: str = Field("", description="Version name, in the request language")
+    summary: str = Field("", description="What changed, in the request language")
+    tracks_count: int = Field(0, description="Surahs in this version")
+    created_at: AwareDatetime
+
+    @staticmethod
+    def resolve_label(obj) -> str:
+        return obj.label or ""
+
+    @staticmethod
+    def resolve_summary(obj) -> str:
+        return obj.summary or ""
+
+
+@router.get(
+    "recitations/{asset_id}/versions/",
+    response={
+        200: list[RecitationVersionPublicOut],
+        401: NinjaErrorResponse[Literal["authentication_required"]],
+        403: NinjaErrorResponse[Literal["access_denied"]],
+        404: NinjaErrorResponse[Literal["asset_not_found"]] | NinjaErrorResponse[Literal["quality_not_found"]],
+    },
+)
+def list_recitation_versions(request: Request, asset_id: int, quality: str | None = Query(None)):
+    """The numbered versions of one quality of a recitation (the default quality when omitted),
+    newest first. Each is a frozen copy of the audio and timings, served by
+    `/recitations/{asset_id}/?version=`."""
+    asset = _public_asset(request, asset_id)
+    service = RecitationVersionService()
+    resolved = service.resolve_public_quality(asset.id, quality)
+    return list(service.repo.public_versions(resolved.id))
