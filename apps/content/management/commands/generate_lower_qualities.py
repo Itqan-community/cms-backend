@@ -1,0 +1,83 @@
+"""
+Backfill generated (lower-bitrate) qualities for recitation tracks uploaded before the feature,
+or before a recitation turned it on.
+
+    python manage.py generate_lower_qualities                    # recitations with the default on, tracks never processed
+    python manage.py generate_lower_qualities --asset 166        # one recitation (whether or not its default is on)
+    python manage.py generate_lower_qualities --track 526 --bitrates 64,32
+    python manage.py generate_lower_qualities --asset 166 --all  # also tracks already done, skipped or failed
+    python manage.py generate_lower_qualities --dry-run
+
+Jobs go to the "transcode" queue, consumed one at a time by the celery-transcode-worker, so
+the command returns at once and uploads are never held up. Bitrates at or above a track's own
+are skipped; existing copies are replaced.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from django.core.management.base import BaseCommand, CommandError, CommandParser
+from django.db import transaction
+
+from apps.content.models import RecitationSurahTrack
+from apps.content.repositories.recitation_generated_track import RecitationGeneratedTrackRepository
+from apps.content.services.admin.recitation_quality_generation_service import (
+    DEFAULT_GENERATED_BITRATES_KBPS,
+    validate_bitrates,
+)
+from apps.content.tasks import generate_track_qualities_task
+from apps.core.ninja_utils.errors import ItqanError
+
+_IN_PROGRESS = (RecitationSurahTrack.GenerationStatus.PENDING, RecitationSurahTrack.GenerationStatus.RUNNING)
+
+
+class Command(BaseCommand):
+    help = "Queue lower-bitrate copies (generated qualities) for existing recitation tracks."
+
+    def add_arguments(self, parser: CommandParser) -> None:
+        parser.add_argument("--asset", action="append", type=int, dest="asset_ids", help="Recitation asset id.")
+        parser.add_argument("--track", action="append", type=int, dest="track_ids", help="Track id.")
+        parser.add_argument("--bitrates", help="Comma-separated kbps, e.g. 128,64. Default: each recitation's own.")
+        parser.add_argument("--all", action="store_true", help="Include tracks already done, skipped or failed.")
+        parser.add_argument("--dry-run", action="store_true", help="Only print how many tracks would be queued.")
+
+    def handle(self, *args: Any, **options: Any) -> None:
+        bitrates: list[int] | None = None
+        if options["bitrates"]:
+            try:
+                bitrates = validate_bitrates([int(b) for b in options["bitrates"].split(",") if b.strip()])
+            except (ValueError, ItqanError) as exc:
+                raise CommandError(f"Invalid --bitrates: {options['bitrates']}") from exc
+
+        qs = RecitationSurahTrack.objects.filter(
+            generated_from__isnull=True, quality__generated_from__isnull=True
+        ).exclude(audio_file="")
+        if options["track_ids"]:
+            qs = qs.filter(id__in=options["track_ids"])
+        elif options["asset_ids"]:
+            qs = qs.filter(asset_id__in=options["asset_ids"])
+        else:
+            qs = qs.filter(asset__generate_lower_qualities=True)
+        qs = qs.exclude(generation_status__in=_IN_PROGRESS)
+        if not options["all"]:
+            qs = qs.filter(generation_status=RecitationSurahTrack.GenerationStatus.NONE)
+
+        rows = list(qs.order_by("id").values_list("id", "asset__generated_bitrates_kbps"))
+        if options["dry_run"]:
+            self.stdout.write(f"Would queue {len(rows)} track(s).")
+            return
+
+        repo = RecitationGeneratedTrackRepository()
+        by_bitrates: dict[tuple[int, ...], list[int]] = {}
+        for track_id, asset_bitrates in rows:
+            chosen = bitrates or validate_bitrates(asset_bitrates or list(DEFAULT_GENERATED_BITRATES_KBPS))
+            by_bitrates.setdefault(tuple(chosen), []).append(track_id)
+        with transaction.atomic():
+            for chosen, ids in by_bitrates.items():
+                repo.request_generation(ids, list(chosen))
+        for ids in by_bitrates.values():
+            for track_id in ids:
+                generate_track_qualities_task.delay(track_id)
+
+        self.stdout.write(self.style.SUCCESS(f"Queued lower qualities for {len(rows)} track(s)."))
