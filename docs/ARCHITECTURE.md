@@ -1206,6 +1206,13 @@ server runs this code. `RecitationAyahTiming.review_status` (`unreviewed` / `app
 untimed ones are rejected with `ayah_not_timed`; it takes the same track lock as a save; with the `revision` the reviewer read, a stale one gets 409 `timings_conflict`, so an approval cannot land on times saved since). Review state is portal-only: it is not published
 and does not gate anything. A saved change sends an approved ayah back to `unreviewed`; a flagged
 one stays flagged. The track list returns `reviewed_ayahs_count` (approved ayahs) per track.
+The timing editor marks ayahs with open issue reports from
+`GET /portal/recitation-tracks/{id}/issues/` (`PORTAL_READ_RECITATION`, track in the publisher
+scope, else 404 `track_not_found`): the recitation's pending and under-review reports whose
+`context` names the track's surah, grouped by ayah in one query, oldest first, with the
+`source_app` of app reports. Reports name no quality, so every quality's track of a surah shows
+the same ones; reports without an ayah are left out. Their status is changed through
+`PATCH /portal/issue-reports/{id}/` as elsewhere.
 
 **Timing file format.** `POST /portal/timing/upload/` takes one JSON file per surah in Munajjam's
 alignment format (`apps/content/services/admin/timing_file_format.py`). Format v2 follows Marqoom
