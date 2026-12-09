@@ -120,6 +120,53 @@ class RecitationVersionService:
         previous = self.repo.previous_version(version)
         return _diff_entries(self.repo.entries(previous.id) if previous else [], self.repo.entries(version.id))
 
+    # ---- consumers (public API) ----------------------------------------------------------
+
+    def resolve_public_quality(self, asset_id: int, quality: str | None) -> RecitationQuality:
+        """The visible quality a public caller named (slug or name), or the default one."""
+        from apps.content.services.recitation_quality_resolution import find_quality_by_token
+
+        if quality is not None:
+            matched = find_quality_by_token(asset_id, quality, require_visible=True)
+        else:
+            matched = RecitationQuality.objects.filter(asset_id=asset_id, is_default=True, is_visible=True).first()
+        if matched is None:
+            raise ItqanError(
+                error_name="quality_not_found",
+                message=_("Quality {quality} not found.").format(quality=quality or ""),
+                status_code=404,
+            )
+        return matched
+
+    def public_version(self, quality: RecitationQuality, name: str) -> AssetVersion:
+        version = self.repo.version_by_name(quality.id, name.strip())
+        if version is None:
+            raise ItqanError(
+                error_name="version_not_found",
+                message=_("Version {name} not found for this quality.").format(name=name),
+                status_code=404,
+            )
+        return version
+
+    def public_tracks(self, version: AssetVersion) -> list[dict]:
+        """The version's surahs as the public track list serves them (audio name + ayah timings)."""
+        tracks = []
+        for entry in self.repo.entries_with_timings(version.id):
+            ayahs = entry.timings.data["ayahs"] if entry.timings_id else []
+            tracks.append(
+                {
+                    "surah_number": entry.surah_number,
+                    "audio_name": entry.audio_name,
+                    "duration_ms": entry.duration_ms,
+                    "size_bytes": entry.size_bytes,
+                    "ayahs_timings": [
+                        {"ayah_key": a[0], "start_ms": a[1], "end_ms": a[2], "duration_ms": max(0, a[2] - a[1])}
+                        for a in ayahs
+                    ],
+                }
+            )
+        return tracks
+
     # ---- publish --------------------------------------------------------------------------
 
     def publish(
