@@ -100,6 +100,8 @@ erDiagram
     AssetLanguage }o--o| AssetVersion : "publishes (published_version)"
     Asset ||--o{ AssetColumn : "has text columns"
     Asset }o--o{ AssetTag : "tagged (text assets)"
+    Publisher ||--o{ Shelf : "runs (community packages)"
+    Shelf |o--o{ Asset : "lists"
     AssetVersion ||--o{ AssetVersionEntry : "holds cells"
     AssetVersion ||--o{ AssetVersionChange : "records per-cell deltas"
     AssetColumn ||--o{ AssetVersionEntry : "holds"
@@ -160,6 +162,15 @@ erDiagram
         boolean in_public_api
         boolean in_cli
         boolean in_tenants
+        int shelf_id
+    }
+
+    SHELF {
+        string owner
+        string slug
+        string name
+        datetime suspended_at
+        text suspension_reason
     }
 
     ASSETTAG {
@@ -809,6 +820,41 @@ or an asset with no pending/approved requests, needs no confirmation. Changing a
 the cached recitation metadata of the public API.
 
 See [`ASSET_MANIFEST.md`](./ASSET_MANIFEST.md) for how the package manager selects versions.
+
+---
+
+## Shelves (community packages)
+
+A `Shelf` (`apps/package_manager/models.py`) is a publisher's own source of `quran-pm`
+packages, like a Homebrew tap or an apt PPA. The publisher puts its assets on it
+(`Asset.shelf`) and releases them as usual, without Itqan review; consumers install them as
+`<owner>/<shelf>/<slug>`. Assets on no shelf are the official packages.
+
+- **Address.** `owner` is the publisher's slug when its first shelf was made, frozen so a
+  publisher rename doesn't break manifests; all of a publisher's shelves share it. `slug` is
+  ASCII and fixed at creation. `(owner, slug)` is unique.
+- **Portal** (`/portal/shelves/`, `apps/package_manager/api/portal/shelves.py`): list and read
+  need `PORTAL_ACCESS`; create, rename, delete (empty shelves only) and putting assets on or
+  taking them off (`PUT`/`DELETE /portal/shelves/{id}/assets/{asset_id}/`) need
+  `PORTAL_MANAGE_SHELVES`. An asset only goes on a shelf of its own publisher, and
+  recitations never do (the CLI doesn't serve them).
+- **Registry.** `GET /packages/` lists only official packages unless `?shelf=<owner>/<shelf>`
+  asks for one shelf's. Resolve, manifest resolve and changelog take a `shelf` per request and
+  check it before access (`PackageRegistryService.ensure_on_shelf`): an entry without one never
+  resolves a community package, and one with a shelf only resolves that shelf's packages.
+  Results carry `shelf` (null for official). `GET /packages/shelves/` and
+  `GET /packages/shelves/{owner}/{shelf}/` list and check shelves. No extra queries: the shelf
+  is joined with the asset.
+- **Gallery.** The asset list and detail carry `shelf` (`{address, name}` or null) so the
+  website labels community packages.
+- **Dependabot** reads `shelves` and each entry's `shelf`, keeps `shelf` in the lockfile, and
+  only bumps the entry that names the package from the same place.
+- **Takedown.** Itqan staff suspend a shelf in Django admin (write the reason, then run the
+  "Suspend" action). `ShelfService.suspend` moves its READY assets to draft, which hides them
+  on every consumer surface, and records them in `suspended_asset_ids`; the registry answers
+  410 `shelf_suspended` with the reason, and the portal refuses making those assets ready
+  again (409 `shelf_suspended`, `guard_shelf_suspension`). "Reinstate" restores them. Reports
+  on shelf packages are ordinary issue reports; admin filters them by shelf.
 
 ---
 
