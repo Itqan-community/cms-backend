@@ -404,6 +404,23 @@ class RecitationVersionServiceTest(RecitationVersionTestMixin, BaseTestCase):
         self.assertEqual(served.pk, export.pk)
         self.assertEqual(RecitationVersionTrack.objects.count(), 1)
 
+    def test_latest_version_ids_where_recitation_has_numbered_versions_should_return_the_export_row(self):
+        # Arrange
+        from apps.content.services.admin.asset_recitation_json_file_sync_service import (
+            sync_asset_recitations_json_file,
+        )
+        from apps.usage_tracking.repositories.usage_reports import latest_version_ids
+
+        self.make_track(1)
+        export, _ = sync_asset_recitations_json_file(self.asset.id, self.quality.id)
+        self.service.publish(self.quality, user=self.user)
+
+        # Act
+        ids = latest_version_ids(self.asset.id, self.asset.category)
+
+        # Assert
+        self.assertEqual(ids, {export.pk})
+
 
 class TrackFileCleanupFreezesVersionsTest(RecitationVersionTestMixin, BaseTestCase):
     def test_delete_recitation_track_files_task_where_a_version_points_at_the_file_should_freeze_it_first(self):
