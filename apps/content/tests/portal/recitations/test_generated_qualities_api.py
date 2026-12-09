@@ -38,7 +38,9 @@ _FINISH_RESULT = {
 }
 
 
-class GeneratedQualitiesAPITest(BaseTestCase):
+class GeneratedQualitiesFixtures(BaseTestCase):
+    """A recitation whose default quality has one source track with a 64 kbps generated copy."""
+
     def setUp(self):
         super().setUp()
         self.staff_user = User.objects.create_user(email="genq-staff@example.com", name="Staff", is_staff=True)
@@ -80,6 +82,8 @@ class GeneratedQualitiesAPITest(BaseTestCase):
         )
         self.upload_key = f"uploads/assets/{self.asset.id}/recitations/{self.quality.id}/002.mp3"
 
+
+class GeneratedQualitiesAPITest(GeneratedQualitiesFixtures):
     def _finish(self, **extra):
         body = {
             "asset_id": self.asset.id,
@@ -343,3 +347,167 @@ class GeneratedQualitiesAPITest(BaseTestCase):
         # Assert
         self.assertEqual(400, response.status_code, response.content)
         self.assertEqual("invalid_bitrate", response.json()["error_name"])
+
+
+class GenerateForQualityAPITest(GeneratedQualitiesFixtures):
+    """POST recitations/{slug}/qualities/{quality_slug}/generate-lower-qualities/ (inherits the fixtures)."""
+
+    def setUp(self):
+        super().setUp()
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPDATE_RECITATION)
+        # self.source (surah 1) already has a 64 kbps copy.
+        self.no_copies = self._source(2, bitrate_kbps=128)
+        self.low_bitrate = self._source(3, bitrate_kbps=48)
+
+    def _source(self, surah_number, **fields):
+        fields.setdefault(
+            "audio_file", f"uploads/assets/{self.asset.id}/recitations/{self.quality.id}/{surah_number:03}.mp3"
+        )
+        return baker.make(
+            RecitationSurahTrack,
+            asset=self.asset,
+            quality=self.quality,
+            surah_number=surah_number,
+            duration_ms=5_000,
+            **fields,
+        )
+
+    def _url(self, quality_slug=None):
+        return (
+            f"/portal/recitations/{self.asset.slug}/qualities/{quality_slug or self.quality.slug}"
+            "/generate-lower-qualities/"
+        )
+
+    def _post(self, body, quality_slug=None):
+        with (
+            patch.object(tasks.generate_track_qualities_task, "delay") as generate,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self.client.post(self._url(quality_slug), body, format="json")
+        return response, generate
+
+    def test_generate_for_quality_should_queue_only_tracks_missing_a_copy_and_skip_upscales(self):
+        # Act
+        response, generate = self._post({"bitrates_kbps": [64]})
+
+        # Assert
+        self.assertEqual(202, response.status_code, response.content)
+        self.assertEqual(
+            {"queued": 1, "skipped_in_progress": 0, "skipped_existing": 1, "skipped_upscale": 1, "dry_run": False},
+            response.json(),
+        )
+        generate.assert_called_once_with(self.no_copies.id)
+        self.no_copies.refresh_from_db()
+        self.assertEqual(RecitationSurahTrack.GenerationStatus.PENDING, self.no_copies.generation_status)
+        self.assertEqual([64], self.no_copies.generation_bitrates_kbps)
+
+    def test_generate_for_quality_should_request_only_the_missing_bitrates_of_each_track(self):
+        # Act
+        response, generate = self._post({"bitrates_kbps": [64, 32]})
+
+        # Assert
+        self.assertEqual(202, response.status_code, response.content)
+        self.assertEqual(3, response.json()["queued"])
+        self.assertCountEqual(
+            [self.source.id, self.no_copies.id, self.low_bitrate.id], [c.args[0] for c in generate.call_args_list]
+        )
+        expected = {self.source.id: [32], self.no_copies.id: [64, 32], self.low_bitrate.id: [32]}
+        for track_id, bitrates in expected.items():
+            self.assertEqual(bitrates, RecitationSurahTrack.objects.get(pk=track_id).generation_bitrates_kbps)
+
+    def test_generate_for_quality_where_run_twice_should_not_queue_duplicates(self):
+        # Arrange
+        self._post({"bitrates_kbps": [64]})
+
+        # Act
+        response, generate = self._post({"bitrates_kbps": [64]})
+
+        # Assert
+        self.assertEqual(202, response.status_code, response.content)
+        self.assertEqual(0, response.json()["queued"])
+        self.assertEqual(1, response.json()["skipped_in_progress"])
+        generate.assert_not_called()
+
+    def test_generate_for_quality_where_dry_run_should_count_without_queuing(self):
+        # Act
+        response, generate = self._post({"bitrates_kbps": [64], "dry_run": True})
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(
+            {"queued": 1, "skipped_in_progress": 0, "skipped_existing": 1, "skipped_upscale": 1, "dry_run": True},
+            response.json(),
+        )
+        generate.assert_not_called()
+        self.no_copies.refresh_from_db()
+        self.assertEqual(RecitationSurahTrack.GenerationStatus.NONE, self.no_copies.generation_status)
+
+    def test_generate_for_quality_should_ignore_tracks_without_audio_and_skip_jobs_in_progress(self):
+        # Arrange
+        self._source(4, audio_file="")
+        RecitationSurahTrack.objects.filter(pk=self.no_copies.pk).update(
+            generation_status=RecitationSurahTrack.GenerationStatus.RUNNING
+        )
+
+        # Act
+        response, generate = self._post({"bitrates_kbps": [64]})
+
+        # Assert
+        self.assertEqual(
+            {"queued": 0, "skipped_in_progress": 1, "skipped_existing": 1, "skipped_upscale": 1, "dry_run": False},
+            response.json(),
+        )
+        generate.assert_not_called()
+
+    def test_generate_for_quality_where_quality_generated_should_return_generated_quality_read_only(self):
+        # Act
+        response, _ = self._post({"bitrates_kbps": [32]}, quality_slug=self.generated_quality.slug)
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("generated_quality_read_only", response.json()["error_name"])
+
+    def test_generate_for_quality_where_bitrate_unsupported_should_return_invalid_bitrate(self):
+        # Act
+        response, _ = self._post({"bitrates_kbps": [100]})
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("invalid_bitrate", response.json()["error_name"])
+
+    def test_generate_for_quality_where_quality_unknown_should_return_quality_not_found(self):
+        # Act
+        response, _ = self._post({"bitrates_kbps": [64]}, quality_slug="no-such-quality")
+
+        # Assert
+        self.assertEqual(404, response.status_code, response.content)
+        self.assertEqual("quality_not_found", response.json()["error_name"])
+
+    def test_generate_for_quality_where_recitation_of_another_publisher_should_return_recitation_not_found(self):
+        # Arrange
+        member = User.objects.create_user(email="genq-member@example.com", name="Member", is_staff=False)
+        self.authenticate_user(member)
+        self.give_permission(member, PermissionChoice.PORTAL_UPDATE_RECITATION)
+
+        # Act
+        response, generate = self._post({"bitrates_kbps": [64]})
+
+        # Assert
+        self.assertEqual(404, response.status_code, response.content)
+        generate.assert_not_called()
+
+    def test_generate_for_quality_query_count_should_not_grow_with_tracks(self):
+        # Arrange
+        with CaptureQueriesContext(connection) as small:
+            self._post({"bitrates_kbps": [32], "dry_run": True})
+        for surah_number in range(5, 15):
+            self._source(surah_number, bitrate_kbps=128)
+
+        # Act
+        with CaptureQueriesContext(connection) as large:
+            response, _ = self._post({"bitrates_kbps": [32], "dry_run": True})
+
+        # Assert
+        self.assertEqual(13, response.json()["queued"])
+        self.assertEqual(len(small), len(large))
