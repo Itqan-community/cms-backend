@@ -36,6 +36,7 @@ Every non-2xx response from the Fanar API uses the same envelope. Build your err
 | 400 | `no_eligible_package_versions` | Package registry: the asset (or language) has no installable version | `null` |
 | 400 | `canonical_version_collision` | Package registry: two of the asset's version names mean the same version | `null` |
 | 400 | `category_not_installable` | Package registry: the asset's category is not served by the package manager (recitations) | `null` |
+| 400 | `format_not_available` | Package registry (`/packages/resolve/…`, `/packages/download/…`): the requested `format` is not one of the asset's catalog `formats` | `null` |
 | 401 | `authentication_error` | Missing or invalid credentials | `null` |
 | 401 | `invalid_api_key` | The `X-API-Key` header holds a key that does not exist, was revoked or has expired. Calls without the header are not affected | `null` |
 | 401 | `token_not_valid` | Expired or revoked JWT token | `null` |

@@ -102,6 +102,7 @@ erDiagram
     Asset }o--o{ AssetTag : "tagged (text assets)"
     AssetVersion ||--o{ AssetVersionEntry : "holds cells"
     AssetVersion ||--o{ AssetVersionChange : "records per-cell deltas"
+    AssetVersion ||--o{ PackageExport : "converted to (json, sqlite)"
     AssetColumn ||--o{ AssetVersionEntry : "holds"
     AssetColumn ||--o{ AssetVersionChange : "changed in"
     AssetVersionChange ||--o| AssetVersionChangeReview : "reviewed as"
@@ -383,6 +384,13 @@ Similar to ResourceVersion, **AssetVersion** tracks each uploaded file version o
   creation; `page` needs the layout; `columns` repeats per key, and invalid or repeated keys
   are refused as on create) and `GET /portal/content/{category}/{slug}/csv-template/`
   (an existing asset's template).
+- A translation or tafsir version's file is CSV; the package registry also serves it as
+  JSON or SQLite (`format` on `/packages/resolve/…` and `/packages/download/…`, listed in the
+  catalog's `formats`). Each conversion is a **PackageExport** (`apps/package_manager/models.py`,
+  unique per version and format): built from the version's CSV (or, for a version whose file was
+  pruned, its reconstructed content) on the first download in that format, stored next to the
+  version's file under `uploads/assets/<asset>/versions/<version>/` so the usage reports count it
+  as a download of the version, and deleted with the version. See `ASSET_MANIFEST.md` "Formats".
 - For translations, tafsirs, mushafs and fonts, `name` is the **version number**
   (`major.minor`, e.g. `7.0`) and `label` the human-readable version name. The
   package registry only serves versions whose name is a version number, which is why
