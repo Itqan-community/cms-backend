@@ -1,9 +1,10 @@
 import json
+import threading
 from unittest.mock import patch
 
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
-from django.db import connection
+from django.db import connection, connections, transaction
 from django.test.utils import CaptureQueriesContext
 from model_bakery import baker
 
@@ -21,6 +22,13 @@ from apps.content.models import (
     Reciter,
     Riwayah,
     StatusChoice,
+)
+from apps.content.repositories import recitation_track as recitation_track_repository, storage_key_locks
+from apps.content.repositories.recitation_track import RecitationTrackRepository
+from apps.content.repositories.storage_key_locks import lock_storage_keys, storage_key_lock_id
+from apps.content.services.admin import asset_recitation_audio_tracks_direct_upload_service as direct_upload_service
+from apps.content.services.admin.asset_recitation_audio_tracks_direct_upload_service import (
+    AssetRecitationAudioTracksDirectUploadService,
 )
 from apps.content.tasks import delete_recitation_track_files_task, sync_recitations_json_task
 from apps.core.permissions import PermissionChoice
@@ -238,3 +246,92 @@ class RecitationTracksBulkDeleteTest(BaseTestCase):
         self.assertEqual(204, response_one.status_code, response_one.content)
         self.assertEqual(204, response_many.status_code, response_many.content)
         self.assertEqual(len(one.captured_queries), len(many.captured_queries))
+
+
+class StorageKeyLockTest(BaseTestCase):
+    databases = {"default", "audit"}
+
+    def _other_session_can_lock(self, name: str) -> bool:
+        result: list[bool] = []
+
+        def probe() -> None:
+            # A new thread gets its own database connection, i.e. another Postgres session.
+            try:
+                with connections["default"].cursor() as cursor:
+                    cursor.execute("SELECT pg_try_advisory_xact_lock(%s)", [storage_key_lock_id(name)])
+                    result.append(cursor.fetchone()[0])
+            finally:
+                connections["default"].close()
+
+        thread = threading.Thread(target=probe)
+        thread.start()
+        thread.join()
+        return result[0]
+
+    def test_lock_storage_keys_where_held_should_block_another_session_on_that_key_only(self):
+        # Arrange
+        locked = "uploads/assets/1/recitations/001.mp3"
+        other = "uploads/assets/1/recitations/002.mp3"
+
+        # Act
+        with transaction.atomic():
+            lock_storage_keys([locked])
+
+            # Assert
+            self.assertFalse(self._other_session_can_lock(locked))
+            self.assertTrue(self._other_session_can_lock(other))
+
+
+class RecitationTrackFileCleanupLockTest(RecitationTracksBulkDeleteTest):
+    def test_delete_recitation_track_files_task_where_re_upload_lands_while_waiting_for_lock_should_keep_file(self):
+        # Arrange
+        # The re-upload's row is saved while the cleanup waits for the key's lock, i.e. after
+        # any check made before locking: the check under the lock must still see it.
+        reused = default_storage.save("uploads/bulk/001.mp3", ContentFile(b"ID3 re-uploaded"))
+        track_pk = self.default_tracks[0].pk
+
+        def writer_finishes_first(names) -> None:
+            RecitationSurahTrack.objects.filter(pk=track_pk).update(audio_file=reused)
+
+        # Act
+        with patch.object(storage_key_locks, lock_storage_keys.__name__, side_effect=writer_finishes_first) as lock:
+            delete_recitation_track_files_task([reused])
+
+        # Assert
+        lock.assert_called_once_with([reused])
+        self.assertTrue(default_storage.exists(reused))
+
+    def test_finish_upload_where_called_should_hold_the_keys_lock(self):
+        # Arrange
+        key = f"uploads/assets/{self.asset.id}/recitations/{self.default_quality.id}/001.mp3"
+        service = AssetRecitationAudioTracksDirectUploadService()
+
+        # Act
+        with (
+            patch.object(direct_upload_service, lock_storage_keys.__name__) as lock,
+            patch.object(
+                AssetRecitationAudioTracksDirectUploadService,
+                AssetRecitationAudioTracksDirectUploadService._finish_upload_locked.__name__,
+                return_value={"trackId": 1},
+            ) as finish,
+        ):
+            result = service.finish_upload(key, "upload-1", [], self.asset.id, "001.mp3", 1000, 10)
+
+        # Assert
+        lock.assert_called_once_with([key])
+        finish.assert_called_once()
+        self.assertEqual({"trackId": 1}, result)
+
+    def test_save_waveform_peaks_where_called_should_hold_the_keys_lock(self):
+        # Arrange
+        track = self.default_tracks[0]
+        expected = track.waveform_peaks.field.generate_filename(track, "waveform_peaks.bin")
+
+        # Act
+        with patch.object(recitation_track_repository, lock_storage_keys.__name__) as lock:
+            RecitationTrackRepository().save_waveform_peaks(track, b"\x00\x01")
+
+        # Assert
+        lock.assert_called_once_with([expected])
+        track.refresh_from_db()
+        self.assertEqual(expected, track.waveform_peaks.name)
