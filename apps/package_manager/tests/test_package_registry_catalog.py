@@ -101,6 +101,7 @@ class PackageCatalogApiTests(BaseTestCase):
                     {"language": "en", "is_source": False, "latest_version": "2.0.0", "structure": text_structure},
                 ],
                 "timing_level": None,
+                "shelf": None,
             },
             body["results"][0],
         )

@@ -195,6 +195,7 @@ def serialize_updated_lockfile(lockfile: ParsedLockfile, slug: str, new_constrai
         version=new_version,
         asset=current.asset if current else None,
         language=current.language if current else None,
+        shelf=current.shelf if current else None,
     )
 
     lines.append("assets:")
@@ -202,7 +203,7 @@ def serialize_updated_lockfile(lockfile: ParsedLockfile, slug: str, new_constrai
     for s in sorted_slugs:
         entry = assets[s]
         lines.append(f'  "{_escape(s)}":')
-        for field in ("asset", "language"):
+        for field in ("asset", "language", "shelf"):
             value = getattr(entry, field)
             if value is not None:
                 lines.append(f'    {field}: "{_escape(value)}"')

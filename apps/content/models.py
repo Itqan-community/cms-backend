@@ -302,6 +302,14 @@ class Asset(DeleteFilesOnDeleteMixin, BaseModel):
         default=True,
         help_text="Distribution channel: served by the publisher tenant API.",
     )
+    shelf = models.ForeignKey(
+        "package_manager.Shelf",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="assets",
+        help_text="Community shelf the asset is published on; empty for official packages",
+    )
 
     class Meta:
         constraints = [
