@@ -1151,7 +1151,8 @@ source. Design: `docs/superpowers/specs/2026-12-09-recitation-versioning-design.
   whose data migration made every quality with tracks version `1.0` pointing at the live files).
 - **Restore** copies a version back onto the live tracks (audio, timings, surahs added or
   removed; approvals kept where an ayah's times are unchanged) and publishes the result as a
-  new version. **Delete** is allowed for the newest version only; unused frozen files and
+  new version (live changes not in any version are first published as their own version, so a
+  restore never loses them). **Delete** is allowed for the newest version only; unused frozen files and
   snapshots are removed.
 - The per-quality JSON export rows (`AssetVersion` named after the quality slug,
   `recitation_quality` empty) are unchanged; `Asset.get_published_version` ignores numbered

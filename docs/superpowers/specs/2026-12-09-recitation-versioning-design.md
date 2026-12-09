@@ -49,7 +49,8 @@ recitation to a known state, and a publisher cannot go back.
    ignores them (`Asset.get_published_version`), so the gallery download is unchanged.
 6. **Restore** makes the live tracks equal to an older version (copies its audio back to the live
    keys, replaces timings, recreates or deletes surahs) and publishes the result as a new version
-   ("Restored from 1.2"), like text-asset restore. Sliced ayah MP3s and waveform peaks of the
+   ("Restored from 1.2"), like text-asset restore. Live changes not in any version are first
+   published as their own version, so a restore never loses work. Sliced ayah MP3s and waveform peaks of the
    restored surahs are rebuilt by the existing tasks; the quality's JSON export is rebuilt.
 7. **Delete**: only the newest version of a quality can be deleted (A1 rule); the live tracks are
    untouched.
