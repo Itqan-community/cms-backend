@@ -10,7 +10,7 @@ description: اجلب عدة تفاسير وترجمات وأصول نصية أ�
 
 ```bash
 curl -H "X-API-Key: $FANAR_API_KEY" \
-  "{{API_BASE}}/ayahs/2:255/?assets=tafsir-al-muyassar,saheeh-international"
+  "{{API_BASE}}/ayahs/2:255/?assets=tafseer-muyassar,english-translation"
 ```
 
 ## المعاملات
@@ -32,14 +32,14 @@ curl -H "X-API-Key: $FANAR_API_KEY" \
   "to_ayah": 255,
   "assets": [
     {
-      "slug": "tafsir-al-muyassar",
-      "name_en": "Al-Muyassar",
+      "slug": "tafseer-muyassar",
+      "name_en": "Tafseer Muyassar",
       "name_ar": "التفسير الميسر",
       "category": "text",
       "tags": ["tafsir"],
       "template": "ayah",
       "language": "ar",
-      "version": "1.2",
+      "version": "1.1",
       "columns": [{ "key": "text", "label_en": "Text", "label_ar": "النص" }],
       "rows": [
         {
