@@ -798,7 +798,7 @@ class PackageRegistryService:
                 status_code=404,
             )
         upper = _parse_changelog_version(to_version)
-        lower = _parse_changelog_version(from_version) if from_version else None
+        lower = _parse_changelog_version(from_version) if from_version is not None else None
         return PackageChangelog(
             asset=asset,
             asset_language=rendition,
