@@ -15,6 +15,7 @@ from apps.content.models import (
     VersionStateChoice,
 )
 from apps.content.services.asset_access import AssetAccessStatus, get_access_status
+from apps.content.shelf_schemas import AssetShelfOut
 from apps.content.tasks import create_usage_event_task
 from apps.content.timing_level import TIMING_LEVEL_DESCRIPTION, TimingLevel, timing_level_annotations, timing_level_of
 from apps.core.ninja_utils.request import Request
@@ -85,6 +86,11 @@ class DetailAssetOut(Schema):
         None, description="How to install the asset with the quran-pm CLI; null when the CLI can't install it."
     )
     timing_level: TimingLevel | None = Field(None, description=TIMING_LEVEL_DESCRIPTION)
+    shelf: AssetShelfOut | None = Field(
+        None,
+        description="Set for a community package, published on a publisher's shelf without Itqan review: "
+        "label it as unverified. Null for official assets.",
+    )
 
     @staticmethod
     def resolve_timing_level(obj: Asset) -> TimingLevel | None:
@@ -133,7 +139,7 @@ def detail_assets(request: Request, id: int):
     """
     logger.info(f"Asset detail requested [asset_id={id}]")
     asset = get_object_or_404(
-        Asset.objects.select_related("publisher", "reciter", "mushaf_layout")
+        Asset.objects.select_related("publisher", "reciter", "mushaf_layout", "shelf")
         .prefetch_related("previews")
         .annotate(**timing_level_annotations(visible_qualities_only=True)),
         request.publisher_q("publisher"),
