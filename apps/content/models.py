@@ -491,11 +491,14 @@ class Asset(DeleteFilesOnDeleteMixin, BaseModel):
         skipping versions an admin removed (a published version can't be removed).
         """
         if self.category not in PUBLISHED_VERSION_CATEGORIES:
+            # A recitation's numbered versions (snapshots of a quality) are not files to
+            # download: consumers get the live JSON export row, as before versions existed.
             return (
                 self.versions.filter(
                     state=VersionStateChoice.PUBLISHED,
                     asset_language__language=language or self.language,
                     removed_at__isnull=True,
+                    recitation_quality__isnull=True,
                 )
                 .order_by("-created_at")
                 .first()
@@ -776,8 +779,26 @@ class AssetVersion(DeleteFilesOnDeleteMixin, BaseModel):
         ),
     )
 
+    recitation_quality = models.ForeignKey(
+        "content.RecitationQuality",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="versions",
+        help_text=(
+            "Recitations: the quality this numbered version is a snapshot of (its tracks are "
+            "RecitationVersionTrack rows). Empty on every other version, including a recitation's "
+            "live JSON export row, which is named after the quality slug."
+        ),
+    )
+
     class Meta:
         constraints = [
+            models.UniqueConstraint(
+                fields=["recitation_quality", "name"],
+                condition=models.Q(recitation_quality__isnull=False),
+                name="unique_recitation_version_name_per_quality",
+            ),
             # At most one in-flight draft per (asset, language) (shared, get-or-create).
             models.UniqueConstraint(
                 fields=["asset", "asset_language"],
@@ -1899,6 +1920,67 @@ class RecitationTimingSource(BaseModel):
 
     def __str__(self) -> str:
         return f"RecitationTimingSource(track={self.track_id}, made_by={self.made_by}, method={self.method})"
+
+
+class RecitationTimingSnapshot(BaseModel):
+    """The timings of one surah track, frozen for recitation versions.
+
+    Content-addressed: ``fingerprint`` is the sha256 of the canonical ``data`` JSON, so a
+    surah whose timings did not change between versions is stored once. ``data`` holds
+    ``ayahs`` / ``words`` / ``sentences`` (lists of rows) and ``source`` (the Marqoom timing
+    metadata, or null). Review state is editorial and not part of it.
+    """
+
+    fingerprint = models.CharField(max_length=64, unique=True, help_text="sha256 of the canonical timing JSON")
+    data = models.JSONField(help_text="Frozen ayah, word and sentence timings plus the timing source")
+    ayah_count = models.PositiveIntegerField(default=0)
+    word_count = models.PositiveIntegerField(default=0)
+    sentence_count = models.PositiveIntegerField(default=0)
+
+    def __str__(self) -> str:
+        return f"RecitationTimingSnapshot({self.fingerprint[:12]})"
+
+
+class RecitationVersionTrack(BaseModel):
+    """One surah of a recitation version: its audio file and timings as they were published.
+
+    ``audio_name`` is a storage name. Until the freeze task runs it is the live track's key
+    (``audio_frozen`` false); after, it is the content-addressed copy
+    ``.../versions/{sha256}.mp3`` that no upload or delete ever overwrites. ``source_*`` is the
+    fingerprint of the live file the audio was taken from, which tells whether a live track
+    still has the same audio without reading it.
+    """
+
+    version = models.ForeignKey(AssetVersion, on_delete=models.CASCADE, related_name="recitation_tracks")
+    surah_number = models.PositiveSmallIntegerField(validators=[MinValueValidator(1), MaxValueValidator(114)])
+    audio_name = models.CharField(max_length=512, help_text="Storage name of the audio file")
+    audio_frozen = models.BooleanField(
+        default=False, help_text="True once the audio is a content-addressed copy, not the live file"
+    )
+    audio_sha256 = models.CharField(max_length=64, blank=True, default="", help_text="Set when frozen")
+    size_bytes = models.PositiveBigIntegerField(default=0)
+    duration_ms = models.PositiveIntegerField(default=0)
+    original_filename = models.CharField(max_length=512, blank=True, default="")
+    source_name = models.CharField(max_length=512, help_text="Live storage name the audio was taken from")
+    source_size = models.PositiveBigIntegerField(default=0)
+    source_uploaded_at = models.DateTimeField(null=True, blank=True)
+    timings = models.ForeignKey(
+        RecitationTimingSnapshot,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="version_tracks",
+        help_text="Frozen timings; empty when the surah had none",
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["version", "surah_number"], name="unique_surah_per_recitation_version")
+        ]
+        indexes = [models.Index(fields=["audio_name"]), models.Index(fields=["source_name"])]
+
+    def __str__(self) -> str:
+        return f"RecitationVersionTrack(version={self.version_id}, surah={self.surah_number})"
 
 
 class ContentIssueReport(BaseModel):
