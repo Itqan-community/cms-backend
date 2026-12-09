@@ -19,7 +19,10 @@ from apps.content.models import (
     CategoryChoice,
 )
 from apps.core.ninja_utils.errors import ItqanError
+from apps.package_manager.models import Shelf
 from apps.package_manager.repositories.package_registry import PackageRegistryRepository
+from apps.package_manager.repositories.shelf import ShelfRepository
+from apps.package_manager.services.shelf import shelf_address, shelf_not_found, shelf_suspended, split_shelf_address
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import AnonymousUser
@@ -294,6 +297,8 @@ class PackageRequest:
     # The manifest's range when ``version`` is a lockfile pin; only used to
     # report the newest version the range allows.
     constraint: str | None = None
+    # ``<owner>/<shelf>`` for a community package; None for an official one.
+    shelf: str | None = None
 
 
 class CatalogAccess(StrEnum):
@@ -408,6 +413,54 @@ class PackageRegistryService:
         """`find_asset` for many slugs in one query. A missing slug has no key: the caller
         raises `asset_not_found(slug)` when it reaches it, keeping its own error order."""
         return self.repo.get_assets_by_slugs(slugs)
+
+    def find_shelf(self, address: str) -> Shelf:
+        """The shelf at ``<owner>/<shelf>``. Raises 404 ``shelf_not_found`` when there is
+        none and 410 ``shelf_suspended`` when Itqan took it down."""
+        parts = split_shelf_address(address)
+        shelf = ShelfRepository().get_by_address(*parts) if parts else None
+        if shelf is None:
+            raise shelf_not_found(address)
+        if shelf.is_suspended:
+            raise shelf_suspended(shelf)
+        return shelf
+
+    def list_shelves(self) -> QuerySet[Shelf]:
+        """Shelves consumers can install from (not suspended), with their package counts."""
+        return ShelfRepository().list_public()
+
+    def package_not_found(self, slug: str, shelf: str | None) -> ItqanError:
+        """The error for a slug with no installable asset: a missing or suspended shelf
+        explains it better than the slug."""
+        if shelf is None:
+            return asset_not_found(slug)
+        self.find_shelf(shelf)  # raises for a missing or suspended shelf
+        return ItqanError(
+            error_name="asset_not_found",
+            message=_("The shelf {shelf} has no package {slug}.").format(shelf=shelf, slug=slug),
+            status_code=404,
+        )
+
+    @staticmethod
+    def ensure_on_shelf(asset: Asset, shelf: str | None) -> None:
+        """Official packages install by their bare slug and community ones only through
+        their shelf (``<owner>/<shelf>/<slug>``), so a community package can never pass
+        for an official one. Raises 404 ``asset_not_found`` when the request names the
+        package from the wrong place."""
+        actual = shelf_address(asset)
+        if actual == shelf:
+            return
+        if actual is None:
+            message = _("The shelf {shelf} has no package {slug}.").format(shelf=shelf, slug=asset.slug)
+        elif shelf is None:
+            message = _("{slug} is a community package; install it as {shelf}/{slug}.").format(
+                slug=asset.slug, shelf=actual
+            )
+        else:
+            message = _("{slug} is on the shelf {actual}, not {shelf}.").format(
+                slug=asset.slug, actual=actual, shelf=shelf
+            )
+        raise ItqanError(error_name="asset_not_found", message=message, status_code=404)
 
     def resolve_single(
         self,
@@ -605,9 +658,10 @@ class PackageRegistryService:
         category: str | None = None,
         tag: str | None = None,
         user: User | AnonymousUser | None = None,
+        shelf: Shelf | None = None,
     ) -> QuerySet[Asset]:
         """Installable assets, annotated with ``user``'s access to each (see
-        :meth:`catalog_access`)."""
+        :meth:`catalog_access`): the official ones, or ``shelf``'s."""
         return self.repo.prefetch_catalog_renditions(
             self.repo.list_installable_assets(
                 open_access=open_access,
@@ -615,6 +669,7 @@ class PackageRegistryService:
                 tag=tag,
                 exclude_categories=NON_INSTALLABLE_CATEGORIES,
                 user=user,
+                shelf=shelf,
             )
         )
 

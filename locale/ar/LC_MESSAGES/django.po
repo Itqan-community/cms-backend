@@ -1275,6 +1275,18 @@ msgid "{version} is not a valid version."
 msgstr "{version} ليس رقم إصدار صالحًا."
 
 #, python-brace-format
+msgid "The shelf {shelf} has no package {slug}."
+msgstr "لا توجد حزمة {slug} على الرف {shelf}."
+
+#, python-brace-format
+msgid "{slug} is a community package; install it as {shelf}/{slug}."
+msgstr "‏{slug} حزمة مجتمعية؛ ثبّتها باسم {shelf}/{slug}."
+
+#, python-brace-format
+msgid "{slug} is on the shelf {actual}, not {shelf}."
+msgstr "‏{slug} على الرف {actual} وليس على {shelf}."
+
+#, python-brace-format
 msgid "Language {language} is not available for asset {slug}."
 msgstr "اللغة {language} غير متاحة للمورد {slug}."
 
