@@ -37,6 +37,7 @@ from apps.content.repositories.asset_content import AssetContentRepository
 from apps.content.repositories.asset_review import AssetReviewRepository
 from apps.content.services.asset_templates import unit_spec_for
 from apps.content.timing_level import has_ayah_timings_exists
+from apps.package_manager.models import Shelf
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import AnonymousUser
@@ -57,7 +58,7 @@ class PackageRegistryRepository:
 
     def get_asset_by_slug(self, slug: str) -> Asset | None:
         return (
-            Asset.objects.select_related("publisher")
+            Asset.objects.select_related("publisher", "shelf")
             .filter(
                 slug=slug,
                 status=StatusChoice.READY,
@@ -70,7 +71,7 @@ class PackageRegistryRepository:
         """`get_asset_by_slug` for many slugs in one query; a missing slug has no key."""
         found: dict[str, Asset] = {}
         for asset in (
-            Asset.objects.select_related("publisher")
+            Asset.objects.select_related("publisher", "shelf")
             .filter(slug__in=set(slugs), status=StatusChoice.READY, in_cli=True)
             .order_by("id")
         ):
@@ -85,12 +86,16 @@ class PackageRegistryRepository:
         tag: str | None = None,
         exclude_categories: Collection[str] = (),
         user: User | AnonymousUser | None = None,
+        shelf: Shelf | None = None,
     ) -> QuerySet[Asset]:
         """READY, unrestricted, consumer-visible assets with at least one
         installable version in a READY language rendition, ordered by slug.
         Reviewed categories need a language with a published version
         (``consumer_visible_q``); which of its versions install is decided by the
         service.
+
+        Without ``shelf`` only official packages (on no shelf) are listed; with it,
+        only that shelf's packages.
 
         Each asset is annotated for ``user`` with ``caller_has_grant`` (an active
         access grant) and ``caller_request_status`` (their latest access request's
@@ -103,13 +108,14 @@ class PackageRegistryRepository:
         ).filter(_has_content_q())
         # `columns`: the catalog describes each language's file layout (`structure`).
         qs = (
-            Asset.objects.select_related("publisher")
+            Asset.objects.select_related("publisher", "shelf")
             .prefetch_related("columns", "tags")
             .filter(
                 Exists(installable_version),
                 consumer_visible_q(),
                 status=StatusChoice.READY,
                 in_cli=True,
+                shelf=shelf,
             )
         )
         if open_access is not None:

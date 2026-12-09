@@ -108,6 +108,7 @@ class PackageCatalogApiTests(BaseTestCase):
                 "formats": ["csv", "json", "sqlite"],
                 "timing_level": None,
                 "qualities": None,
+                "shelf": None,
             },
             body["results"][0],
         )

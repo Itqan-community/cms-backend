@@ -35,8 +35,8 @@ from apps.package_manager.services.package_registry import (
     PackageRegistryService,
     PackageRequest,
     ResolvedPackage,
-    asset_not_found,
 )
+from apps.package_manager.services.shelf import shelf_address
 from apps.usage_tracking.services.install_events import record_installs
 
 router = ItqanRouter(tags=[NinjaTag.PACKAGES])
@@ -102,6 +102,11 @@ class PackageVersionOut(Schema):
         description="The file format `download_url` serves, as requested (`json`, `sqlite`, …); "
         "null for the file as the publisher's version stores it.",
     )
+    shelf: str | None = Field(
+        None,
+        description="`<owner>/<shelf>` for a community package, published on a shelf without Itqan review; "
+        "null for an official package. Clients should label community packages as unverified.",
+    )
 
 
 class PackageLanguageOut(Schema):
@@ -141,6 +146,11 @@ class PackageCatalogOut(Schema):
         "Per-file audio fields (bitrate_kbps, sha256, sample_rate_hz, channels) are on the recitation tracks "
         "endpoint. Null for other categories.",
     )
+    shelf: str | None = Field(
+        None,
+        description="`<owner>/<shelf>` for a community package, published on a shelf without Itqan review; "
+        "null for an official package. Clients should label community packages as unverified.",
+    )
 
     @staticmethod
     def resolve_qualities(obj: Asset) -> list[dict] | None:
@@ -151,6 +161,10 @@ class PackageCatalogOut(Schema):
     @staticmethod
     def resolve_formats(obj: Asset) -> list[str]:
         return available_formats(obj)
+
+    @staticmethod
+    def resolve_shelf(obj: Asset) -> str | None:
+        return shelf_address(obj)
 
     @staticmethod
     def resolve_timing_level(obj: Asset) -> TimingLevel | None:
@@ -204,6 +218,11 @@ class PackageRequestIn(Schema):
         description="File format to download, one of the catalog's `formats`; defaults to the stored file "
         "(CSV for translations and tafsirs).",
     )
+    shelf: str | None = Field(
+        None,
+        description="`<owner>/<shelf>` to install a community package from its shelf. Without it only "
+        "official packages resolve.",
+    )
 
 
 class PackageManifestEntryIn(Schema):
@@ -225,6 +244,7 @@ class PackageManifestEntryIn(Schema):
                     language=entry.language,
                     constraint=entry.constraint,
                     format=entry.format,
+                    shelf=entry.shelf,
                 )
         return requests
 
@@ -286,10 +306,18 @@ def _resolve_package_to_schema(request: Request, result: ResolvedPackage, export
         latest_in_range=result.latest_in_range,
         structure=_structure(result.asset_version, result.asset),
         format=result.format,
+        shelf=shelf_address(result.asset),
     )
 
 
-@router.get("packages/", response=list[PackageCatalogOut])
+@router.get(
+    "packages/",
+    response={
+        200: list[PackageCatalogOut],
+        404: NinjaErrorResponse[Literal["shelf_not_found"]],
+        410: NinjaErrorResponse[Literal["shelf_suspended"]],
+    },
+)
 @paginate
 @searching(search_fields=["name", "slug", "description", "publisher__name", "tags__slug", "tags__name"])
 def list_packages(
@@ -299,16 +327,25 @@ def list_packages(
     ),
     category: CategoryFilter | None = Query(None, description="Only assets of this category."),
     tag: str | None = Query(None, description="Only text assets with this tag, such as `tafsir`."),
+    shelf: str | None = Query(
+        None, description="`<owner>/<shelf>`: list that shelf's community packages instead of the official ones."
+    ),
 ):
     """Installable assets and their language renditions.
 
     Lists READY assets that have at least one version the registry can resolve,
     each with its available languages (source first) and their newest version.
     Recitations are not served by the package manager and never appear.
-    `quran-pm init` and `quran-pm browse` use it.
+    Without `shelf` only official packages are listed; community packages are
+    listed per shelf. `quran-pm init` and `quran-pm browse` use it.
     """
-    return PackageRegistryService().list_installable_assets(
-        open_access=open_access, category=category, tag=tag, user=request.user
+    service = PackageRegistryService()
+    return service.list_installable_assets(
+        open_access=open_access,
+        category=category,
+        tag=tag,
+        user=request.user,
+        shelf=service.find_shelf(shelf) if shelf else None,
     )
 
 
@@ -409,9 +446,10 @@ def request_package_access(request: Request, slug: str, data: PackageAccessReque
         401: NinjaErrorResponse[Literal["authentication_required"]],
         403: NinjaErrorResponse[Literal["access_denied"]],
         404: NinjaErrorResponse[Literal["asset_not_found"]]
+        | NinjaErrorResponse[Literal["shelf_not_found"]]
         | NinjaErrorResponse[Literal["language_not_found"]]
         | NinjaErrorResponse[Literal["version_not_found"]],
-        410: NinjaErrorResponse[Literal["version_removed"]],
+        410: NinjaErrorResponse[Literal["version_removed"]] | NinjaErrorResponse[Literal["shelf_suspended"]],
         400: NinjaErrorResponse[Literal["validation_error"]]
         | NinjaErrorResponse[Literal["invalid_version_constraint"]]
         | NinjaErrorResponse[Literal["no_eligible_package_versions"]]
@@ -432,11 +470,12 @@ def resolve_package_manifest(request: Request, body: PackageManifestEntryIn):
     pre_fetched_assets: dict[str, Asset] = {}
     user = getattr(request, "user", None)
     for package_request in package_requests.values():
-        if package_request.slug in pre_fetched_assets:
-            continue
         asset = found.get(package_request.slug)
         if asset is None:
-            raise asset_not_found(package_request.slug)
+            raise service.package_not_found(package_request.slug, package_request.shelf)
+        service.ensure_on_shelf(asset, package_request.shelf)
+        if package_request.slug in pre_fetched_assets:
+            continue
         enforce_asset_access_on_public_api(user, asset)
         pre_fetched_assets[package_request.slug] = asset
 
@@ -454,9 +493,10 @@ def resolve_package_manifest(request: Request, body: PackageManifestEntryIn):
         401: NinjaErrorResponse[Literal["authentication_required"]],
         403: NinjaErrorResponse[Literal["access_denied"]],
         404: NinjaErrorResponse[Literal["asset_not_found"]]
+        | NinjaErrorResponse[Literal["shelf_not_found"]]
         | NinjaErrorResponse[Literal["language_not_found"]]
         | NinjaErrorResponse[Literal["version_not_found"]],
-        410: NinjaErrorResponse[Literal["version_removed"]],
+        410: NinjaErrorResponse[Literal["version_removed"]] | NinjaErrorResponse[Literal["shelf_suspended"]],
         400: NinjaErrorResponse[Literal["validation_error"]]
         | NinjaErrorResponse[Literal["invalid_version_constraint"]]
         | NinjaErrorResponse[Literal["no_eligible_package_versions"]]
@@ -474,10 +514,14 @@ def resolve_package_single(
     format: str | None = Query(
         None, description="File format, one of the catalog's `formats`; defaults to the stored file."
     ),
+    shelf: str | None = Query(None, description="`<owner>/<shelf>` of a community package."),
 ):
     service = PackageRegistryService()
 
-    asset = service.find_asset(slug)
+    asset = service.find_assets([slug]).get(slug)
+    if asset is None:
+        raise service.package_not_found(slug, shelf)
+    service.ensure_on_shelf(asset, shelf)
     enforce_asset_access_on_public_api(getattr(request, "user", None), asset)
     result = service.resolve_single(slug, version, language=language, asset=asset, format=format)
     record_installs(request, [result])
@@ -536,6 +580,7 @@ class PackageChangelogRequestIn(Schema):
         None, description="The installed version. Omit for a new entry: only `to_version` is listed."
     )
     to_version: str = Field(..., description="The version the update installs.")
+    shelf: str | None = Field(None, description="`<owner>/<shelf>` of a community package.")
 
 
 class PackageChangelogIn(Schema):
@@ -592,7 +637,10 @@ def _changelog_to_schema(name: str, changelog: PackageChangelog) -> PackageChang
         200: PackageChangelogOut,
         401: NinjaErrorResponse[Literal["authentication_required"]],
         403: NinjaErrorResponse[Literal["access_denied"]],
-        404: NinjaErrorResponse[Literal["asset_not_found"]] | NinjaErrorResponse[Literal["language_not_found"]],
+        404: NinjaErrorResponse[Literal["asset_not_found"]]
+        | NinjaErrorResponse[Literal["shelf_not_found"]]
+        | NinjaErrorResponse[Literal["language_not_found"]],
+        410: NinjaErrorResponse[Literal["shelf_suspended"]],
         400: NinjaErrorResponse[Literal["validation_error"]]
         | NinjaErrorResponse[Literal["invalid_version"]]
         | NinjaErrorResponse[Literal["category_not_installable"]],
@@ -609,7 +657,8 @@ def package_changelog(request: Request, body: PackageChangelogIn):
     for entry in body.entries:
         asset = found.get(entry.slug)
         if asset is None:
-            raise asset_not_found(entry.slug)
+            raise service.package_not_found(entry.slug, entry.shelf)
+        service.ensure_on_shelf(asset, entry.shelf)
         if entry.slug not in checked:
             enforce_asset_access_on_public_api(user, asset)
             checked.add(entry.slug)
