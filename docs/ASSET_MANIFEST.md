@@ -116,6 +116,7 @@ assets:
 | `schema_version` | integer | yes | Must be `1`. Identifies the manifest format. |
 | `assets_dir` | string | no | Folder the installer writes into, **relative to the manifest's folder**. Defaults to `assets`. Must not be absolute or climb out of the project with `..`. The CLI's `--assets-dir` flag overrides it for one run. It does not affect resolution or the lockfile. |
 | `assets` | mapping | yes | Entry name → entry. May be empty: `assets: {}`, or `assets:` followed only by comments (as a freshly generated file has). |
+| `shelves` | list of strings | no | The shelves (`<owner>/<shelf>`) `quran-pm shelf add` subscribed to; see [Shelves](#shelves). It doesn't affect resolution or the lockfile. |
 
 Each entry under `assets`:
 
@@ -125,9 +126,39 @@ Each entry under `assets`:
 | `asset` | string | no | The asset's CMS slug. Defaults to the entry's key. Non-empty string if present. |
 | `language` | string | no | The language rendition to install, as a language code (`ar`, `en`, `az`, …). Defaults to the asset's **source language**. Non-empty string if present. |
 | `format` | string | no | The file format to install, one of the asset's `formats` in the catalog (`csv`, `json`, `sqlite` for translations and tafsirs). Defaults to the file as stored (CSV for translations and tafsirs). Non-empty string if present. See "Formats" below. |
+| `shelf` | string | no | `<owner>/<shelf>` of a **community package**. Without it the entry names an official package. See [Shelves](#shelves). |
 | `package` | string | no | **Reserved.** Non-empty string if present. Inert in V1. |
 
 No other keys are accepted anywhere in the file.
+
+### Shelves
+
+A shelf is a publisher's own source of packages, like a Homebrew tap or an apt PPA: the
+publisher puts its assets on it in the portal and releases them without Itqan review. Its
+packages are **community packages**, and every client labels them as unverified.
+
+```yaml
+schema_version: 1
+shelves:
+  - "tafsir-center/tafsirs"
+assets:
+  tafsir-muyassar:          # official: installed by its bare slug
+    version: "^2.0.0"
+  tafsir-notes:             # community: from the shelf tafsir-center/tafsirs
+    shelf: "tafsir-center/tafsirs"
+    version: "^1.0.0"
+```
+
+- An entry without `shelf` only ever resolves to an official package, so a community package
+  can't pass for an official one; one with `shelf` resolves only to a package on that shelf.
+  Naming a package from the wrong place fails with `asset_not_found`, and the message says
+  where it lives. A missing shelf fails with `shelf_not_found`, and a shelf Itqan took down
+  with `shelf_suspended` (410, with the reason).
+- `quran-pm add <owner>/<shelf>/<slug>` writes such an entry and adds the shelf to `shelves`.
+  A bare `quran-pm add <slug>` looks for an official package first and only then on the
+  manifest's shelves, so official packages win on name clashes.
+- Manifests without shelves are unchanged. A manifest or lockfile that uses them needs a
+  quran-pm release that knows them; older releases reject the unknown keys.
 
 ### Asset identity
 
@@ -557,12 +588,13 @@ because its UTF-8 bytes are all above the ASCII range.
 | `manifest_schema_version` | integer | The manifest schema this lockfile was generated against. Must be `1`. |
 | `assets` | mapping | Entry name → entry, keyed exactly like the manifest. May be empty (`assets: {}`). |
 
-Each entry has two required fields and three optional ones:
+Each entry has two required fields and four optional ones:
 
 | Field | Type | Meaning |
 |---|---|---|
 | `asset` | string | Present only when the manifest entry sets `asset` to something other than its key; copied verbatim. |
 | `language` | string | Present only when the manifest entry sets `language`; copied verbatim. An entry that follows the source language records no `language`. |
+| `shelf` | string | Present only when the manifest entry sets `shelf`; copied verbatim. Written after `language`, before `format`. A different `shelf` than the manifest's makes the lockfile `STALE`. |
 | `format` | string | Present only when the manifest entry sets `format`; copied verbatim. An entry that installs the stored file records no `format`, so lockfiles written before formats existed stay valid and `FRESH`. |
 | `constraint` | string | The manifest's `version` value copied **verbatim** — `~1.2` stays `~1.2`. |
 | `version` | string | The resolved version, recorded in **canonical three-component** form and **never carrying build metadata** — a version published as `3.0` is recorded as `3.0.0`. Two-component values and any `+build` suffix make the lockfile `INVALID`, mirroring the eligibility rule in §4. |
@@ -599,7 +631,7 @@ for. So the serialization is fixed:
 | Trailing whitespace | none |
 | Top-level key order | `lockfile_version`, `manifest_schema_version`, `assets` |
 | Asset order | ascending by the entry name's UTF-8 **byte** sequence |
-| Entry field order | `asset`, `language` (each only when present), `constraint`, `version` |
+| Entry field order | `asset`, `language`, `shelf`, `format` (each only when present), `constraint`, `version` |
 | Collection style | block mappings; `{}` only for an empty `assets` |
 | Blank lines | exactly one after `manifest_schema_version`; none between asset entries |
 | Quoting | asset keys and all string values use the canonical double-quoted escaping policy below; the four fixed schema keys plain |
@@ -651,7 +683,7 @@ A lockfile becomes `STALE` when:
 | Schema Version Mismatch | `manifest_schema_version` ≠ the manifest's `schema_version` |
 | Asset Key-Set Mismatch | an entry was added to or removed from the manifest |
 | Constraint Mismatch | some `constraint` no longer matches the manifest's `version` **text** |
-| Target Mismatch | some entry's `asset`, `language` or `format` no longer matches the manifest's |
+| Target Mismatch | some entry's `asset`, `language`, `shelf` or `format` no longer matches the manifest's |
 | Constraint Not Satisfied | a locked `version` no longer satisfies its recorded constraint, or violates prerelease isolation |
 
 ### What does and does not make a lockfile stale
