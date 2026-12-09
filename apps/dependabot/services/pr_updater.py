@@ -448,12 +448,14 @@ def _find_entry_name(manifest: ParsedManifest, slug: str, asset_version: AssetVe
     """The manifest entry that installs ``asset_version``'s asset and language.
 
     An entry installs the asset named by its ``asset`` field (default: its key)
-    in its declared ``language``; an entry without a language follows the
-    asset's source language.
+    in its declared ``language``, from its ``shelf`` (None: official packages);
+    an entry without a language follows the asset's source language.
     """
     rendition = asset_version.asset_language
+    # A community package is pinned through its shelf (`<owner>/<shelf>`), an official one without.
+    shelf = asset_version.asset.shelf.address if asset_version.asset.shelf_id else None
     for name, entry in manifest.assets.items():
-        if (entry.asset or name) != slug:
+        if (entry.asset or name) != slug or entry.shelf != shelf:
             continue
         if entry.language == rendition.language or (entry.language is None and rendition.is_source):
             return name
