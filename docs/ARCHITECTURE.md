@@ -910,6 +910,9 @@ erDiagram
     Asset ||--o{ RecitationSurahTrack : "owns (denormalized)"
     RecitationSurahTrack ||--o{ RecitationAyahTiming : "has timings"
     RecitationSurahTrack ||--o| RecitationTimingSource : "timings came from"
+    RecitationQuality ||--o{ AssetVersion : "numbered versions"
+    AssetVersion ||--o{ RecitationVersionTrack : "freezes surahs"
+    RecitationVersionTrack }o--o| RecitationTimingSnapshot : "timings (deduplicated)"
     Asset }o--|| Reciter : "performed by"
     Asset }o--|| Riwayah : "follows"
 
@@ -1122,6 +1125,41 @@ single page.
   check rejects any track whose `quality.asset_id` disagrees with its `asset_id`.
 
 **API surface.** No new top-level resources were added.
+
+### Recitation versions (B40)
+
+Each quality has numbered versions (`1.0`, `1.1`, `2.0`, …; `bump` minor/major as for
+mushafs and fonts). A version is an `AssetVersion` with `recitation_quality` set: a frozen
+snapshot of every surah's audio and its ayah, word and sentence timings plus the timing
+source. Design: `docs/superpowers/specs/2026-12-09-recitation-versioning-design.md`.
+
+- **Live stays live.** Uploads, deletes, timing uploads, editor saves and review keep
+  changing the live tracks, which every surface serves when no version is named. The
+  portal shows the unversioned changes (surahs added / removed / audio / timings, compared
+  by a database-side fingerprint) and "Publish version" freezes them. Review state is not
+  part of a version.
+- **`RecitationVersionTrack`** (one per surah per version): `audio_name`, `audio_frozen`,
+  `audio_sha256`, size, duration, original filename, the fingerprint of the live file it was
+  taken from (`source_name`, `source_size`, `source_uploaded_at`) and `timings` →
+  **`RecitationTimingSnapshot`** (content-addressed by `fingerprint`, so unchanged timings are
+  stored once across versions and qualities).
+- **Storage.** After a publish, `freeze_recitation_version_audio_task` copies (R2
+  `CopyObject`) each not-yet-frozen file to `uploads/assets/{asset}/recitations/versions/{sha256}.mp3`,
+  stored once per sha256; unchanged surahs reuse the previous version's file. Live keys never
+  change. `delete_recitation_track_files_task` freezes version audio before deleting a live
+  file; `manage.py freeze_recitation_versions` freezes everything left (run once after deploying B40,
+  whose data migration made every quality with tracks version `1.0` pointing at the live files).
+- **Restore** copies a version back onto the live tracks (audio, timings, surahs added or
+  removed; approvals kept where an ayah's times are unchanged) and publishes the result as a
+  new version. **Delete** is allowed for the newest version only; unused frozen files and
+  snapshots are removed.
+- The per-quality JSON export rows (`AssetVersion` named after the quality slug,
+  `recitation_quality` empty) are unchanged; `Asset.get_published_version` ignores numbered
+  recitation versions, so gallery downloads still get the live export.
+- **APIs.** Portal: `recitations/{slug}/qualities/{quality}/versions/` (list, `pending/`,
+  publish, `{id}/changes/`, edit, delete, `{id}/restore/`). Public:
+  `GET /recitations/{id}/?version=` and `GET /recitations/{id}/versions/`. Recitations are not
+  in the quran-pm package registry yet, so CLI pinning is a follow-up.
 
 - Every recitation **track** endpoint accepts an optional `?quality=` filter, resolved by
   `find_quality_by_token`: the value may be a quality's slug **or** its name (matched
