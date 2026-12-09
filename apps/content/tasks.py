@@ -463,12 +463,19 @@ def delete_recitation_track_files_task(file_names: list[str]) -> None:
     from django.core.files.storage import default_storage
 
     from apps.content.repositories.recitation_track import RecitationTrackRepository
+    from apps.content.repositories.recitation_version import RecitationVersionRepository
     from apps.content.repositories.storage_key_locks import lock_storage_keys
+    from apps.content.services.recitation_version import freeze_audio_names
 
     repo = RecitationTrackRepository()
     kept = failed = 0
     for start in range(0, len(file_names), _FILE_CLEANUP_CHUNK):
         chunk = file_names[start : start + _FILE_CLEANUP_CHUNK]
+        # A recitation version may still point at a live file it has not copied yet (B40):
+        # copy it to the version's own name before the live one is deleted.
+        unfrozen = RecitationVersionRepository().unfrozen_names_among(chunk)
+        if unfrozen:
+            freeze_audio_names(unfrozen)
         with transaction.atomic():
             lock_storage_keys(chunk)
             in_use = repo.get_file_names_in_use(chunk)
@@ -484,4 +491,33 @@ def delete_recitation_track_files_task(file_names: list[str]) -> None:
     logger.info(
         f"Task completed [task=delete_recitation_track_files_task, files={len(file_names)}, "
         f"kept_in_use={kept}, failed={failed}]"
+    )
+
+
+@shared_task(soft_time_limit=3000, time_limit=3300, ignore_result=True)
+def freeze_recitation_version_audio_task(version_id: int | None = None) -> int:
+    """Copy the audio of a recitation version (every unfrozen one when ``version_id`` is None)
+    to content-addressed names, so later uploads and deletes can't change it (B40)."""
+    from apps.content.repositories.recitation_version import RecitationVersionRepository
+    from apps.content.services.recitation_version import freeze_audio_names
+
+    names = RecitationVersionRepository().unfrozen_audio_names(version_id)
+    logger.info(
+        f"Task started [task=freeze_recitation_version_audio_task, version_id={version_id}, files={len(names)}]"
+    )
+    frozen = freeze_audio_names(names)
+    logger.info(
+        f"Task completed [task=freeze_recitation_version_audio_task, version_id={version_id}, entries={frozen}]"
+    )
+    return frozen
+
+
+@shared_task(soft_time_limit=1500, time_limit=1560, ignore_result=True)
+def delete_unused_recitation_version_files_task(file_names: list[str]) -> None:
+    """Remove frozen recitation version audio that no version uses any more (B40)."""
+    from apps.content.services.recitation_version import delete_unused_version_files
+
+    deleted = delete_unused_version_files(file_names)
+    logger.info(
+        f"Task completed [task=delete_unused_recitation_version_files_task, files={len(file_names)}, deleted={deleted}]"
     )
