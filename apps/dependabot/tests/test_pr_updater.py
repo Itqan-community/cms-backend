@@ -83,6 +83,8 @@ def _make_asset_and_version(
     asset.slug = slug
     asset.name = "Quran Uthmani Hafs"
     asset.category = CategoryChoice.MUSHAF
+    asset.shelf_id = None  # an official package
+    asset.shelf = None
 
     asset_language = MagicMock(spec=AssetLanguage)
     asset_language.language = language
