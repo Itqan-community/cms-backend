@@ -1328,7 +1328,10 @@ a deleted surah generates the copies again. `POST /portal/recitation-tracks/gene
 re-queues tracks (retry after a failure, or add copies later); jobs already pending or running
 are skipped. `python manage.py generate_lower_qualities` backfills: by default the never-processed
 tracks of recitations whose default is on; `--asset`, `--track`, `--bitrates 64,32`, `--all`,
-`--dry-run`.
+`--dry-run`. From the portal, `POST /portal/recitations/{slug}/qualities/{quality_slug}/generate-lower-qualities/`
+queues every uploaded track of one quality for the bitrates it has no copy of yet, skipping
+known upscales and jobs already pending or running (so a second call queues nothing new);
+`dry_run: true` returns the counts for the confirmation dialog.
 
 
 ---

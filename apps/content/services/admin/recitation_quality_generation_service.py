@@ -34,6 +34,7 @@ from django.utils.translation import get_language, gettext_lazy as _
 from apps.content.models import Asset, RecitationQuality, RecitationSurahTrack
 from apps.content.repositories.recitation_generated_track import RecitationGeneratedTrackRepository, TimingsCopy
 from apps.content.services.admin.recitation_waveform_peaks_service import RecitationWaveformPeaksService
+from apps.content.services.recitation_quality_resolution import refuse_generated_quality
 from apps.core.mixins.constants import QURAN_SURAHS
 from apps.core.ninja_utils.errors import ItqanError
 
@@ -448,6 +449,65 @@ class RecitationQualityGenerationService:
             for track_id in queued_ids:
                 transaction.on_commit(lambda t=track_id: generate_track_qualities_task.delay(t), robust=True)
         return {"queued": len(queued_ids), "skipped_in_progress": skipped}
+
+    def request_for_quality(
+        self, asset_id: int, quality_slug: str, bitrates_kbps: list[int], dry_run: bool = False
+    ) -> dict[str, Any]:
+        """Queue the missing lower-bitrate copies of every uploaded track of one quality.
+
+        Each track gets only the bitrates it has no copy of yet, minus those at or above its
+        own bitrate when that is known (the job skips the rest after probing). Tracks whose job
+        is pending or running are left alone, so running this twice queues nothing new.
+        ``dry_run`` returns the same counts without queuing, for the portal's confirmation.
+        """
+        from apps.content.tasks import generate_track_qualities_task
+
+        bitrates = validate_bitrates(bitrates_kbps)
+        quality = RecitationQuality.objects.filter(asset_id=asset_id, slug=quality_slug).first()
+        if quality is None:
+            raise ItqanError(
+                error_name="quality_not_found",
+                message=_("Quality with slug {slug} not found.").format(slug=quality_slug),
+                status_code=404,
+            )
+        refuse_generated_quality(quality)
+
+        in_progress = {RecitationSurahTrack.GenerationStatus.PENDING, RecitationSurahTrack.GenerationStatus.RUNNING}
+        counts = {"queued": 0, "skipped_in_progress": 0, "skipped_existing": 0, "skipped_upscale": 0}
+        with transaction.atomic():
+            sources = RecitationSurahTrack.objects.filter(quality=quality, generated_from__isnull=True).exclude(
+                audio_file=""
+            )
+            if not dry_run:
+                sources = sources.select_for_update()
+            rows = list(sources.order_by("surah_number").values_list("id", "bitrate_kbps", "generation_status"))
+            existing = set(
+                RecitationSurahTrack.objects.filter(
+                    generated_from__quality=quality, quality__generated_bitrate_kbps__in=bitrates
+                ).values_list("generated_from_id", "quality__generated_bitrate_kbps")
+            )
+            by_bitrates: dict[tuple[int, ...], list[int]] = {}
+            for track_id, track_bitrate, status in rows:
+                if status in in_progress:
+                    counts["skipped_in_progress"] += 1
+                    continue
+                missing = [b for b in bitrates if (track_id, b) not in existing]
+                if not missing:
+                    counts["skipped_existing"] += 1
+                    continue
+                wanted = [b for b in missing if not track_bitrate or b < track_bitrate]
+                if not wanted:
+                    counts["skipped_upscale"] += 1
+                    continue
+                by_bitrates.setdefault(tuple(wanted), []).append(track_id)
+            queued_ids = [track_id for ids in by_bitrates.values() for track_id in ids]
+            counts["queued"] = len(queued_ids)
+            if not dry_run:
+                for wanted, ids in by_bitrates.items():
+                    self.repository.request_generation(ids, list(wanted))
+                for track_id in queued_ids:
+                    transaction.on_commit(lambda t=track_id: generate_track_qualities_task.delay(t), robust=True)
+        return {**counts, "dry_run": dry_run}
 
     def mark_failed(self, track_id: int, error_name: str) -> None:
         """Store the failure as its error code; the portal words it in the reader's language."""
