@@ -10,6 +10,7 @@ from django.utils.translation import gettext as _
 
 from apps.content.models import CategoryChoice, LicenseChoice, Qiraah, Reciter, Riwayah, StatusChoice
 from apps.content.repositories.recitation import RecitationRepository
+from apps.content.repositories.recitation_track import RecitationTrackRepository
 from apps.content.services.asset_access import guard_channel_changes
 from apps.content.services.asset_slug import AssetSlugService
 from apps.content.services.recitation_quality_resolution import find_quality_by_token
@@ -20,7 +21,7 @@ from config.settings.base import CLOUDFLARE_R2_PUBLIC_BASE_URL
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
-    from apps.content.models import Asset, RecitationSurahTrack
+    from apps.content.models import Asset, RecitationQuality, RecitationSurahTrack
 
 
 class RecitationService:
@@ -79,6 +80,44 @@ class RecitationService:
             f"sliced_files={len(file_names)}]"
         )
         return deleted
+
+    def delete_tracks(self, track_ids: list[int], publisher_q: Q | None = None) -> list[RecitationQuality]:
+        """
+        Delete surah tracks (with their timings) in one go; return the qualities they belonged to.
+
+        Every id must name a track inside the caller's publisher scope, or nothing is deleted.
+        After commit, a task removes the files and each affected quality's recitations JSON is
+        rebuilt; the caller clears the public caches of the returned qualities.
+        """
+        from apps.content.tasks import delete_recitation_track_files_task, sync_recitations_json_task
+
+        unique_ids = list(dict.fromkeys(track_ids))
+        track_repo = RecitationTrackRepository()
+        with transaction.atomic():
+            tracks = track_repo.get_recitation_tracks_by_ids(unique_ids, publisher_q=publisher_q, lock=True)
+            if not unique_ids or len(tracks) != len(unique_ids):
+                raise ItqanError(
+                    error_name="track_not_found",
+                    message=_("Some track IDs are invalid or do not exist."),
+                    status_code=400,
+                )
+
+            file_names = track_repo.delete_recitation_tracks(tracks)
+            qualities = list({track.quality_id: track.quality for track in tracks}.values())
+
+            if file_names:
+                transaction.on_commit(lambda: delete_recitation_track_files_task.delay(file_names), robust=True)
+            for quality in qualities:
+                transaction.on_commit(
+                    lambda q=quality: sync_recitations_json_task.delay(asset_id=q.asset_id, quality_id=q.id),
+                    robust=True,
+                )
+
+        logger.info(
+            f"Deleted recitation tracks [tracks={len(tracks)}, qualities={[q.id for q in qualities]}, "
+            f"files={len(file_names)}]"
+        )
+        return qualities
 
     def create_recitation(
         self,
