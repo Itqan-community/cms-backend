@@ -15,6 +15,7 @@ from apps.content.services.asset_access import guard_channel_changes
 from apps.content.services.asset_slug import AssetSlugService
 from apps.content.services.recitation_quality_resolution import find_quality_by_token
 from apps.core.ninja_utils.errors import ItqanError
+from apps.package_manager.services.shelf import guard_shelf_suspension
 from apps.publishers.models import Publisher
 from config.settings.base import CLOUDFLARE_R2_PUBLIC_BASE_URL
 
@@ -221,6 +222,7 @@ class RecitationService:
         asset = self._get_recitation_or_404(recitation_slug, publisher_q=publisher_q)
 
         guard_channel_changes(asset, fields)
+        guard_shelf_suspension(asset, fields)
 
         # Trim input fields if present
         for field in ["name_ar", "name_en", "description_ar", "description_en"]:

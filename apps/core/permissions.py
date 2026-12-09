@@ -94,6 +94,9 @@ class PermissionChoice(TextChoices):
     # Removing a version from the package manager and every consumer surface. Itqan
     # admins only: unlike withdrawing, it breaks lockfiles pinned to the version.
     PORTAL_REMOVE_PACKAGE_VERSION = "portal_remove_package_version", _("Portal - Remove Package Versions")
+    # Shelves: the publisher's own quran-pm package sources (create, rename, delete, and
+    # putting assets on them or taking them off).
+    PORTAL_MANAGE_SHELVES = "portal_manage_shelves", _("Portal - Manage Shelves")
 
     # Content editing: changing an asset's text (the content editor, uploading or
     # restoring a version). Separate from PORTAL_UPDATE_*, which covers metadata only.
@@ -337,5 +340,5 @@ PERMISSION_GROUPS: list[tuple[str, str, list[PermissionChoice]]] = [
         ],
     ),
     ("usage", _("Usage statistics"), [P.PORTAL_READ_USAGE]),
-    ("packages", _("Packages"), [P.PORTAL_REMOVE_PACKAGE_VERSION]),
+    ("packages", _("Packages"), [P.PORTAL_REMOVE_PACKAGE_VERSION, P.PORTAL_MANAGE_SHELVES]),
 ]

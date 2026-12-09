@@ -1134,6 +1134,9 @@ msgstr "لوحة التحكم - نشر المحتوى"
 msgid "Portal - Remove Package Versions"
 msgstr "لوحة التحكم - إزالة إصدارات الحزم"
 
+msgid "Portal - Manage Shelves"
+msgstr "لوحة التحكم - إدارة الرفوف"
+
 msgid "Portal - Edit Content of Tafsirs, Translations and Quranic Sciences"
 msgstr "لوحة التحكم - تحرير محتوى التفاسير والتراجم وعلوم القرآن"
 
@@ -1305,6 +1308,41 @@ msgstr "هذا الإصدار غير مُزال."
 
 msgid "This package version has no downloadable content."
 msgstr "لا يحتوي إصدار الحزمة هذا على محتوى قابل للتنزيل."
+
+#, python-brace-format
+msgid "There is no shelf {shelf}."
+msgstr "لا يوجد رف باسم {shelf}."
+
+#, python-brace-format
+msgid "The shelf {shelf} was taken down by Itqan."
+msgstr "أوقفت إتقان الرف {shelf}."
+
+#, python-brace-format
+msgid "The shelf {shelf} was taken down by Itqan: {reason}"
+msgstr "أوقفت إتقان الرف {shelf}: {reason}"
+
+msgid "This asset's shelf was taken down by Itqan, so it can't be made ready."
+msgstr "أوقفت إتقان رف هذه المادة، فلا يمكن جعلها جاهزة."
+
+msgid "A shelf name may only hold lowercase letters, digits and single hyphens (up to 40)."
+msgstr "لا يحتوي اسم الرف إلا على حروف إنجليزية صغيرة وأرقام وشرطات مفردة (حتى 40 حرفًا)."
+
+#, python-brace-format
+msgid "Another publisher already owns shelves under {owner}; ask Itqan to rename yours."
+msgstr "يملك ناشر آخر رفوفًا باسم {owner}؛ اطلب من إتقان تغيير اسم رفوفك."
+
+#, python-brace-format
+msgid "You already have a shelf called {slug}."
+msgstr "لديك رف باسم {slug} بالفعل."
+
+msgid "Take every asset off the shelf before deleting it."
+msgstr "أزل كل المواد من الرف قبل حذفه."
+
+msgid "An asset can only go on a shelf of its own publisher."
+msgstr "لا توضع المادة إلا على رف من رفوف ناشرها."
+
+msgid "Recitations aren't served by quran-pm, so they can't go on a shelf."
+msgstr "لا يقدّم quran-pm التلاوات، فلا يمكن وضعها على رف."
 
 msgid "Thank you. We will get back to you soon."
 msgstr "شكرًا لك. سنتواصل معك قريبًا."
