@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from django.core.files.base import ContentFile
 from django.core.management import call_command
+from django.utils import translation
 from model_bakery import baker
 
 from apps.content.management.commands import generate_lower_qualities
@@ -33,6 +34,7 @@ from apps.content.services.admin.recitation_quality_generation_service import (
     DEFAULT_GENERATED_BITRATES_KBPS,
     RecitationQualityGenerationService,
     best_envelope_shift,
+    generation_error_message,
     measure_offset_ms,
     probe_audio,
     resolve_generation_bitrates,
@@ -134,6 +136,41 @@ class TestResolveGenerationBitrates(BaseTestCase):
 
         # Assert
         self.assertEqual([], result)
+
+
+class TestGenerationErrorMessage(BaseTestCase):
+    def test_generation_error_message_where_language_english_should_name_the_surah(self):
+        # Arrange
+        error_name = "source_audio_missing"
+
+        # Act
+        with translation.override("en"):
+            message = generation_error_message(error_name, 67)
+
+        # Assert
+        self.assertEqual("The audio file of Al-Mulk is missing from storage, so no copies were made.", message)
+
+    def test_generation_error_message_where_language_arabic_should_use_the_arabic_name(self):
+        # Arrange
+        error_name = "unknown_code"
+
+        # Act
+        with translation.override("ar"):
+            message = generation_error_message(error_name, 67)
+
+        # Assert
+        self.assertIn("الملك", message)
+        self.assertNotIn("67", message)
+
+    def test_generation_error_message_where_no_error_should_return_empty(self):
+        # Arrange
+        error_name = ""
+
+        # Act
+        message = generation_error_message(error_name, 67)
+
+        # Assert
+        self.assertEqual("", message)
 
 
 class TestBestEnvelopeShift(BaseTestCase):
@@ -286,7 +323,7 @@ class TestRecitationQualityGenerationService(BaseTestCase):
         self.assertEqual("transcode_failed", ctx.exception.error_name)
         self.track.refresh_from_db()
         self.assertEqual(RecitationSurahTrack.GenerationStatus.FAILED, self.track.generation_status)
-        self.assertTrue(self.track.generation_error)
+        self.assertEqual("transcode_failed", self.track.generation_error)
         self.assertFalse(RecitationSurahTrack.objects.filter(generated_from=self.track).exists())
 
     def test_generate_for_track_where_run_twice_should_replace_the_copy(self):
@@ -393,6 +430,7 @@ class TestRecitationQualityGenerationService(BaseTestCase):
         self.assertIsNone(result)
         self.track.refresh_from_db()
         self.assertEqual(RecitationSurahTrack.GenerationStatus.FAILED, self.track.generation_status)
+        self.assertEqual("storage_error", self.track.generation_error)
 
 
 class TestGenerateLowerQualitiesCommand(BaseTestCase):
