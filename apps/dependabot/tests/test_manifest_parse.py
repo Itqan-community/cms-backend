@@ -380,3 +380,51 @@ def test_parse_manifest_where_assets_block_only_has_comments_should_be_empty():
 
     # Assert
     assert manifest.assets == {}
+
+
+# --- Shelves (community packages) ---
+
+SHELF_MANIFEST = (
+    'schema_version: 1\nshelves:\n  - "community/tafsirs"\nassets:\n'
+    '  tafsir:\n    version: "^1.0.0"\n    shelf: "community/tafsirs"\n'
+)
+
+
+def test_classify_where_shelf_entry_locked_with_same_shelf_should_be_fresh():
+    # Arrange
+    lockfile = _lockfile('"tafsir":', '  shelf: "community/tafsirs"', '  constraint: "^1.0.0"', '  version: "1.0.0"')
+
+    # Act
+    result = _classify(SHELF_MANIFEST.encode(), lockfile)
+
+    # Assert
+    assert result.state == "FRESH"
+    assert result.manifest.assets["tafsir"].shelf == "community/tafsirs"
+    assert result.lockfile.assets["tafsir"].shelf == "community/tafsirs"
+
+
+def test_classify_where_lockfile_lacks_entry_shelf_should_be_stale():
+    # Arrange
+    lockfile = _lockfile('"tafsir":', '  constraint: "^1.0.0"', '  version: "1.0.0"')
+
+    # Act
+    result = _classify(SHELF_MANIFEST.encode(), lockfile)
+
+    # Assert
+    assert result.state == "STALE"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'schema_version: 1\nshelves: "community/tafsirs"\nassets: {}\n',
+        'schema_version: 1\nshelves:\n  - "no-slash"\nassets: {}\n',
+        'schema_version: 1\nassets:\n  tafsir:\n    version: "^1.0.0"\n    shelf: "a/b/c"\n',
+    ],
+)
+def test_parse_manifest_where_shelf_malformed_should_reject(text):
+    # Arrange (parametrized)
+
+    # Act / Assert
+    with pytest.raises(ManifestDocumentError):
+        parse_manifest_document(text.encode())
