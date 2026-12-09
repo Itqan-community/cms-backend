@@ -16,6 +16,8 @@ from dataclasses import dataclass
 import logging
 import re
 
+from django.db import DatabaseError
+
 from apps.content.models import REVIEWED_CATEGORIES, AssetVersion
 from apps.content.services.asset_columns import version_structure
 from apps.core.ninja_utils.errors import ItqanError
@@ -398,7 +400,8 @@ class PrUpdaterService:
         even before the registry serves it; a registry failure leaves just that one."""
         try:
             versions = self._changelog_provider(asset_version, old, new)
-        except ItqanError:
+        except (ItqanError, DatabaseError):
+            # The notes are informational: a failed history read must not block the bump.
             logger.warning("pr_updater: release notes unavailable [asset_version=%s]", asset_version.pk, exc_info=True)
             versions = []
         notes = [
@@ -411,10 +414,13 @@ class PrUpdaterService:
             for item in versions
             if item.version.pk != asset_version.pk
         ]
+        # The registry knows whether the new version was withdrawn since it was published.
+        target_withdrawn = any(item.withdrawn for item in versions if item.version.pk == asset_version.pk)
         newest = ReleaseNote(
             version=new.to_canonical_string(),
             summary_en=getattr(asset_version, "summary_en", None) or asset_version.summary or "",
             summary_ar=getattr(asset_version, "summary_ar", None) or "",
+            withdrawn=target_withdrawn,
         )
         return [newest, *(note for note in notes if note.version != newest.version)]
 
