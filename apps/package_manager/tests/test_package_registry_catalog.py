@@ -100,6 +100,7 @@ class PackageCatalogApiTests(BaseTestCase):
                     {"language": "ar", "is_source": True, "latest_version": "1.2.0", "structure": text_structure},
                     {"language": "en", "is_source": False, "latest_version": "2.0.0", "structure": text_structure},
                 ],
+                "formats": ["csv", "json", "sqlite"],
                 "timing_level": None,
             },
             body["results"][0],
