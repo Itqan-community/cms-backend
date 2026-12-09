@@ -326,8 +326,8 @@ jobs:
 
             # Recreate the application services on the new image. Caddy keeps proxying;
             # the only interruption is the few seconds the new `web` takes to boot gunicorn.
-            echo "🔄 Recreating application services (web, celery, flower) on new image..."
-            $COMPOSE up -d --no-deps --force-recreate web celery-worker celery-beat flower
+            echo "🔄 Recreating application services (web, celery, transcode worker, flower) on new image..."
+            $COMPOSE up -d --no-deps --force-recreate web celery-worker celery-transcode-worker celery-beat flower
 
             # Wait for the new web container to report healthy (compose healthcheck),
             # rather than a blind sleep.
