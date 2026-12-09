@@ -907,6 +907,8 @@ For recitation-type assets, the system provides specialized tracking:
 erDiagram
     Asset ||--o{ RecitationQuality : "has variants"
     RecitationQuality ||--o{ RecitationSurahTrack : "contains"
+    RecitationQuality ||--o{ RecitationQuality : "generated from"
+    RecitationSurahTrack ||--o{ RecitationSurahTrack : "generated from"
     Asset ||--o{ RecitationSurahTrack : "owns (denormalized)"
     RecitationSurahTrack ||--o{ RecitationAyahTiming : "has timings"
     RecitationSurahTrack ||--o| RecitationTimingSource : "timings came from"
@@ -927,6 +929,7 @@ erDiagram
         string name
         string slug
         bool is_default
+        int generated_bitrate_kbps
     }
 
     RECITATIONSURAHTRACK {
@@ -934,6 +937,10 @@ erDiagram
         file audio_file
         int duration_ms
         file waveform_peaks
+        int bitrate_kbps
+        string sha256
+        int timing_offset_ms
+        string generation_status
     }
 
     RECITATIONAYAHTIMING {
@@ -1289,6 +1296,39 @@ decoding in the browser. `python manage.py compute_waveform_peaks` queues the tr
 have no peaks (`--all` recomputes every track, `--track <id>` one track). A storage read that
 fails is retried three times; a track whose audio file is missing from storage is skipped at
 once and logged as a warning, since retrying cannot bring the file back.
+
+**Generated lower qualities.** A publisher can have the server make lower-bitrate MP3 copies
+of uploaded tracks. `Asset.generate_lower_qualities` / `generated_bitrates_kbps` are the
+recitation's default (portal `PATCH /portal/recitations/{slug}/`); the upload finish call may
+override both per file (`generate_lower_qualities`, `generated_bitrates_kbps`; offered bitrates
+192, 128, 96, 64, 48, 32, else 400 `invalid_bitrate`). The finished track is marked
+`generation_status="pending"` and `generate_track_qualities_task` is queued after commit on the
+`transcode` queue (`CELERY_TASK_ROUTES`), which only the `celery-transcode-worker` service
+consumes, one job at a time (`CELERY_TRANSCODE_CONCURRENCY`, default 1), so transcoding never
+takes the default worker's slots and uploads never wait on it. The job
+(`RecitationQualityGenerationService`) probes the source with ffprobe and stores its Marqoom
+audio fields (`bitrate_kbps`, `sha256`, `sample_rate_hz`, `channels`), then for each bitrate
+below the source's own (never upscaled) encodes a CBR copy with LAME, measures its shift
+against the source (encoder padding: the first 60 s of both are decoded and their per-ms
+loudness envelopes cross-correlated within ±200 ms; 0 when the match is weak) and stores it
+as a track of the generated quality for that bitrate (`RecitationQuality.generated_from` +
+`generated_bitrate_kbps`, created on first use, key layout as uploads). The copy has
+`generated_from` = the source track and `timing_offset_ms`; the source's ayah, word and
+sentence timings (and timing source) are copied with the offset added, clamped to the copy's
+duration, and its peaks, the generated quality's JSON, caches and (when the source has sliced
+ayahs) slices are rebuilt after commit. The source ends `done`, `skipped` (nothing below its
+bitrate) or `failed` with `generation_error`; storage errors retry three times.
+
+Generated qualities are read-only: track uploads, timing uploads/deletes and timing edits into
+them answer 400 `generated_quality_read_only`. Instead, every timing write on a source (editor
+save, timing upload, timing delete) queues `sync_generated_timings_task`, which copies the
+timings again. Deleting a source track (`DELETE /portal/recitation-tracks/`) deletes its copies
+in the same transaction; deleting a quality cascades to its generated qualities. A re-upload of
+a deleted surah generates the copies again. `POST /portal/recitation-tracks/generate-qualities/`
+re-queues tracks (retry after a failure, or add copies later); jobs already pending or running
+are skipped. `python manage.py generate_lower_qualities` backfills: by default the never-processed
+tracks of recitations whose default is on; `--asset`, `--track`, `--bitrates 64,32`, `--all`,
+`--dry-run`.
 
 
 ---
