@@ -1,5 +1,6 @@
 from unittest.mock import patch
 
+from django.test import override_settings
 from model_bakery import baker
 
 from apps.content.api.portal import recitation_tracks_upload
@@ -369,6 +370,29 @@ class RecitationTracksUploadAPITest(BaseTestCase):
         # Assert
         self.assertEqual(409, response.status_code, response.content)
         self.assertEqual("duplicate_track", response.json()["error_name"])
+
+    @override_settings(CLOUDFLARE_R2_ENDPOINT="")
+    def test_start_upload_where_storage_is_not_configured_should_return_503_with_message(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPDATE_RECITATION)
+        tracks_before = RecitationSurahTrack.objects.count()
+
+        # Act
+        response = self.client.post(
+            "/portal/recitation-tracks/uploads/start/",
+            {"asset_id": self.recitation_asset.id, "filename": "002.mp3"},
+            format="json",
+        )
+
+        # Assert
+        self.assertEqual(503, response.status_code, response.content)
+        self.assertEqual("upload_storage_unavailable", response.json()["error_name"])
+        self.assertEqual(
+            "File storage is not set up on this server, so audio files cannot be uploaded.",
+            response.json()["message"],
+        )
+        self.assertEqual(tracks_before, RecitationSurahTrack.objects.count())
 
     def test_sign_part_should_return_presigned_url(self):
         # Arrange

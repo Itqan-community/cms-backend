@@ -344,6 +344,9 @@ msgstr "تم رفض طلب وصولك إلى {asset_name}"
 msgid "You have {count} pending access request(s)"
 msgstr "لديك {count} طلب(ات) وصول معلقة"
 
+msgid "File storage is not set up on this server, so audio files cannot be uploaded."
+msgstr "لم يُضبط تخزين الملفات على هذا الخادم، لذا لا يمكن رفع الملفات الصوتية."
+
 #, python-brace-format
 msgid "Failed to initiate upload (R2 error: {error_code})."
 msgstr "فشل بدء الرفع (خطأ R2: {error_code})."

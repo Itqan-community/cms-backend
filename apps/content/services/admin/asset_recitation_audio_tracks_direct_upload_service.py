@@ -48,6 +48,14 @@ class AssetRecitationAudioTracksDirectUploadService:
     )
 
     def _get_s3_client(self):
+        # Direct uploads go straight to R2; without an endpoint boto3 raises a bare
+        # ValueError, which surfaced as an unexplained 500 in the portal.
+        if not settings.CLOUDFLARE_R2_ENDPOINT:
+            raise ItqanError(
+                "upload_storage_unavailable",
+                _("File storage is not set up on this server, so audio files cannot be uploaded."),
+                status_code=503,
+            )
         return boto3.client(
             "s3",
             endpoint_url=settings.CLOUDFLARE_R2_ENDPOINT,
