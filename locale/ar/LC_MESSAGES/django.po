@@ -101,6 +101,14 @@ msgstr "المورد ذو المعرف {slug} غير موجود."
 msgid "Quality {quality} not found."
 msgstr "لم يتم العثور على الجودة {quality}."
 
+#, python-brace-format
+msgid "Quality {slug} not found for this recitation."
+msgstr "لم يُعثر على الجودة {slug} في هذه التلاوة."
+
+#, python-brace-format
+msgid "Version {id} not found for this quality."
+msgstr "لم يُعثر على الإصدار {id} في هذه الجودة."
+
 msgid "The column mapping must map each field to a column number."
 msgstr "يجب أن تربط مطابقة الأعمدة كل حقل برقم عمود."
 
@@ -927,6 +935,24 @@ msgstr "انتهت مهلة تجهيز المقطع الصوتي لنطاق ال
 
 msgid "Failed to build ayah-range audio with ffmpeg."
 msgstr "تعذر إنشاء المقطع الصوتي لنطاق الآيات باستخدام ffmpeg."
+
+#, python-brace-format
+msgid "Version {name} not found for this quality."
+msgstr "لم يُعثر على الإصدار {name} في هذه الجودة."
+
+msgid "Nothing changed since the latest version of this quality."
+msgstr "لم يتغير شيء منذ آخر إصدار لهذه الجودة."
+
+msgid "Only the newest version of a quality can be deleted."
+msgstr "لا يمكن حذف إلا أحدث إصدار للجودة."
+
+#, python-brace-format
+msgid "The audio of surah {surah} in this version is no longer stored, so it can't be restored."
+msgstr "لم يعد صوت السورة {surah} في هذا الإصدار محفوظًا، فلا يمكن استعادته."
+
+#, python-brace-format
+msgid "Restored from version {name}"
+msgstr "استُعيد من الإصدار {name}"
 
 msgid "Reciter name (Arabic or English) is required."
 msgstr "اسم القارئ (بالعربية أو الإنجليزية) مطلوب."
