@@ -1,4 +1,4 @@
-import hashlib
+from unittest import mock
 
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
@@ -8,6 +8,7 @@ from model_bakery import baker
 from apps.content.models import (
     Asset,
     AssetVersion,
+    AssetVersionChange,
     CategoryChoice,
     Qiraah,
     RecitationAyahTiming,
@@ -16,18 +17,14 @@ from apps.content.models import (
     RecitationSurahTrack,
     RecitationTimingSnapshot,
     RecitationTimingSource,
-    RecitationVersionTrack,
     RecitationWordTiming,
     Reciter,
     StatusChoice,
 )
-from apps.content.services.recitation_version import (
-    RecitationVersionService,
-    freeze_audio_names,
-)
-from apps.content.services.recitation_version_storage import frozen_audio_name
+from apps.content.services.recitation_version import RecitationVersionService
 from apps.core.ninja_utils.errors import ItqanError
 from apps.core.tests.base import BaseTestCase
+from apps.core.uploads import recitation_draft_audio_key
 from apps.publishers.models import Publisher
 from apps.users.models import User
 
@@ -49,13 +46,20 @@ class RecitationVersionTestMixin:
         self.quality = RecitationQuality.objects.get(asset=self.asset, is_default=True)
         self.user = User.objects.create_user(email="versions@example.com", name="Versioner", is_staff=True)
 
-    def make_track(self, surah_number: int, audio: bytes = b"audio", quality: RecitationQuality | None = None):
+    def make_track(
+        self,
+        surah_number: int,
+        audio: bytes = b"audio",
+        quality: RecitationQuality | None = None,
+        published: bool = False,
+    ):
+        """A draft track (or a published one) with its own uploaded file and timings."""
         quality = quality or self.quality
-        key = f"uploads/assets/{self.asset.id}/recitations/{quality.id}/{surah_number:03}.mp3"
-        if default_storage.exists(key):
-            default_storage.delete(key)
-        default_storage.save(key, ContentFile(audio))
+        key = default_storage.save(
+            recitation_draft_audio_key(self.asset.id, quality.id, surah_number), ContentFile(audio)
+        )
         track = RecitationSurahTrack.objects.create(
+            is_published=published,
             asset=self.asset,
             quality=quality,
             surah_number=surah_number,
@@ -78,87 +82,101 @@ class RecitationVersionTestMixin:
         RecitationTimingSource.objects.create(track=track, format_version=2, made_by="munajjam", method="tool")
         return track
 
-    def replace_audio(self, track: RecitationSurahTrack, audio: bytes) -> None:
-        """What a delete + re-upload does to the live file: same key, new bytes and upload time."""
-        default_storage.delete(track.audio_file.name)
-        default_storage.save(track.audio_file.name, ContentFile(audio))
-        RecitationSurahTrack.objects.filter(pk=track.pk).update(
-            size_bytes=len(audio), upload_finished_at=timezone.now()
+    def replace_audio(self, track: RecitationSurahTrack, audio: bytes) -> str:
+        """What a delete + re-upload does to a draft surah: a new file under a new key."""
+        key = default_storage.save(
+            recitation_draft_audio_key(self.asset.id, track.quality_id, track.surah_number), ContentFile(audio)
         )
+        RecitationSurahTrack.objects.filter(pk=track.pk).update(audio_file=key, size_bytes=len(audio))
+        return key
+
+    def create_approved(self, quality: RecitationQuality | None = None, **kwargs) -> AssetVersion:
+        service = RecitationVersionService()
+        version = service.create(quality or self.quality, user=self.user, **kwargs)
+        service.approve(version, user=self.user)
+        return version
+
+    def create_and_publish(self, quality: RecitationQuality | None = None, **kwargs) -> AssetVersion:
+        version = self.create_approved(quality, **kwargs)
+        with self.captureOnCommitCallbacks(execute=False):
+            return RecitationVersionService().publish(version, user=self.user)
 
 
-class RecitationVersionServiceTest(RecitationVersionTestMixin, BaseTestCase):
+class RecitationVersionCreateTest(RecitationVersionTestMixin, BaseTestCase):
     def setUp(self):
         super().setUp()
         self.make_recitation()
         self.service = RecitationVersionService()
 
-    def test_publish_where_quality_has_no_versions_should_create_1_0_with_every_surah(self):
+    def test_create_where_quality_has_no_versions_should_freeze_every_draft_surah_into_1_0_for_review(self):
         # Arrange
         self.make_track(1)
         self.make_track(2)
 
         # Act
-        version = self.service.publish(self.quality, user=self.user, summary_en="First", summary_ar="الأول")
+        version = self.service.create(self.quality, user=self.user, summary_en="First", summary_ar="الأول")
 
         # Assert
         self.assertEqual(version.name, "1.0")
         self.assertEqual(version.recitation_quality_id, self.quality.id)
-        self.assertEqual(version.asset_id, self.asset.id)
         self.assertEqual(version.summary_en, "First")
         self.assertEqual(version.created_by, self.user)
-        self.assertIsNotNone(version.first_published_at)
-        entries = list(version.recitation_tracks.order_by("surah_number"))
-        self.assertEqual([e.surah_number for e in entries], [1, 2])
-        self.assertEqual(entries[0].timings.ayah_count, 2)
-        self.assertEqual(entries[0].timings.word_count, 1)
-        self.assertEqual(entries[0].timings.data["source"]["made_by"], "munajjam")
+        self.assertIsNone(version.first_published_at)
+        self.assertEqual(sorted(version.recitation_tracks.values_list("surah_number", flat=True)), [1, 2])
+        self.assertEqual(
+            sorted(AssetVersionChange.objects.filter(version=version).values_list("surah_id", "change_type")),
+            [(1, "added"), (2, "added")],
+        )
+        self.quality.refresh_from_db()
+        self.assertIsNone(self.quality.published_version_id)
+        self.assertFalse(RecitationSurahTrack.objects.filter(is_published=True).exists())
 
-    def test_publish_where_nothing_changed_since_latest_should_raise_no_changes(self):
+    def test_create_where_nothing_changed_since_latest_should_raise_no_changes(self):
         # Arrange
         self.make_track(1)
-        self.service.publish(self.quality, user=self.user)
+        self.service.create(self.quality, user=self.user)
 
         # Act / Assert
         with self.assertRaises(ItqanError) as ctx:
-            self.service.publish(self.quality, user=self.user)
+            self.service.create(self.quality, user=self.user)
         self.assertEqual(ctx.exception.error_name, "no_changes")
 
-    def test_publish_where_quality_has_no_tracks_and_no_versions_should_raise_no_changes(self):
-        # Arrange / Act / Assert
+    def test_create_where_quality_has_no_draft_tracks_should_raise_no_changes(self):
+        # Act / Assert
         with self.assertRaises(ItqanError) as ctx:
-            self.service.publish(self.quality, user=self.user)
+            self.service.create(self.quality, user=self.user)
         self.assertEqual(ctx.exception.error_name, "no_changes")
 
     def test_pending_changes_where_timings_and_audio_and_surahs_changed_should_list_each_surah(self):
         # Arrange
         t1 = self.make_track(1)
         t2 = self.make_track(2)
-        t3 = self.make_track(3)
-        self.service.publish(self.quality, user=self.user)
-        RecitationAyahTiming.objects.filter(track=t1, ayah_key="1:2").update(end_ms=1500)
+        self.make_track(3)
+        self.service.create(self.quality, user=self.user)
+        RecitationAyahTiming.objects.filter(track=t1, ayah_key="1:2").update(end_ms=2500)
         self.replace_audio(t2, b"new audio")
-        t3.delete()
+        RecitationSurahTrack.objects.filter(quality=self.quality, surah_number=3).delete()
         self.make_track(4)
 
         # Act
-        changes = {c.surah_number: c for c in self.service.pending_changes(self.quality)}
+        changes = self.service.pending_changes(self.quality)
 
         # Assert
-        self.assertEqual(set(changes), {1, 2, 3, 4})
+        summary = [(c.surah_number, c.change, c.audio_changed, c.timings_changed) for c in changes]
         self.assertEqual(
-            (changes[1].change, changes[1].audio_changed, changes[1].timings_changed), ("modified", False, True)
+            summary,
+            [
+                (1, "modified", False, True),
+                (2, "modified", True, False),
+                (3, "removed", True, True),
+                (4, "added", True, True),
+            ],
         )
-        self.assertEqual(
-            (changes[2].change, changes[2].audio_changed, changes[2].timings_changed), ("modified", True, False)
-        )
-        self.assertEqual(changes[3].change, "removed")
-        self.assertEqual(changes[4].change, "added")
 
     def test_pending_changes_where_only_review_state_changed_should_be_empty(self):
         # Arrange
         t1 = self.make_track(1)
-        self.service.publish(self.quality, user=self.user)
+        self.service.create(self.quality, user=self.user)
         RecitationAyahTiming.objects.filter(track=t1).update(review_status=RecitationAyahTiming.ReviewStatus.APPROVED)
 
         # Act
@@ -167,219 +185,338 @@ class RecitationVersionServiceTest(RecitationVersionTestMixin, BaseTestCase):
         # Assert
         self.assertEqual(changes, [])
 
-    def test_publish_where_one_surah_changed_should_reuse_the_other_surahs_timing_snapshot_and_bump_minor(self):
+    def test_create_where_one_surah_changed_should_reuse_the_others_snapshot_and_record_one_change(self):
         # Arrange
         t1 = self.make_track(1)
         self.make_track(2)
-        v1 = self.service.publish(self.quality, user=self.user)
-        RecitationAyahTiming.objects.filter(track=t1, ayah_key="1:2").update(end_ms=1500)
+        v1 = self.service.create(self.quality, user=self.user)
+        RecitationAyahTiming.objects.filter(track=t1, ayah_key="1:1").update(start_ms=10)
 
         # Act
-        v2 = self.service.publish(self.quality, user=self.user, summary_en="Fix 1:2")
+        v2 = self.service.create(self.quality, user=self.user)
 
         # Assert
         self.assertEqual(v2.name, "1.1")
-        old = {e.surah_number: e for e in v1.recitation_tracks.all()}
-        new = {e.surah_number: e for e in v2.recitation_tracks.all()}
-        self.assertEqual(old[2].timings_id, new[2].timings_id)
-        self.assertNotEqual(old[1].timings_id, new[1].timings_id)
         self.assertEqual(RecitationTimingSnapshot.objects.count(), 3)
-        self.assertEqual([c.surah_number for c in self.service.changes(v2)], [1])
+        e1, e2 = v1.recitation_tracks.get(surah_number=2), v2.recitation_tracks.get(surah_number=2)
+        self.assertEqual(e1.timings_id, e2.timings_id)
+        self.assertEqual(list(AssetVersionChange.objects.filter(version=v2).values_list("surah_id", flat=True)), [1])
 
-    def test_publish_where_bump_is_major_should_issue_next_major(self):
+    def test_create_where_bump_is_major_should_issue_next_major(self):
         # Arrange
         t1 = self.make_track(1)
-        self.service.publish(self.quality, user=self.user)
-        RecitationAyahTiming.objects.filter(track=t1, ayah_key="1:2").update(end_ms=1500)
+        self.service.create(self.quality, user=self.user)
+        self.replace_audio(t1, b"other")
 
         # Act
-        version = self.service.publish(self.quality, user=self.user, bump="major")
+        version = self.service.create(self.quality, user=self.user, bump="major")
 
         # Assert
         self.assertEqual(version.name, "2.0")
 
-    def test_publish_where_two_qualities_should_keep_separate_number_sequences(self):
+    def test_create_where_two_qualities_should_keep_separate_number_sequences(self):
         # Arrange
         echo = RecitationQuality.objects.create(asset=self.asset, name="Echo", name_en="Echo")
         self.make_track(1)
         self.make_track(1, quality=echo)
-        self.service.publish(self.quality, user=self.user)
+        self.service.create(self.quality, user=self.user)
 
         # Act
-        echo_version = self.service.publish(echo, user=self.user)
+        version = self.service.create(echo, user=self.user)
 
         # Assert
-        self.assertEqual(echo_version.name, "1.0")
+        self.assertEqual(version.name, "1.0")
 
-    def test_freeze_audio_names_where_two_surahs_share_bytes_should_store_one_copy_by_sha256(self):
+
+class RecitationVersionReviewTest(RecitationVersionTestMixin, BaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.make_recitation()
+        self.service = RecitationVersionService()
+        self.make_track(1)
+        self.make_track(2)
+        self.version = self.service.create(self.quality, user=self.user)
+
+    def test_approve_where_change_ids_given_should_approve_only_those(self):
         # Arrange
-        self.make_track(1, audio=b"same bytes")
-        self.make_track(2, audio=b"same bytes")
-        version = self.service.publish(self.quality, user=self.user)
+        first = AssetVersionChange.objects.get(version=self.version, surah_id=1)
 
         # Act
-        frozen = freeze_audio_names(self.service.repo.unfrozen_audio_names(version.id))
+        approved = self.service.approve(self.version, user=self.user, change_ids=[first.id])
 
         # Assert
-        sha = hashlib.sha256(b"same bytes").hexdigest()
-        entries = list(version.recitation_tracks.all())
-        self.assertEqual(frozen, 2)
-        self.assertTrue(all(e.audio_frozen for e in entries))
-        self.assertEqual({e.audio_name for e in entries}, {frozen_audio_name(self.asset.id, sha)})
-        self.assertEqual({e.audio_sha256 for e in entries}, {sha})
-        with default_storage.open(frozen_audio_name(self.asset.id, sha), "rb") as fh:
-            self.assertEqual(fh.read(), b"same bytes")
+        self.assertEqual(approved, 1)
+        changes = {c.surah_number: c for c in self.service.changes(self.version)}
+        self.assertEqual(changes[1].review_state, "approved")
+        self.assertEqual(changes[1].reviewed_by, self.user.name)
+        self.assertIsNone(changes[2].review_state)
+        self.assertEqual(self.service.review_counts([self.version.id]), {self.version.id: (2, 1)})
 
-    def test_freeze_audio_names_where_live_file_was_replaced_after_publish_should_leave_entry_unfrozen(self):
+    def test_review_where_commented_without_text_should_raise_comment_required(self):
         # Arrange
-        t1 = self.make_track(1, audio=b"old")
-        version = self.service.publish(self.quality, user=self.user)
-        self.replace_audio(t1, b"new")
+        change = AssetVersionChange.objects.get(version=self.version, surah_id=1)
 
-        # Act
-        freeze_audio_names(self.service.repo.unfrozen_audio_names(version.id))
+        # Act / Assert
+        with self.assertRaises(ItqanError) as ctx:
+            self.service.review(self.version, change.id, state="commented", comment="  ", user=self.user)
+        self.assertEqual(ctx.exception.error_name, "comment_required")
 
-        # Assert
-        entry = version.recitation_tracks.get()
-        self.assertFalse(entry.audio_frozen)
-
-    def test_publish_where_audio_unchanged_should_reuse_previous_frozen_audio(self):
+    def test_review_where_commented_after_approval_should_unapprove(self):
         # Arrange
-        t1 = self.make_track(1, audio=b"one")
-        v1 = self.service.publish(self.quality, user=self.user)
-        freeze_audio_names(self.service.repo.unfrozen_audio_names(v1.id))
-        RecitationAyahTiming.objects.filter(track=t1, ayah_key="1:2").update(end_ms=1500)
+        self.service.approve(self.version, user=self.user)
+        change = AssetVersionChange.objects.get(version=self.version, surah_id=2)
 
         # Act
-        v2 = self.service.publish(self.quality, user=self.user)
+        result = self.service.review(self.version, change.id, state="commented", comment="Cut early", user=self.user)
 
         # Assert
-        entry = v2.recitation_tracks.get()
-        self.assertTrue(entry.audio_frozen)
-        self.assertEqual(entry.audio_name, v1.recitation_tracks.get().audio_name)
+        self.assertEqual((result.review_state, result.comment), ("commented", "Cut early"))
+        self.assertEqual(self.service.review_counts([self.version.id]), {self.version.id: (2, 1)})
+
+
+class RecitationVersionPublishTest(RecitationVersionTestMixin, BaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.make_recitation()
+        self.service = RecitationVersionService()
+
+    def publish(self, version, **kwargs):
+        with (
+            mock.patch("apps.content.tasks.slice_recitation_track_task.delay") as slice_delay,
+            mock.patch("apps.content.tasks.notify_asset_version_created.delay") as notify_delay,
+            mock.patch("apps.content.tasks.delete_recitation_track_files_task.delay") as cleanup_delay,
+            mock.patch("apps.content.tasks.sync_recitations_json_task.delay") as sync_delay,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            result = self.service.publish(version, user=self.user, **kwargs)
+        return result, {"slice": slice_delay, "notify": notify_delay, "cleanup": cleanup_delay, "sync": sync_delay}
+
+    def published_rows(self):
+        return {t.surah_number: t for t in RecitationSurahTrack.objects.filter(quality=self.quality, is_published=True)}
+
+    def test_publish_where_changes_not_approved_should_raise_version_not_approved(self):
+        # Arrange
+        self.make_track(1)
+        version = self.service.create(self.quality, user=self.user)
+
+        # Act / Assert
+        with self.assertRaises(ItqanError) as ctx:
+            self.service.publish(version, user=self.user)
+        self.assertEqual(ctx.exception.error_name, "version_not_approved")
+        self.assertEqual(self.published_rows(), {})
+
+    def test_publish_where_first_version_approved_should_build_published_rows_from_the_draft(self):
+        # Arrange
+        draft = self.make_track(1)
+        version = self.create_approved()
+
+        # Act
+        result, tasks = self.publish(version)
+
+        # Assert
+        self.quality.refresh_from_db()
+        self.assertEqual(self.quality.published_version_id, version.id)
+        self.assertIsNotNone(result.first_published_at)
+        row = self.published_rows()[1]
+        self.assertNotEqual(row.id, draft.id)
+        self.assertEqual(row.audio_file.name, draft.audio_file.name)
+        self.assertEqual(
+            list(row.ayah_timings.order_by("ayah_key").values_list("ayah_key", "start_ms", "end_ms")),
+            [("1:1", 0, 1000), ("1:2", 1000, 2000)],
+        )
+        self.assertEqual(row.word_timings.count(), 1)
+        self.assertEqual(row.sentence_timings.count(), 1)
+        self.assertEqual(row.timing_source.made_by, "munajjam")
+        tasks["slice"].assert_called_once_with(row.id)
+        tasks["sync"].assert_called_once_with(asset_id=self.asset.id, quality_id=self.quality.id)
+        tasks["notify"].assert_not_called()
+
+    def test_publish_where_draft_edited_after_version_should_serve_the_version_not_the_draft(self):
+        # Arrange
+        draft = self.make_track(1)
+        version = self.create_approved()
+        RecitationAyahTiming.objects.filter(track=draft, ayah_key="1:1").update(end_ms=900)
+
+        # Act
+        self.publish(version)
+
+        # Assert
+        row = self.published_rows()[1]
+        self.assertEqual(row.ayah_timings.get(ayah_key="1:1").end_ms, 1000)
+
+    def test_publish_where_next_version_changes_one_surah_should_keep_unchanged_rows_and_rebuild_changed(self):
+        # Arrange
+        self.make_track(1)
+        t2 = self.make_track(2)
+        self.make_track(3)
+        self.publish(self.create_approved())
+        before = self.published_rows()
+        self.replace_audio(t2, b"new audio")
+        RecitationSurahTrack.objects.filter(quality=self.quality, is_published=False, surah_number=3).delete()
+        v2 = self.create_approved()
+
+        # Act
+        _, tasks = self.publish(v2)
+
+        # Assert
+        after = self.published_rows()
+        self.assertEqual(sorted(after), [1, 2])
+        self.assertEqual(after[1].id, before[1].id)
+        self.assertNotEqual(after[2].id, before[2].id)
+        self.assertEqual(after[2].audio_file.name, RecitationSurahTrack.objects.get(pk=t2.pk).audio_file.name)
+        tasks["slice"].assert_called_once_with(after[2].id)
+        tasks["notify"].assert_called_once_with(v2.id)
+        cleaned = tasks["cleanup"].call_args.args[0]
+        self.assertIn(before[2].audio_file.name, cleaned)
+        self.assertIn(before[3].audio_file.name, cleaned)
+
+    def test_publish_where_older_version_without_reason_should_raise_rollback_reason_required(self):
+        # Arrange
+        t1 = self.make_track(1)
+        v1 = self.create_approved()
+        self.publish(v1)
+        self.replace_audio(t1, b"v2")
+        self.publish(self.create_approved())
+
+        # Act / Assert
+        with self.assertRaises(ItqanError) as ctx:
+            self.service.publish(v1, user=self.user)
+        self.assertEqual(ctx.exception.error_name, "rollback_reason_required")
+
+    def test_publish_where_older_version_with_reason_should_serve_it_and_withdraw_the_newer(self):
+        # Arrange
+        t1 = self.make_track(1)
+        v1 = self.create_approved()
+        self.publish(v1)
+        v1_audio = self.published_rows()[1].audio_file.name
+        self.replace_audio(t1, b"v2")
+        v2 = self.create_approved()
+        self.publish(v2)
+
+        # Act
+        self.publish(v1, reason="Bad cut in v2")
+
+        # Assert
+        self.quality.refresh_from_db()
+        self.assertEqual(self.quality.published_version_id, v1.id)
+        self.assertEqual(self.published_rows()[1].audio_file.name, v1_audio)
+        v2.refresh_from_db()
+        self.assertEqual(v2.withdrawal_reason, "Bad cut in v2")
+
+    def test_approve_where_version_was_published_should_raise_version_already_published(self):
+        # Arrange
+        self.make_track(1)
+        version = self.create_approved()
+        self.publish(version)
+
+        # Act / Assert
+        with self.assertRaises(ItqanError) as ctx:
+            self.service.approve(version, user=self.user)
+        self.assertEqual(ctx.exception.error_name, "version_already_published")
+
+
+class RecitationVersionDeleteRestoreTest(RecitationVersionTestMixin, BaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.make_recitation()
+        self.service = RecitationVersionService()
 
     def test_delete_where_version_is_not_the_newest_should_raise_version_not_latest(self):
         # Arrange
         t1 = self.make_track(1)
-        v1 = self.service.publish(self.quality, user=self.user)
-        RecitationAyahTiming.objects.filter(track=t1, ayah_key="1:2").update(end_ms=1500)
-        self.service.publish(self.quality, user=self.user)
+        v1 = self.service.create(self.quality, user=self.user)
+        self.replace_audio(t1, b"x")
+        self.service.create(self.quality, user=self.user)
 
         # Act / Assert
         with self.assertRaises(ItqanError) as ctx:
             self.service.delete(v1)
         self.assertEqual(ctx.exception.error_name, "version_not_latest")
 
-    def test_delete_where_version_is_newest_should_remove_it_and_unused_snapshots_and_keep_live_tracks(self):
+    def test_delete_where_version_was_published_should_raise_version_published(self):
         # Arrange
-        t1 = self.make_track(1)
-        self.service.publish(self.quality, user=self.user)
-        RecitationAyahTiming.objects.filter(track=t1, ayah_key="1:2").update(end_ms=1500)
-        v2 = self.service.publish(self.quality, user=self.user)
-
-        # Act
-        with self.captureOnCommitCallbacks(execute=True):
-            self.service.delete(v2)
-
-        # Assert
-        self.assertFalse(AssetVersion.objects.filter(pk=v2.pk).exists())
-        self.assertEqual(RecitationTimingSnapshot.objects.count(), 1)
-        self.assertTrue(RecitationSurahTrack.objects.filter(pk=t1.pk).exists())
-
-    def test_delete_where_frozen_audio_is_unused_afterwards_should_delete_the_file(self):
-        # Arrange
-        t1 = self.make_track(1, audio=b"v1 audio")
-        v1 = self.service.publish(self.quality, user=self.user)
-        freeze_audio_names(self.service.repo.unfrozen_audio_names(v1.id))
-        self.replace_audio(t1, b"v2 audio")
-        v2 = self.service.publish(self.quality, user=self.user)
-        freeze_audio_names(self.service.repo.unfrozen_audio_names(v2.id))
-        v2_name = v2.recitation_tracks.get().audio_name
-
-        # Act
-        with self.captureOnCommitCallbacks(execute=True):
-            self.service.delete(v2)
-
-        # Assert
-        self.assertFalse(default_storage.exists(v2_name))
-        self.assertTrue(default_storage.exists(v1.recitation_tracks.get().audio_name))
-
-    def test_restore_where_audio_and_timings_and_surahs_changed_should_bring_back_the_version_as_a_new_one(self):
-        # Arrange
-        t1 = self.make_track(1, audio=b"original")
-        t2 = self.make_track(2)
-        v1 = self.service.publish(self.quality, user=self.user)
-        freeze_audio_names(self.service.repo.unfrozen_audio_names(v1.id))
-        self.replace_audio(t1, b"replaced")
-        RecitationAyahTiming.objects.filter(track=t1, ayah_key="1:2").update(end_ms=1500)
-        t2.delete()
-        self.make_track(3)
-        self.service.publish(self.quality, user=self.user)
-
-        # Act
-        with self.captureOnCommitCallbacks(execute=True):
-            restored = self.service.restore(v1, user=self.user)
-
-        # Assert
-        self.assertEqual(restored.name, "1.2")
-        self.assertIn("1.0", restored.summary_en)
-        live = {t.surah_number: t for t in RecitationSurahTrack.objects.filter(quality=self.quality)}
-        self.assertEqual(set(live), {1, 2})
-        with default_storage.open(live[1].audio_file.name, "rb") as fh:
-            self.assertEqual(fh.read(), b"original")
-        self.assertEqual(live[1].size_bytes, len(b"original"))
-        self.assertEqual(RecitationAyahTiming.objects.get(track=live[1], ayah_key="1:2").end_ms, 2000)
-        self.assertEqual(RecitationWordTiming.objects.filter(track=live[2]).count(), 1)
-        self.assertEqual(RecitationTimingSource.objects.get(track=live[2]).made_by, "munajjam")
-        self.assertEqual(self.service.pending_changes(self.quality), [])
-
-    def test_restore_where_live_has_unpublished_changes_should_publish_them_first(self):
-        # Arrange
-        t1 = self.make_track(1)
-        v1 = self.service.publish(self.quality, user=self.user)
-        freeze_audio_names(self.service.repo.unfrozen_audio_names(v1.id))
-        RecitationAyahTiming.objects.filter(track=t1, ayah_key="1:2").update(end_ms=1500)
-
-        # Act
-        with self.captureOnCommitCallbacks(execute=True):
-            restored = self.service.restore(v1, user=self.user)
-
-        # Assert
-        names = list(AssetVersion.objects.filter(recitation_quality=self.quality).order_by("created_at", "id"))
-        self.assertEqual([v.name for v in names], ["1.0", "1.1", "1.2"])
-        self.assertIn("before restoring", names[1].summary_en)
-        saved = names[1].recitation_tracks.get().timings.data["ayahs"][1]
-        self.assertEqual(saved[2], 1500)
-        self.assertEqual(restored.name, "1.2")
-        self.assertEqual(RecitationAyahTiming.objects.get(track=t1, ayah_key="1:2").end_ms, 2000)
-
-    def test_restore_where_version_audio_was_lost_should_raise_version_audio_unavailable(self):
-        # Arrange
-        t1 = self.make_track(1, audio=b"original")
-        v1 = self.service.publish(self.quality, user=self.user)
-        self.replace_audio(t1, b"replaced")  # before the freeze task ran
-        self.service.publish(self.quality, user=self.user)
+        self.make_track(1)
+        version = self.create_and_publish()
 
         # Act / Assert
         with self.assertRaises(ItqanError) as ctx:
+            self.service.delete(version)
+        self.assertEqual(ctx.exception.error_name, "version_published")
+
+    def test_delete_where_version_is_newest_and_unpublished_should_remove_it_and_unused_snapshots(self):
+        # Arrange
+        self.make_track(1)
+        version = self.service.create(self.quality, user=self.user)
+
+        # Act
+        with self.captureOnCommitCallbacks(execute=False):
+            self.service.delete(version)
+
+        # Assert
+        self.assertFalse(AssetVersion.objects.filter(pk=version.pk).exists())
+        self.assertEqual(RecitationTimingSnapshot.objects.count(), 0)
+        self.assertEqual(RecitationSurahTrack.objects.filter(quality=self.quality).count(), 1)
+
+    def test_restore_where_draft_changed_should_load_the_version_into_the_draft_without_publishing(self):
+        # Arrange
+        t1 = self.make_track(1)
+        self.make_track(2)
+        v1 = self.create_and_publish()
+        published_before = set(RecitationSurahTrack.objects.filter(is_published=True).values_list("id", flat=True))
+        v1_audio = v1.recitation_tracks.get(surah_number=1).audio_name
+        self.replace_audio(t1, b"new")
+        RecitationAyahTiming.objects.filter(track=t1, ayah_key="1:1").update(end_ms=700)
+        RecitationSurahTrack.objects.filter(quality=self.quality, is_published=False, surah_number=2).delete()
+        self.make_track(3)
+        self.service.create(self.quality, user=self.user)
+
+        # Act
+        with self.captureOnCommitCallbacks(execute=False):
             self.service.restore(v1, user=self.user)
-        self.assertEqual(ctx.exception.error_name, "version_audio_unavailable")
+
+        # Assert
+        self.assertEqual(self.service.pending_changes(self.quality)[0].surah_number, 1)  # differs from 1.1
+        draft = {
+            t.surah_number: t for t in RecitationSurahTrack.objects.filter(quality=self.quality, is_published=False)
+        }
+        self.assertEqual(sorted(draft), [1, 2])
+        self.assertEqual(draft[1].audio_file.name, v1_audio)
+        self.assertEqual(draft[1].ayah_timings.get(ayah_key="1:1").end_ms, 1000)
+        self.assertEqual(
+            set(RecitationSurahTrack.objects.filter(is_published=True).values_list("id", flat=True)), published_before
+        )
+        self.assertEqual(AssetVersion.objects.filter(recitation_quality=self.quality).count(), 2)
+
+    def test_restore_where_draft_has_unsaved_changes_should_save_them_as_a_version_first(self):
+        # Arrange
+        t1 = self.make_track(1)
+        v1 = self.service.create(self.quality, user=self.user)
+        self.replace_audio(t1, b"unsaved")
+
+        # Act
+        with self.captureOnCommitCallbacks(execute=False):
+            self.service.restore(v1, user=self.user)
+
+        # Assert
+        names = list(AssetVersion.objects.filter(recitation_quality=self.quality).values_list("name", flat=True))
+        self.assertEqual(sorted(names), ["1.0", "1.1"])
+        saved = AssetVersion.objects.get(recitation_quality=self.quality, name="1.1")
+        self.assertIn("1.0", saved.summary_en)
 
     def test_restore_where_review_times_unchanged_should_keep_approvals(self):
         # Arrange
         t1 = self.make_track(1)
-        v1 = self.service.publish(self.quality, user=self.user)
-        freeze_audio_names(self.service.repo.unfrozen_audio_names(v1.id))
+        v1 = self.service.create(self.quality, user=self.user)
         RecitationAyahTiming.objects.filter(track=t1, ayah_key="1:1").update(
             review_status=RecitationAyahTiming.ReviewStatus.APPROVED
         )
         RecitationAyahTiming.objects.filter(track=t1, ayah_key="1:2").update(
             end_ms=1500, review_status=RecitationAyahTiming.ReviewStatus.APPROVED
         )
-        self.service.publish(self.quality, user=self.user)
+        self.service.create(self.quality, user=self.user)
 
         # Act
-        with self.captureOnCommitCallbacks(execute=True):
+        with self.captureOnCommitCallbacks(execute=False):
             self.service.restore(v1, user=self.user)
 
         # Assert
@@ -387,22 +524,24 @@ class RecitationVersionServiceTest(RecitationVersionTestMixin, BaseTestCase):
         self.assertEqual(statuses["1:1"], RecitationAyahTiming.ReviewStatus.APPROVED)
         self.assertEqual(statuses["1:2"], RecitationAyahTiming.ReviewStatus.UNREVIEWED)
 
+
+class RecitationVersionExportRowTest(RecitationVersionTestMixin, BaseTestCase):
     def test_version_entries_should_never_be_served_as_the_gallery_download(self):
         # Arrange
         from apps.content.services.admin.asset_recitation_json_file_sync_service import (
             sync_asset_recitations_json_file,
         )
 
+        self.make_recitation()
         self.make_track(1)
+        self.create_and_publish()
         export, _ = sync_asset_recitations_json_file(self.asset.id, self.quality.id)
-        self.service.publish(self.quality, user=self.user)
 
         # Act
         served = self.asset.get_published_version()
 
         # Assert
         self.assertEqual(served.pk, export.pk)
-        self.assertEqual(RecitationVersionTrack.objects.count(), 1)
 
     def test_latest_version_ids_where_recitation_has_numbered_versions_should_return_the_export_row(self):
         # Arrange
@@ -411,36 +550,13 @@ class RecitationVersionServiceTest(RecitationVersionTestMixin, BaseTestCase):
         )
         from apps.usage_tracking.repositories.usage_reports import latest_version_ids
 
+        self.make_recitation()
         self.make_track(1)
+        self.create_and_publish()
         export, _ = sync_asset_recitations_json_file(self.asset.id, self.quality.id)
-        self.service.publish(self.quality, user=self.user)
 
         # Act
         ids = latest_version_ids(self.asset.id, self.asset.category)
 
         # Assert
         self.assertEqual(ids, {export.pk})
-
-
-class TrackFileCleanupFreezesVersionsTest(RecitationVersionTestMixin, BaseTestCase):
-    def test_delete_recitation_track_files_task_where_a_version_points_at_the_file_should_freeze_it_first(self):
-        # Arrange
-        from apps.content.services.recitation import RecitationService
-        from apps.content.tasks import delete_recitation_track_files_task
-
-        self.make_recitation()
-        track = self.make_track(1, audio=b"keep me")
-        version = RecitationVersionService().publish(self.quality, user=self.user)
-        live_name = track.audio_file.name
-        with self.captureOnCommitCallbacks(execute=False):
-            RecitationService().delete_tracks([track.id])
-
-        # Act
-        delete_recitation_track_files_task([live_name])
-
-        # Assert
-        entry = version.recitation_tracks.get()
-        self.assertTrue(entry.audio_frozen)
-        self.assertFalse(default_storage.exists(live_name))
-        with default_storage.open(entry.audio_name, "rb") as fh:
-            self.assertEqual(fh.read(), b"keep me")

@@ -1,16 +1,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
 import hashlib
 import json
 from typing import Any
 
 from django.db import connection
 from django.db.models import Count, Q, QuerySet
+from django.utils import timezone
 
 from apps.content.models import (
     AssetVersion,
+    AssetVersionChange,
+    AssetVersionChangeReview,
     RecitationAyahTiming,
     RecitationQuality,
     RecitationSentenceTiming,
@@ -19,6 +21,7 @@ from apps.content.models import (
     RecitationTimingSource,
     RecitationVersionTrack,
     RecitationWordTiming,
+    ReviewStateChoice,
     VersionStateChoice,
 )
 
@@ -47,8 +50,8 @@ def combine_fingerprint(ayahs: str | None, words: str | None, sentences: str | N
 
 
 @dataclass(frozen=True, slots=True)
-class LiveTrack:
-    """The parts of a live surah track that a version freezes."""
+class TrackState:
+    """The parts of a draft or published surah track that a version freezes or compares."""
 
     id: int
     surah_number: int
@@ -56,7 +59,6 @@ class LiveTrack:
     size_bytes: int
     duration_ms: int
     original_filename: str
-    uploaded_at: datetime | None
     timings_fingerprint: str | None
 
 
@@ -93,32 +95,24 @@ class RecitationVersionRepository:
         """Lock the quality row so two publishes / restores of one quality run one at a time."""
         return RecitationQuality.objects.select_for_update().select_related("asset").get(pk=quality_id)
 
-    def live_tracks(self, quality_id: int, *, lock: bool = False) -> list[LiveTrack]:
-        """The quality's surah tracks with their timing fingerprints (5 queries, any size)."""
-        qs = RecitationSurahTrack.objects.filter(quality_id=quality_id).order_by("surah_number")
+    def quality_tracks(self, quality_id: int, *, published: bool, lock: bool = False) -> list[TrackState]:
+        """The quality's draft (or published) surah tracks with their timing fingerprints
+        (5 queries, any size)."""
+        qs = RecitationSurahTrack.objects.filter(quality_id=quality_id, is_published=published).order_by("surah_number")
         if lock:
             qs = qs.select_for_update(of=("self",))
         rows = list(
-            qs.values_list(
-                "id",
-                "surah_number",
-                "audio_file",
-                "size_bytes",
-                "duration_ms",
-                "original_filename",
-                "upload_finished_at",
-            )
+            qs.values_list("id", "surah_number", "audio_file", "size_bytes", "duration_ms", "original_filename")
         )
         fingerprints = self.timing_fingerprints([row[0] for row in rows])
         return [
-            LiveTrack(
+            TrackState(
                 id=row[0],
                 surah_number=row[1],
                 audio_name=row[2] or "",
                 size_bytes=row[3] or 0,
                 duration_ms=row[4] or 0,
                 original_filename=row[5] or "",
-                uploaded_at=row[6],
                 timings_fingerprint=fingerprints.get(row[0]),
             )
             for row in rows
@@ -226,13 +220,22 @@ class RecitationVersionRepository:
         )
 
     def version_by_name(self, quality_id: int, name: str) -> AssetVersion | None:
-        """A version consumers may get (never one an admin removed)."""
-        return self.versions(quality_id).filter(name=name, removed_at__isnull=True).first()
+        """A version consumers may get: one that was published, never one an admin removed."""
+        return (
+            self.versions(quality_id)
+            .filter(name=name, removed_at__isnull=True, first_published_at__isnull=False)
+            .first()
+        )
 
     def public_versions(self, quality_id: int) -> QuerySet[AssetVersion]:
         return (
-            self.versions(quality_id).filter(removed_at__isnull=True).annotate(tracks_count=Count("recitation_tracks"))
+            self.versions(quality_id)
+            .filter(removed_at__isnull=True, first_published_at__isnull=False)
+            .annotate(tracks_count=Count("recitation_tracks"))
         )
+
+    def version_for_update(self, version_id: int) -> AssetVersion:
+        return AssetVersion.objects.select_for_update(of=("self",)).get(pk=version_id)
 
     def version_names(self, quality_id: int) -> list[str]:
         return list(AssetVersion.objects.filter(recitation_quality_id=quality_id).values_list("name", flat=True))
@@ -266,14 +269,6 @@ class RecitationVersionRepository:
             .values_list("version_id", "n")
         )
 
-    def unfrozen_counts(self, version_ids: list[int]) -> dict[int, int]:
-        return dict(
-            RecitationVersionTrack.objects.filter(version_id__in=version_ids, audio_frozen=False)
-            .values("version_id")
-            .annotate(n=Count("id"))
-            .values_list("version_id", "n")
-        )
-
     # ---- timing snapshots -----------------------------------------------------------------
 
     def snapshot_ids(self, fingerprints: set[str]) -> dict[str, int]:
@@ -290,60 +285,248 @@ class RecitationVersionRepository:
         )
         RecitationTimingSnapshot.objects.filter(id__in=snapshot_ids - used).delete()
 
-    # ---- frozen audio ---------------------------------------------------------------------
+    # ---- review (AssetVersionChange per surah) -------------------------------------------
 
-    def unfrozen_audio_names(self, version_id: int | None = None) -> list[str]:
-        qs = RecitationVersionTrack.objects.filter(audio_frozen=False)
-        if version_id is not None:
-            qs = qs.filter(version_id=version_id)
-        return sorted(set(qs.values_list("audio_name", flat=True)))
+    @staticmethod
+    def _ensure_surahs(numbers: set[int]) -> None:
+        """The quran.Surah rows the changes point at (seeded everywhere real; filled from
+        the constants where a database has none, e.g. a fresh test database)."""
+        from apps.core.mixins.constants import QURAN_SURAHS
+        from apps.quran.models import Surah
 
-    def unfrozen_entries_for(self, name: str) -> list[RecitationVersionTrack]:
-        return list(
-            RecitationVersionTrack.objects.filter(audio_name=name, audio_frozen=False)
-            .select_related("version")
-            .select_for_update(of=("self",))
-        )
-
-    def mark_frozen(self, entry_ids: list[int], *, frozen_name: str, sha256: str) -> None:
-        RecitationVersionTrack.objects.filter(id__in=entry_ids).update(
-            audio_name=frozen_name, audio_frozen=True, audio_sha256=sha256
-        )
-
-    def frozen_names_in_use(self, names: set[str]) -> set[str]:
-        return set(
-            RecitationVersionTrack.objects.filter(audio_name__in=names, audio_frozen=True).values_list(
-                "audio_name", flat=True
-            )
-        )
-
-    def live_track_by_name(self, name: str) -> RecitationSurahTrack | None:
-        return RecitationSurahTrack.objects.filter(audio_file=name).first()
-
-    def unfrozen_names_among(self, names: list[str]) -> list[str]:
-        return sorted(
-            set(
-                RecitationVersionTrack.objects.filter(audio_name__in=names, audio_frozen=False).values_list(
-                    "audio_name", flat=True
+        missing = numbers - set(Surah.objects.filter(id__in=numbers).values_list("id", flat=True))
+        if not missing:
+            return
+        offsets, running = {}, 0
+        for number in range(1, 115):
+            offsets[number] = running
+            running += QURAN_SURAHS[number]["ayahs_count"]
+        Surah.objects.bulk_create(
+            [
+                Surah(
+                    id=n,
+                    name=QURAN_SURAHS[n]["name"],
+                    transliterated_name=QURAN_SURAHS[n]["name_en"],
+                    english_name=QURAN_SURAHS[n]["name_en"],
+                    ayahs_count=QURAN_SURAHS[n]["ayahs_count"],
+                    start_offset=offsets[n],
+                    revelation_type="Meccan" if QURAN_SURAHS[n]["revelation_place"] == "Makkah" else "Medinan",
+                    revelation_order=QURAN_SURAHS[n]["revelation_order"],
+                    rukus_count=0,
                 )
-            )
+                for n in sorted(missing)
+            ],
+            ignore_conflicts=True,
         )
+
+    def create_changes(self, version: AssetVersion, changes: list[tuple[int, str]]) -> None:
+        """One review row per changed surah: ``(surah_number, change_type)``."""
+        from simple_history.utils import bulk_create_with_history
+
+        if not changes:
+            return
+        self._ensure_surahs({surah for surah, _ in changes})
+        bulk_create_with_history(
+            [
+                AssetVersionChange(version=version, surah_id=surah, change_type=kind, column=None, order=surah)
+                for surah, kind in changes
+            ],
+            AssetVersionChange,
+        )
+
+    def changes_by_surah(self, version_id: int) -> dict[int, AssetVersionChange]:
+        return {
+            change.surah_id: change
+            for change in AssetVersionChange.objects.filter(version_id=version_id, surah__isnull=False)
+            .select_related("review", "review__reviewed_by")
+            .order_by("order")
+        }
+
+    def review_counts(self, version_ids: list[int]) -> dict[int, tuple[int, int]]:
+        """``{version_id: (changes, approved changes)}``."""
+        rows = (
+            AssetVersionChange.objects.filter(version_id__in=version_ids)
+            .values("version_id")
+            .annotate(total=Count("id"), approved=Count("id", filter=Q(review__state=ReviewStateChoice.APPROVED)))
+            .values_list("version_id", "total", "approved")
+        )
+        return {vid: (total, approved) for vid, total, approved in rows}
+
+    def pending_review_count(self, version_id: int) -> int:
+        return (
+            AssetVersionChange.objects.filter(version_id=version_id)
+            .exclude(review__state=ReviewStateChoice.APPROVED)
+            .count()
+        )
+
+    def change(self, version_id: int, change_id: int) -> AssetVersionChange | None:
+        return AssetVersionChange.objects.filter(version_id=version_id, pk=change_id, surah__isnull=False).first()
+
+    def approve_changes(self, version_id: int, change_ids: list[int] | None, user) -> int:
+        """Approve the version's changes (all when ``change_ids`` is None) that aren't yet."""
+        qs = AssetVersionChange.objects.filter(version_id=version_id).exclude(review__state=ReviewStateChoice.APPROVED)
+        if change_ids is not None:
+            qs = qs.filter(id__in=change_ids)
+        ids = list(qs.values_list("id", flat=True))
+        if not ids:
+            return 0
+        now = timezone.now()
+        existing = {r.change_id: r for r in AssetVersionChangeReview.objects.filter(change_id__in=ids)}
+        to_update = []
+        for review in existing.values():
+            review.state, review.comment, review.reviewed_by, review.reviewed_at = (
+                ReviewStateChoice.APPROVED,
+                "",
+                user,
+                now,
+            )
+            to_update.append(review)
+        from simple_history.utils import bulk_create_with_history, bulk_update_with_history
+
+        if to_update:
+            bulk_update_with_history(
+                to_update, AssetVersionChangeReview, fields=["state", "comment", "reviewed_by", "reviewed_at"]
+            )
+        bulk_create_with_history(
+            [
+                AssetVersionChangeReview(
+                    change_id=cid, state=ReviewStateChoice.APPROVED, reviewed_by=user, reviewed_at=now
+                )
+                for cid in ids
+                if cid not in existing
+            ],
+            AssetVersionChangeReview,
+        )
+        return len(ids)
+
+    def set_review(self, change: AssetVersionChange, *, state: str, comment: str, user) -> AssetVersionChangeReview:
+        review, _ = AssetVersionChangeReview.objects.update_or_create(
+            change=change,
+            defaults={"state": state, "comment": comment, "reviewed_by": user, "reviewed_at": timezone.now()},
+        )
+        return review
+
+    # ---- publish writes -------------------------------------------------------------------
+
+    def set_published_version(self, quality: RecitationQuality, version: AssetVersion, *, reason: str) -> None:
+        """Make ``version`` the quality's served version. On a rollback, each version released
+        after it up to the one published until now records ``reason`` as its withdrawal reason."""
+        previous = quality.published_version
+        if previous is not None and (version.created_at, version.pk) < (previous.created_at, previous.pk):
+            (
+                AssetVersion.objects.filter(recitation_quality=quality, first_published_at__isnull=False)
+                .filter(Q(created_at__gt=version.created_at) | Q(created_at=version.created_at, pk__gt=version.pk))
+                .filter(Q(created_at__lt=previous.created_at) | Q(created_at=previous.created_at, pk__lte=previous.pk))
+                .update(withdrawal_reason=reason, updated_at=timezone.now())
+            )
+        if version.first_published_at is None or version.withdrawal_reason:
+            version.first_published_at = version.first_published_at or timezone.now()
+            version.withdrawal_reason = ""
+            version.save(update_fields=["first_published_at", "withdrawal_reason", "updated_at"])
+        quality.published_version = version
+        quality.save(update_fields=["published_version", "updated_at"])
+
+    def create_published_tracks(self, quality: RecitationQuality, entries: list[RecitationVersionTrack]) -> list[int]:
+        """Published rows (track, timings, source) for ``entries``, built from their snapshots
+        in bulk. Returns the new track ids."""
+        from simple_history.utils import bulk_create_with_history
+
+        if not entries:
+            return []
+        now = timezone.now()
+        tracks = bulk_create_with_history(
+            [
+                RecitationSurahTrack(
+                    asset_id=quality.asset_id,
+                    quality_id=quality.id,
+                    surah_number=e.surah_number,
+                    audio_file=e.audio_name,
+                    size_bytes=e.size_bytes,
+                    duration_ms=e.duration_ms,
+                    original_filename=e.original_filename,
+                    upload_finished_at=now,
+                    is_published=True,
+                )
+                for e in entries
+            ],
+            RecitationSurahTrack,
+        )
+        track_ids = {t.surah_number: t.id for t in tracks}
+        if any(t.id is None for t in tracks):  # backends without RETURNING
+            track_ids = dict(
+                RecitationSurahTrack.objects.filter(
+                    quality_id=quality.id, is_published=True, surah_number__in=[e.surah_number for e in entries]
+                ).values_list("surah_number", "id")
+            )
+        ayahs, words, sentences, sources = [], [], [], []
+        for e in entries:
+            if not e.timings_id:
+                continue
+            data, tid = e.timings.data, track_ids[e.surah_number]
+            ayahs += [
+                RecitationAyahTiming(
+                    track_id=tid,
+                    ayah_key=a[0],
+                    start_ms=a[1],
+                    end_ms=a[2],
+                    duration_ms=max(0, a[2] - a[1]),
+                    confidence=a[3],
+                )
+                for a in data["ayahs"]
+            ]
+            words += [
+                RecitationWordTiming(
+                    track_id=tid,
+                    ayah_key=r[0],
+                    order=r[1],
+                    position=r[2],
+                    text=r[3],
+                    start_ms=r[4],
+                    end_ms=r[5],
+                    confidence=r[6],
+                    repetition_type=r[7],
+                )
+                for r in data["words"]
+            ]
+            sentences += [
+                RecitationSentenceTiming(
+                    track_id=tid,
+                    index=r[0],
+                    start_ayah=r[1],
+                    end_ayah=r[2],
+                    text=r[3],
+                    start_ms=r[4],
+                    end_ms=r[5],
+                    confidence=r[6],
+                    repetition_type=r[7],
+                )
+                for r in data["sentences"]
+            ]
+            if data.get("source"):
+                sources.append(RecitationTimingSource(track_id=tid, **data["source"]))
+        bulk_create_with_history(ayahs, RecitationAyahTiming, batch_size=2000)
+        RecitationWordTiming.objects.bulk_create(words, batch_size=2000)
+        RecitationSentenceTiming.objects.bulk_create(sentences, batch_size=2000)
+        RecitationTimingSource.objects.bulk_create(sources)
+        return list(track_ids.values())
 
     # ---- restore writes -------------------------------------------------------------------
 
-    def update_track_audio(
-        self, track_id: int, *, size_bytes: int, duration_ms: int, original_filename: str, uploaded_at: datetime
+    def point_track_at_audio(
+        self, track_id: int, *, audio_name: str, size_bytes: int, duration_ms: int, original_filename: str
     ) -> str:
-        """Point a live track at restored audio (same key, new bytes); return its old peaks name."""
+        """Point a draft track at a version's audio file (no copy); return its old peaks name."""
         track = RecitationSurahTrack.objects.get(pk=track_id)
         old_peaks = track.waveform_peaks.name if track.waveform_peaks else ""
+        track.audio_file = audio_name
         track.size_bytes = size_bytes
         track.duration_ms = duration_ms
         track.original_filename = original_filename
-        track.upload_finished_at = uploaded_at
+        track.upload_finished_at = timezone.now()
         track.waveform_peaks = ""
         track.save(
             update_fields=[
+                "audio_file",
                 "size_bytes",
                 "duration_ms",
                 "original_filename",

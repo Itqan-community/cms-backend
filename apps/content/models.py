@@ -1169,7 +1169,10 @@ class AssetVersionChange(BaseModel):
         # No real default: ``save()`` fills the asset's first column. Declaring one
         # keeps factories (model_bakery) from inventing an unrelated column.
         default=None,
-        help_text="The text column of the changed cell",
+        # Empty only on a recitation version's surah changes (B40), which have no text column.
+        null=True,
+        blank=True,
+        help_text="The text column of the changed cell; empty on a recitation version's surah change",
     )
     change_type = models.CharField(max_length=10, choices=ChangeTypeChoice)
     old_text = models.TextField(blank=True, help_text="Previous text; empty for added")
@@ -1217,8 +1220,9 @@ class AssetVersionChange(BaseModel):
         return f"AssetVersionChange(version_id={self.version_id}, unit={self.unit_id}, {self.change_type})"
 
     def save(self, *args, **kwargs):
-        # As on AssetVersionEntry: a fallback for single-row saves only.
-        if self.column_id is None and self.version_id is not None:
+        # As on AssetVersionEntry: a fallback for single-row saves only. A recitation
+        # version's surah change (B40) has no text column.
+        if self.column_id is None and self.version_id is not None and self.version.recitation_quality_id is None:
             self.column = self.version.asset.ensure_text_columns()[0]
         super().save(*args, **kwargs)
 
