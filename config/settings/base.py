@@ -478,6 +478,8 @@ _MCP_RESOURCE = urlsplit(MCP_RESOURCE_URI)
 _MCP_AUTHORIZATION_SERVER = f"{_MCP_RESOURCE.scheme}://{_MCP_RESOURCE.netloc}/o"
 
 # Django Oauth2 Toolkit: OAuth2 Provider Configuration
+# Swappable model name; makemigrations needs it to write FKs to oauth2_provider.Application.
+OAUTH2_PROVIDER_APPLICATION_MODEL = "oauth2_provider.Application"
 OAUTH2_PROVIDER: dict[str, Any] = {
     # oauthlib calls this per token: 1 h for MCP tokens (resource = MCP_RESOURCE_URI), 24 h otherwise.
     "ACCESS_TOKEN_EXPIRE_SECONDS": token_expires_in,
