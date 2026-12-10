@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 from django.conf import settings
 from django.core.cache import cache
 from django.http import HttpResponse
+from django.test import override_settings
 from oauth2_provider.cimd import SafeMetadataFetcher
 from oauth2_provider.models import AccessToken, Application
 from oauth2_provider.settings import oauth2_settings
@@ -119,6 +120,23 @@ class McpOAuthSettingsTests(BaseTestCase):
         self.assertEqual([settings.MCP_RESOURCE_URI], token.resource)
         remaining = (token.expires - token.created).total_seconds()
         self.assertAlmostEqual(MCP_ACCESS_TOKEN_SECONDS, remaining, delta=5)
+
+    def test_host_root_resource_token_expires_in_one_hour(self):
+        # Arrange: DOT matches audiences by URL prefix, so a host-root resource is accepted for /mcp too.
+        host_root = settings.MCP_RESOURCE_URI.rsplit("/mcp", 1)[0]
+        self.client.force_login(self.user)
+        verifier, challenge = _pkce_pair()
+        code = self._authorization_code(challenge, resource=host_root)
+
+        # Act
+        response = self._exchange_code(code, verifier, resource=host_root)
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(MCP_ACCESS_TOKEN_SECONDS, response.json()["expires_in"])
+        token = AccessToken.objects.get(application=self.public_app)
+        self.assertEqual([host_root], token.resource)
+        self.assertTrue(token.allows_audience(settings.MCP_RESOURCE_URI))
 
     def test_mcp_token_without_resource_on_token_request_also_one_hour(self):
         # Arrange: resource only on the authorize request; DOT copies it from the grant onto the token.
@@ -454,6 +472,49 @@ class IsMcpResourceTests(BaseTestCase):
     def test_is_mcp_resource_where_empty_or_other_should_return_false(self):
         # Arrange
         cases = [None, "", [], ["https://other.example/mcp"], [settings.MCP_RESOURCE_URI + "-other"]]
+
+        # Act
+        results = [is_mcp_resource(case) for case in cases]
+
+        # Assert
+        self.assertEqual([False] * len(cases), results)
+
+    @override_settings(MCP_RESOURCE_URI="https://api.cms.itqan.dev/mcp")
+    def test_is_mcp_resource_where_dot_accepts_token_for_mcp_should_return_true(self):
+        # Arrange: every form DOT's allows_audience() accepts for the MCP URI (URL prefix, normalized).
+        cases = [
+            "https://api.cms.itqan.dev",  # host root
+            "https://api.cms.itqan.dev/",
+            "https://api.cms.itqan.dev:443/mcp",  # explicit default port
+            "https://API.cms.itqan.dev/mcp",  # uppercase host
+            "HTTPS://api.cms.itqan.dev/mcp",  # uppercase scheme
+            "https://api.cms.itqan.dev/x/../mcp",  # dot segments
+        ]
+
+        # Act
+        results = {case: is_mcp_resource([case]) for case in cases}
+
+        # Assert
+        self.assertEqual(dict.fromkeys(cases, True), results)
+        for case in cases:
+            token = AccessToken(resource=[case])
+            self.assertTrue(token.allows_audience(settings.MCP_RESOURCE_URI), case)
+
+    @override_settings(MCP_RESOURCE_URI="https://api.cms.itqan.dev/mcp")
+    def test_is_mcp_resource_where_dot_rejects_token_for_mcp_should_return_false(self):
+        # Arrange
+        cases = [
+            None,
+            "",
+            [],
+            ["https://api.cms.itqan.dev/mcp-other"],
+            ["https://api.cms.itqan.dev/mcp/tools"],
+            ["https://api.cms.itqan.dev/other"],
+            ["http://api.cms.itqan.dev/mcp"],  # other scheme
+            ["https://api.cms.itqan.dev:8443/mcp"],  # other port
+            ["https://other.example/mcp"],
+            ["https://evil.example/mcp"],
+        ]
 
         # Act
         results = [is_mcp_resource(case) for case in cases]
