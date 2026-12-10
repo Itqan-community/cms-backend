@@ -392,17 +392,15 @@ class RecitationVersionService:
     ) -> None:
         from apps.content.cache import invalidate_recitation_quality_cache, invalidate_recitation_tracks_cache
         from apps.content.tasks import (
-            delete_recitation_track_files_task,
             notify_asset_version_created,
-            slice_recitation_track_task,
+            queue_recitation_track_files_cleanup,
+            queue_recitation_track_slicing,
             sync_recitations_json_task,
         )
 
         asset_id, quality_id, version_id = quality.asset_id, quality.id, version.id
-        if cleanup:
-            transaction.on_commit(lambda: delete_recitation_track_files_task.delay(cleanup), robust=True)
-        for track_id in new_track_ids:
-            transaction.on_commit(lambda t=track_id: slice_recitation_track_task.delay(t), robust=True)
+        queue_recitation_track_files_cleanup(cleanup)
+        queue_recitation_track_slicing(new_track_ids)
         transaction.on_commit(
             lambda: sync_recitations_json_task.delay(asset_id=asset_id, quality_id=quality_id), robust=True
         )
