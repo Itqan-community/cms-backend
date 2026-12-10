@@ -9,7 +9,7 @@ from ninja import Field, Schema
 from apps.content.cache import invalidate_recitation_quality_cache
 from apps.content.models import RecitationQuality
 from apps.content.services.admin.recitation_track_timings_service import RecitationTrackTimingsService
-from apps.content.tasks import slice_recitation_track_task, sync_recitations_json_task
+from apps.content.tasks import sync_recitations_json_task
 from apps.core.ninja_utils.errors import NinjaErrorResponse
 from apps.core.ninja_utils.permission_required import permission_required
 from apps.core.ninja_utils.request import Request
@@ -204,10 +204,12 @@ def save_track_timings(request: Request, track_id: int, data: TrackTimingsIn):
             sentences=None if data.sentences is None else [item.dict() for item in data.sentences],
         )
         if ayahs_changed:
-            asset_id, quality_id, track_id_ = timings.asset_id, timings.quality_id, timings.track_id
+            asset_id, quality_id = timings.asset_id, timings.quality_id
 
-            # The timings are committed by now: each step runs (and fails) on its own so a failed
-            # JSON rebuild neither turns the saved request into a 500 nor skips the cache and slicing.
+            # The editor saves the draft (B40): nothing served changes and drafts are never
+            # sliced; the export rebuild is a no-op unless the published content differs.
+            # Each step runs (and fails) on its own so a failed JSON rebuild neither turns the
+            # saved request into a 500 nor skips the cache.
             # The export rebuild retries on its own (with backoff) if storage fails.
             transaction.on_commit(
                 lambda: sync_recitations_json_task.delay(asset_id=asset_id, quality_id=quality_id), robust=True
@@ -215,9 +217,6 @@ def save_track_timings(request: Request, track_id: int, data: TrackTimingsIn):
             transaction.on_commit(
                 lambda: invalidate_recitation_quality_cache(asset_id, RecitationQuality.objects.get(pk=quality_id)),
                 robust=True,
-            )
-            transaction.on_commit(
-                lambda: slice_recitation_track_task.delay(track_id_, ayah_keys=ayahs_changed), robust=True
             )
 
     return TrackTimingsSaveOut(**timings.__dict__, changed=changed)

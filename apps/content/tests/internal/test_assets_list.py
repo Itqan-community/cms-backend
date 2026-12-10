@@ -11,11 +11,11 @@ from apps.content.models import (
     MushafLayout,
     RecitationAyahTiming,
     RecitationQuality,
-    RecitationSurahTrack,
     RecitationWordTiming,
     StatusChoice,
 )
 from apps.content.tests.publishing import make_visible
+from apps.content.tests.served_tracks import baker_served_track
 from apps.content.tests.tagging import tagged
 from apps.core.tests.base import BaseTestCase
 
@@ -688,8 +688,7 @@ class ListAssetTest(BaseTestCase):
         )
 
     def _add_timing(self, quality: RecitationQuality) -> None:
-        track = baker.make(
-            RecitationSurahTrack,
+        track = baker_served_track(
             asset=quality.asset,
             quality=quality,
             surah_number=1,
@@ -730,8 +729,7 @@ class ListAssetTest(BaseTestCase):
     def test_list_asset_where_recitation_has_no_ayah_timings_should_report_has_ayah_timings_false(self):
         # Arrange
         asset = self._make_recitation("Untimed Recitation")
-        baker.make(
-            RecitationSurahTrack,
+        baker_served_track(
             asset=asset,
             quality=asset.recitation_qualities.get(is_default=True),
             surah_number=1,

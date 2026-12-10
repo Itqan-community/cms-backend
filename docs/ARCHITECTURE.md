@@ -910,6 +910,9 @@ erDiagram
     Asset ||--o{ RecitationSurahTrack : "owns (denormalized)"
     RecitationSurahTrack ||--o{ RecitationAyahTiming : "has timings"
     RecitationSurahTrack ||--o| RecitationTimingSource : "timings came from"
+    RecitationQuality ||--o{ AssetVersion : "numbered versions"
+    AssetVersion ||--o{ RecitationVersionTrack : "freezes surahs"
+    RecitationVersionTrack }o--o| RecitationTimingSnapshot : "timings (deduplicated)"
     Asset }o--|| Reciter : "performed by"
     Asset }o--|| Riwayah : "follows"
 
@@ -1122,6 +1125,59 @@ single page.
   check rejects any track whose `quality.asset_id` disagrees with its `asset_id`.
 
 **API surface.** No new top-level resources were added.
+
+### Recitation versions (B40)
+
+Recitations follow the text-asset model: edits are a **draft**, and apps get a quality's audio and
+timings only once a version is **approved and published**. Design:
+`docs/superpowers/specs/2026-12-09-recitation-versioning-design.md`.
+
+- **Draft vs published rows.** `RecitationSurahTrack.is_published` splits a quality's tracks
+  in two (unique per `(quality, surah_number, is_published)`):
+  - Draft rows (`false`) are what every portal tool edits: upload, delete, bulk delete, timing
+    upload, the editor, B32 review and B38 approve-all.
+  - Published rows (`true`) are the tracks of `RecitationQuality.published_version`, with their
+    own timing rows and sliced ayah MP3s. Every consumer surface reads only these.
+
+  A quality with no published version serves nothing and is treated like a hidden one.
+- **Versions.** A version is an `AssetVersion` with `recitation_quality` set, numbered per
+  quality (`1.0`, `1.1`, `2.0`, …). "Create version" freezes the draft into
+  `RecitationVersionTrack` rows (surah, `audio_name`, size, duration, original filename) and
+  `timings` → `RecitationTimingSnapshot` (content-addressed by fingerprint, so unchanged timings
+  are stored once). It also records one `AssetVersionChange` per surah that differs from the
+  previous version: `surah` unit, `column` empty, `change_type` added / modified / removed.
+- **Review and publish.**
+  - Reviewers ("Review content") approve or comment on each surah change
+    (`AssetVersionChangeReview`).
+  - "Publish content" publishes a version whose changes are all approved. An older version is a
+    rollback and needs a reason, which the newer versions record as `withdrawal_reason`.
+  - Publishing keeps the published rows of unchanged surahs and rebuilds changed ones in bulk from
+    the snapshots. On commit it then:
+    - slices the new rows
+    - rebuilds the quality's JSON export (and purges its CDN URL)
+    - clears the caches
+    - emails subscribers on updates (not on the first publish)
+- **Storage.** Draft uploads get a unique key, `{quality}/{surah:03}-{token}.mp3`. No writer
+  overwrites a track file, so drafts, published rows and versions share files by name without
+  copying. `delete_recitation_track_files_task` deletes a file only when no draft row, published
+  row or version track names it.
+- **Restore** loads a version into the draft (audio by name, timings from the snapshot, approvals
+  kept where an ayah's times are unchanged). Draft changes not in any version are first saved as
+  their own version. **Delete** is allowed only for the newest version, and never for one that
+  was published.
+- **Migration.** Every quality with tracks became published version `1.0`. The existing rows
+  became the published rows (same ids, files and slices), and draft copies were made with INSERT …
+  SELECT.
+- The per-quality JSON export rows (`AssetVersion` named after the quality slug,
+  `recitation_quality` empty) are built from the published rows; `Asset.get_published_version`
+  ignores numbered recitation versions.
+- **APIs.**
+  - Portal: `recitations/{slug}/qualities/{quality}/versions/`. It covers list, `pending/`,
+    create, `{id}/changes/`, `{id}/changes/approve/`, `{id}/changes/{change_id}/`,
+    `{id}/publish/`, edit, delete and `{id}/restore/`. Qualities expose `published_version`, and
+    recitation list rows `is_published`.
+  - Public: `GET /recitations/{id}/?version=` and `GET /recitations/{id}/versions/` (published
+    versions only).
 
 - Every recitation **track** endpoint accepts an optional `?quality=` filter, resolved by
   `find_quality_by_token`: the value may be a quality's slug **or** its name (matched

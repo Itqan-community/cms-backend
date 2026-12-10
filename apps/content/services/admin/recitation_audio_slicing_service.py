@@ -17,6 +17,7 @@ from django.utils.translation import gettext_lazy as _
 from apps.content.models import RecitationAyahTiming, RecitationSurahTrack
 from apps.content.repositories.storage_key_locks import lock_storage_keys
 from apps.core.ninja_utils.errors import ItqanError
+from apps.core.uploads import recitation_ayah_slice_key
 
 logger = logging.getLogger(__name__)
 
@@ -96,17 +97,18 @@ class RecitationAudioSlicingService:
         _MEDIA_PREFIX = "media/"
         return key if key.startswith(_MEDIA_PREFIX) else f"{_MEDIA_PREFIX}{key}"
 
-    def _build_slice_key(self, asset_id: int, quality_id: int, surah_number: int, ayah_number: int) -> str:
-        """
-        Deterministic storage key for one sliced ayah.
-
-        Mirrors the track key grammar (uploads/assets/{asset_id}/recitations/...)
-        used by ``upload_to_recitation_surah_track_files`` and the direct-upload
-        service's ``_build_key``: the quality segment keeps variants (clear, echo)
-        from overwriting each other, and the per-surah directory plus ayah leaf
-        keeps slices from colliding with the track file itself.
-        """
-        return f"uploads/assets/{asset_id}/recitations/{quality_id}/{surah_number:03}/ayah_{ayah_number:03}.mp3"
+    def _build_slice_key(
+        self,
+        asset_id: int,
+        quality_id: int,
+        surah_number: int,
+        ayah_number: int,
+        audio_name: str,
+        start_ms: int,
+        end_ms: int,
+    ) -> str:
+        """Content-addressed storage key for one sliced ayah (see ``recitation_ayah_slice_key``)."""
+        return recitation_ayah_slice_key(asset_id, quality_id, surah_number, ayah_number, audio_name, start_ms, end_ms)
 
     def slice_track(self, track_id: int, ayah_keys: list[str] | None = None) -> dict[str, Any]:
         """Slice the ayahs of one track (all of them, or only ``ayah_keys``).
@@ -121,6 +123,11 @@ class RecitationAudioSlicingService:
                 message=_("Recitation track {track_id} not found.").format(track_id=track_id),
                 status_code=404,
             ) from exc
+
+        if not track.is_published:
+            # Drafts are never served, so their ayahs are not sliced (B40): publishing a
+            # version creates the published rows, and those are sliced.
+            return {"track_id": track.id, "asset_id": track.asset_id, "sliced": 0, "keys": []}
 
         timings = list(track.ayah_timings.all().order_by("start_ms"))
         if not timings:
@@ -172,7 +179,15 @@ class RecitationAudioSlicingService:
 
             for timing in timings:
                 ayah_number = self._parse_ayah_number(timing.ayah_key, track.surah_number)
-                key = self._build_slice_key(track.asset_id, track.quality_id, track.surah_number, ayah_number)
+                key = self._build_slice_key(
+                    track.asset_id,
+                    track.quality_id,
+                    track.surah_number,
+                    ayah_number,
+                    track.audio_file.name,
+                    timing.start_ms,
+                    timing.end_ms,
+                )
                 output_path = temp_dir / f"{track.surah_number:03}_{ayah_number:03}.mp3"
                 self._run_ffmpeg(source_path, output_path, timing.start_ms, timing.end_ms, audio_params)
                 file_size = output_path.stat().st_size
@@ -209,9 +224,16 @@ class RecitationAudioSlicingService:
                             status_code=503,
                         ) from exc
 
-                    # Persist the sliced file reference on the timing row (it already exists;
-                    # re-running the slicer overwrites in place). size_bytes comes from the
-                    # actual on-disk file, not from an approximation.
+                    # Persist the sliced file reference on the timing row. The key is
+                    # content-addressed, so re-slicing unchanged content writes the same object;
+                    # a slice under an older name (the fixed pre-B40 key) is removed after
+                    # commit. size_bytes comes from the actual on-disk file, not an approximation.
+                    old_name = timing.audio_file.name if timing.audio_file else ""
+                    if old_name and old_name != key:
+                        transaction.on_commit(
+                            lambda name=old_name: _delete_storage_files([name]),
+                            robust=True,
+                        )
                     timing.audio_file = key
                     timing.size_bytes = file_size
                     timing.save(update_fields=["audio_file", "size_bytes"])
@@ -360,3 +382,9 @@ class RecitationAudioSlicingService:
                 message=_("Failed to slice ayah audio with ffmpeg."),
                 status_code=503,
             )
+
+
+def _delete_storage_files(file_names: list[str]) -> None:
+    from apps.content.tasks import delete_storage_files_task
+
+    delete_storage_files_task.delay(file_names)

@@ -101,6 +101,14 @@ msgstr "المورد ذو المعرف {slug} غير موجود."
 msgid "Quality {quality} not found."
 msgstr "لم يتم العثور على الجودة {quality}."
 
+#, python-brace-format
+msgid "Quality {slug} not found for this recitation."
+msgstr "لم يُعثر على الجودة {slug} في هذه التلاوة."
+
+#, python-brace-format
+msgid "Version {id} not found for this quality."
+msgstr "لم يُعثر على الإصدار {id} في هذه الجودة."
+
 msgid "The column mapping must map each field to a column number."
 msgstr "يجب أن تربط مطابقة الأعمدة كل حقل برقم عمود."
 
@@ -927,6 +935,32 @@ msgstr "انتهت مهلة تجهيز المقطع الصوتي لنطاق ال
 
 msgid "Failed to build ayah-range audio with ffmpeg."
 msgstr "تعذر إنشاء المقطع الصوتي لنطاق الآيات باستخدام ffmpeg."
+
+#, python-brace-format
+msgid "Version {name} not found for this quality."
+msgstr "لم يُعثر على الإصدار {name} في هذه الجودة."
+
+msgid "Nothing changed since the latest version of this quality."
+msgstr "لم يتغير شيء منذ آخر إصدار لهذه الجودة."
+
+msgid "This change was not found."
+msgstr "لم يُعثر على هذا التغيير."
+
+msgid "Write a comment to explain what needs fixing."
+msgstr "اكتب تعليقًا يوضح ما يحتاج إلى إصلاح."
+
+msgid "This version was already published; its review can't change."
+msgstr "نُشر هذا الإصدار من قبل، فلا يمكن تغيير مراجعته."
+
+msgid "A version that was published can't be deleted."
+msgstr "لا يمكن حذف إصدار سبق نشره."
+
+msgid "Only the newest version of a quality can be deleted."
+msgstr "لا يمكن حذف إلا أحدث إصدار للجودة."
+
+#, python-brace-format
+msgid "Changes saved before restoring version {name}"
+msgstr "تغييرات حُفظت قبل استعادة الإصدار {name}"
 
 msgid "Reciter name (Arabic or English) is required."
 msgstr "اسم القارئ (بالعربية أو الإنجليزية) مطلوب."
@@ -2122,6 +2156,8 @@ msgstr[2] "مدخلان"
 msgstr[3] "مدخلات"
 msgstr[4] "مدخلاً"
 msgstr[5] "مدخل"
+
+
 
 #~ msgid "API key has expired."
 #~ msgstr "انتهت صلاحية مفتاح API."

@@ -90,3 +90,30 @@ class TestAssetVersionNotifier(BaseTestCase):
 
         # Assert
         self.assertEqual(len(mail.outbox), 0)
+
+    def test_notify_new_version_where_recitation_version_should_name_its_quality(self):
+        # Arrange
+        from apps.content.models import Qiraah, RecitationQuality, Reciter
+
+        asset = baker.make(
+            Asset,
+            name="Recitation",
+            category="recitation",
+            status=StatusChoice.READY,
+            reciter=baker.make(Reciter, name="Notifier Reciter", slug="notifier-reciter"),
+            qiraah=baker.make(Qiraah, name="Notifier Qiraah"),
+            riwayah=None,
+        )
+        quality = RecitationQuality.objects.create(asset=asset, name="With echo", name_en="With echo")
+        user = baker.make(User, email="listener@example.com", preferred_language=LanguageChoice.ENGLISH)
+        request = baker.make(AssetAccessRequest, developer_user=user, asset=asset, status="approved")
+        baker.make(AssetAccess, asset_access_request=request, user=user, asset=asset, effective_license="CC0")
+        baker.make(AssetVersion, asset=asset, name="1.0", recitation_quality=quality)
+        version = baker.make(AssetVersion, asset=asset, name="1.1", recitation_quality=quality, summary="Fixed cuts")
+
+        # Act
+        AssetVersionNotifier().notify_new_version(version.pk)
+
+        # Assert
+        bodies = " ".join(m.body + " ".join(str(a[0]) for a in getattr(m, "alternatives", [])) for m in mail.outbox)
+        self.assertIn("1.1 (With echo)", bodies)

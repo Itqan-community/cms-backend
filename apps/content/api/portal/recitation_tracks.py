@@ -93,7 +93,8 @@ def list_tracks(request: Request, recitation_slug: str, quality: str | None = Qu
         quality_filter = {"quality__is_default": True}
 
     return with_track_timing_coverage(
-        RecitationSurahTrack.objects.filter(asset_id=asset.id, **quality_filter)
+        # The portal lists and edits the quality's draft (B40).
+        RecitationSurahTrack.objects.filter(asset_id=asset.id, is_published=False, **quality_filter)
         .select_related("quality")
         .order_by("surah_number")
     ).annotate(reviewed_ayahs_count=track_reviewed_ayahs_expression())

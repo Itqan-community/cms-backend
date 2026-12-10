@@ -53,7 +53,9 @@ class RecitationTracksUploadAPITest(BaseTestCase):
             name="Portal Recitation",
         )
         self.upload_quality = self.recitation_asset.recitation_qualities.get(is_default=True)
-        self.upload_key = f"uploads/assets/{self.recitation_asset.id}/recitations/{self.upload_quality.id}/002.mp3"
+        self.upload_key = (
+            f"uploads/assets/{self.recitation_asset.id}/recitations/{self.upload_quality.id}/002-0123456789ab.mp3"
+        )
 
         self.non_recitation_asset = baker.make(
             Asset,

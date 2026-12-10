@@ -491,11 +491,14 @@ class Asset(DeleteFilesOnDeleteMixin, BaseModel):
         skipping versions an admin removed (a published version can't be removed).
         """
         if self.category not in PUBLISHED_VERSION_CATEGORIES:
+            # A recitation's numbered versions (snapshots of a quality) are not files to
+            # download: consumers get the live JSON export row, as before versions existed.
             return (
                 self.versions.filter(
                     state=VersionStateChoice.PUBLISHED,
                     asset_language__language=language or self.language,
                     removed_at__isnull=True,
+                    recitation_quality__isnull=True,
                 )
                 .order_by("-created_at")
                 .first()
@@ -776,8 +779,26 @@ class AssetVersion(DeleteFilesOnDeleteMixin, BaseModel):
         ),
     )
 
+    recitation_quality = models.ForeignKey(
+        "content.RecitationQuality",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="versions",
+        help_text=(
+            "Recitations: the quality this numbered version is a snapshot of (its tracks are "
+            "RecitationVersionTrack rows). Empty on every other version, including a recitation's "
+            "live JSON export row, which is named after the quality slug."
+        ),
+    )
+
     class Meta:
         constraints = [
+            models.UniqueConstraint(
+                fields=["recitation_quality", "name"],
+                condition=models.Q(recitation_quality__isnull=False),
+                name="unique_recitation_version_name_per_quality",
+            ),
             # At most one in-flight draft per (asset, language) (shared, get-or-create).
             models.UniqueConstraint(
                 fields=["asset", "asset_language"],
@@ -1148,7 +1169,10 @@ class AssetVersionChange(BaseModel):
         # No real default: ``save()`` fills the asset's first column. Declaring one
         # keeps factories (model_bakery) from inventing an unrelated column.
         default=None,
-        help_text="The text column of the changed cell",
+        # Empty only on a recitation version's surah changes (B40), which have no text column.
+        null=True,
+        blank=True,
+        help_text="The text column of the changed cell; empty on a recitation version's surah change",
     )
     change_type = models.CharField(max_length=10, choices=ChangeTypeChoice)
     old_text = models.TextField(blank=True, help_text="Previous text; empty for added")
@@ -1196,8 +1220,9 @@ class AssetVersionChange(BaseModel):
         return f"AssetVersionChange(version_id={self.version_id}, unit={self.unit_id}, {self.change_type})"
 
     def save(self, *args, **kwargs):
-        # As on AssetVersionEntry: a fallback for single-row saves only.
-        if self.column_id is None and self.version_id is not None:
+        # As on AssetVersionEntry: a fallback for single-row saves only. A recitation
+        # version's surah change (B40) has no text column.
+        if self.column_id is None and self.version_id is not None and self.version.recitation_quality_id is None:
             self.column = self.version.asset.ensure_text_columns()[0]
         super().save(*args, **kwargs)
 
@@ -1580,6 +1605,17 @@ class RecitationQuality(BaseModel):
         db_index=True,
         help_text="When false, the quality is omitted from public/tenant APIs and its timings export is withdrawn.",
     )
+    published_version = models.ForeignKey(
+        "AssetVersion",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text=(
+            "The recitation version apps get (B40). Its tracks are the quality's is_published rows; "
+            "empty until a first version is published, and then nothing of the quality is served."
+        ),
+    )
 
     class Meta:
         verbose_name_plural = "recitation qualities"
@@ -1612,6 +1648,11 @@ class RecitationQuality(BaseModel):
 
 class RecitationSurahTrack(DeleteFilesOnDeleteMixin, BaseModel):
     """Audio track per-surah for a recitation Asset"""
+
+    # A draft row, the published row and recitation versions share audio files (B40), so
+    # deleting one row must not delete its file: a post_delete receiver hands the names to
+    # the reference-checked cleanup task instead.
+    shared_file_fields = ("audio_file", "waveform_peaks")
 
     history = HistoricalRecords(
         app="simple_history",
@@ -1665,10 +1706,24 @@ class RecitationSurahTrack(DeleteFilesOnDeleteMixin, BaseModel):
         ),
     )
 
+    is_published = models.BooleanField(
+        default=False,
+        db_index=True,
+        help_text=(
+            "False: the quality's draft, which every portal tool edits and nothing serves. "
+            "True: a track of the quality's published version, the only rows consumers read (B40)."
+        ),
+    )
+
     class Meta:
         # Uniqueness is per quality, not per asset: an asset may publish the same surah
-        # once in each of its variants (clear, with echo, 128kbps, ...).
-        unique_together = [["quality", "surah_number"]]
+        # once in each of its variants (clear, with echo, 128kbps, ...). A surah has at most
+        # one draft row and one published row per quality.
+        constraints = [
+            models.UniqueConstraint(
+                fields=["quality", "surah_number", "is_published"], name="unique_track_per_quality_surah_state"
+            )
+        ]
         indexes = [
             models.Index(fields=["quality", "surah_number"]),
             models.Index(fields=["asset", "surah_number"]),
@@ -1899,6 +1954,58 @@ class RecitationTimingSource(BaseModel):
 
     def __str__(self) -> str:
         return f"RecitationTimingSource(track={self.track_id}, made_by={self.made_by}, method={self.method})"
+
+
+class RecitationTimingSnapshot(BaseModel):
+    """The timings of one surah track, frozen for recitation versions.
+
+    Content-addressed: ``fingerprint`` is the sha256 of the canonical ``data`` JSON, so a
+    surah whose timings did not change between versions is stored once. ``data`` holds
+    ``ayahs`` / ``words`` / ``sentences`` (lists of rows) and ``source`` (the Marqoom timing
+    metadata, or null). Review state is editorial and not part of it.
+    """
+
+    fingerprint = models.CharField(max_length=64, unique=True, help_text="sha256 of the canonical timing JSON")
+    data = models.JSONField(help_text="Frozen ayah, word and sentence timings plus the timing source")
+    ayah_count = models.PositiveIntegerField(default=0)
+    word_count = models.PositiveIntegerField(default=0)
+    sentence_count = models.PositiveIntegerField(default=0)
+
+    def __str__(self) -> str:
+        return f"RecitationTimingSnapshot({self.fingerprint[:12]})"
+
+
+class RecitationVersionTrack(BaseModel):
+    """One surah of a recitation version: its audio file and timings as they were frozen.
+
+    ``audio_name`` is the storage name of the uploaded file. No writer overwrites a track file
+    in place (draft uploads get a unique key), so the name alone identifies the audio, and a
+    file is deleted only when no draft row, published row or version track names it.
+    """
+
+    version = models.ForeignKey(AssetVersion, on_delete=models.CASCADE, related_name="recitation_tracks")
+    surah_number = models.PositiveSmallIntegerField(validators=[MinValueValidator(1), MaxValueValidator(114)])
+    audio_name = models.CharField(max_length=512, help_text="Storage name of the audio file")
+    size_bytes = models.PositiveBigIntegerField(default=0)
+    duration_ms = models.PositiveIntegerField(default=0)
+    original_filename = models.CharField(max_length=512, blank=True, default="")
+    timings = models.ForeignKey(
+        RecitationTimingSnapshot,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="version_tracks",
+        help_text="Frozen timings; empty when the surah had none",
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["version", "surah_number"], name="unique_surah_per_recitation_version")
+        ]
+        indexes = [models.Index(fields=["audio_name"])]
+
+    def __str__(self) -> str:
+        return f"RecitationVersionTrack(version={self.version_id}, surah={self.surah_number})"
 
 
 class ContentIssueReport(BaseModel):

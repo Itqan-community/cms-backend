@@ -455,7 +455,13 @@ def latest_version_ids(asset_id: int, category: str) -> set[int]:
             )
         )
     return set(
-        AssetVersion.objects.filter(asset_id=asset_id, state=VersionStateChoice.PUBLISHED, removed_at__isnull=True)
+        AssetVersion.objects.filter(
+            asset_id=asset_id,
+            state=VersionStateChoice.PUBLISHED,
+            removed_at__isnull=True,
+            # Numbered recitation versions are pins, not what consumers are served (B40).
+            recitation_quality__isnull=True,
+        )
         .order_by("asset_language_id", "-created_at")
         .distinct("asset_language_id")
         .values_list("id", flat=True)
@@ -560,10 +566,11 @@ def first_seen(
 
 
 def recitation_coverage(assets: QuerySet) -> list[dict[str, Any]]:
-    """Per recitation asset: name, surahs in its default quality, and tracks with / without ayah timings."""
+    """Per recitation asset: name, surahs in its default quality's published version, and tracks
+    with / without ayah timings."""
     timed = RecitationAyahTiming.objects.filter(track=OuterRef("pk"))
     tracks = (
-        RecitationSurahTrack.objects.filter(asset__in=assets, quality__is_default=True)
+        RecitationSurahTrack.objects.filter(asset__in=assets, quality__is_default=True, is_published=True)
         .annotate(timed=Exists(timed))
         .values("asset_id")
         .annotate(

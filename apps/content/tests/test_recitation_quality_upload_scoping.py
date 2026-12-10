@@ -23,6 +23,7 @@ from apps.content.services.admin.asset_recitation_ayah_timestamps_upload_service
 )
 from apps.content.services.admin.asset_recitation_json_file_sync_service import sync_asset_recitations_json_file
 from apps.content.services.validate_recitation_tracks_upload_service import ValidateRecitationTracksUploadService
+from apps.content.tests.served_tracks import served_track
 from apps.core.ninja_utils.errors import ItqanError
 from apps.core.tests.base import BaseTestCase
 
@@ -42,13 +43,25 @@ class RecitationQualityUploadScopingTest(BaseTestCase):
 
     def test_build_key_where_two_qualities_should_produce_distinct_storage_keys(self):
         # Arrange / Act - this is what stops variants overwriting each other in R2
-        default_key = self.service._build_key(self.asset.id, self.default_quality.id, 1)
-        echo_key = self.service._build_key(self.asset.id, self.echo_quality.id, 1)
+        default_key = self.service._build_key(self.asset.id, self.default_quality.id, 1, "0123456789ab")
+        echo_key = self.service._build_key(self.asset.id, self.echo_quality.id, 1, "0123456789ab")
 
         # Assert
         self.assertNotEqual(default_key, echo_key)
-        self.assertEqual(default_key, f"uploads/assets/{self.asset.id}/recitations/{self.default_quality.id}/001.mp3")
-        self.assertEqual(echo_key, f"uploads/assets/{self.asset.id}/recitations/{self.echo_quality.id}/001.mp3")
+        prefix = f"uploads/assets/{self.asset.id}/recitations"
+        self.assertEqual(default_key, f"{prefix}/{self.default_quality.id}/001-0123456789ab.mp3")
+        self.assertEqual(echo_key, f"{prefix}/{self.echo_quality.id}/001-0123456789ab.mp3")
+
+    def test_start_upload_where_same_surah_uploaded_twice_should_use_a_new_key_each_time(self):
+        # Arrange / Act - B40: an upload never overwrites a file a published track still serves
+        s3 = Mock()
+        s3.create_multipart_upload.return_value = {"UploadId": "upload-1"}
+        with patch.object(self.service, "_get_s3_client", return_value=s3):
+            first = self.service.start_upload(asset_id=self.asset.id, filename="anything_001.mp3")
+            second = self.service.start_upload(asset_id=self.asset.id, filename="anything_001.mp3")
+
+        # Assert
+        self.assertNotEqual(first["key"], second["key"])
 
     def test_start_upload_where_quality_id_given_should_use_that_quality_in_key(self):
         # Arrange
@@ -108,7 +121,7 @@ class RecitationQualityUploadScopingTest(BaseTestCase):
         with patch.object(self.service, "_get_s3_client", return_value=s3):
             for quality in (self.default_quality, self.echo_quality):
                 self.service.finish_upload(
-                    key=self.service._build_key(self.asset.id, quality.id, 1),
+                    key=self.service._build_key(self.asset.id, quality.id, 1, "0123456789ab"),
                     upload_id="upload-1",
                     parts=[{"ETag": "etag-1", "PartNumber": 1}],
                     asset_id=self.asset.id,
@@ -251,8 +264,11 @@ class RecitationQualityTimingScopingTest(BaseTestCase):
         self.assertEqual(first_version.pk, second_version.pk)
 
     def test_sync_json_should_contain_only_the_requested_quality_tracks(self):
-        # Arrange - give the echo track a timing so the payloads differ
-        RecitationAyahTiming.objects.create(track=self.echo_track, ayah_key="1:1", start_ms=5, end_ms=10)
+        # Arrange - published rows of both qualities (the export holds the published version,
+        # B40); the echo one has a timing so the payloads differ
+        served_track(asset=self.asset, quality=self.default_quality, surah_number=1, audio_file="d/001.mp3")
+        echo = served_track(asset=self.asset, quality=self.echo_quality, surah_number=1, audio_file="e/001.mp3")
+        RecitationAyahTiming.objects.create(track=echo, ayah_key="1:1", start_ms=5, end_ms=10)
 
         # Act
         version, _filename = sync_asset_recitations_json_file(asset_id=self.asset.id, quality_id=self.echo_quality.id)

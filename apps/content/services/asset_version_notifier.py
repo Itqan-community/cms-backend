@@ -16,7 +16,7 @@ class AssetVersionNotifier:
         logger.info(f"Notifying subscribers [asset_version_id={asset_version_id}]")
 
         try:
-            asset_version = AssetVersion.objects.select_related("asset").get(pk=asset_version_id)
+            asset_version = AssetVersion.objects.select_related("asset", "recitation_quality").get(pk=asset_version_id)
         except AssetVersion.DoesNotExist:
             logger.warning(f"AssetVersion not found, skipping email [asset_version_id={asset_version_id}]")
             return
@@ -48,7 +48,12 @@ class AssetVersionNotifier:
         subject = format_lazy(_("New Update for {asset_name}"), asset_name=asset_version.asset.name)
         context = {
             "asset_name": asset_version.asset.name,
-            "version": asset_version.name,
+            # A recitation version belongs to one quality (B40): say which.
+            "version": (
+                f"{asset_version.name} ({asset_version.recitation_quality.name})"
+                if asset_version.recitation_quality_id
+                else asset_version.name
+            ),
             "summary": asset_version.summary,
         }
 

@@ -197,6 +197,11 @@ CLOUDFLARE_R2_ENDPOINT = config("CLOUDFLARE_R2_ENDPOINT", default="")
 CLOUDFLARE_R2_ACCESS_KEY_ID = config("CLOUDFLARE_R2_ACCESS_KEY_ID", default="")
 CLOUDFLARE_R2_SECRET_ACCESS_KEY = config("CLOUDFLARE_R2_SECRET_ACCESS_KEY", default="")
 CLOUDFLARE_R2_PUBLIC_BASE_URL = config("CLOUDFLARE_R2_PUBLIC_BASE_URL", default="")
+# Purging the storage edge cache after a served file is rewritten in place (B40: the
+# recitations JSON export). Zone of CLOUDFLARE_R2_PUBLIC_BASE_URL; token needs Cache Purge.
+# Both empty: no purge (the edge keeps the old file until its cache TTL ends).
+CLOUDFLARE_ZONE_ID = config("CLOUDFLARE_ZONE_ID", default="")
+CLOUDFLARE_CACHE_PURGE_TOKEN = config("CLOUDFLARE_CACHE_PURGE_TOKEN", default="")
 
 # Read-only ayah-slicing sizing inputs for the estimate_ayah_slicing_size management
 # command (issue #412 storage-sizing criterion). All optional: a value of 0 disables

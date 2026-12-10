@@ -12,6 +12,7 @@ from apps.content.models import (
     RecitationSentenceTiming,
     RecitationSurahTrack,
     RecitationTimingSource,
+    RecitationVersionTrack,
     RecitationWordTiming,
 )
 from apps.content.repositories.bulk_history import bulk_create_deletion_history
@@ -24,24 +25,27 @@ class RecitationTrackRepository:
 
     def get_recitation_tracks_surah_numbers_by_quality_id(self, quality_id: int) -> set[int]:
         """
-        Return the surah numbers already uploaded into the given quality.
+        Return the surah numbers already uploaded into the given quality's draft.
 
         Scoped to the quality rather than the asset: the same surah legitimately
         exists once per variant, so an asset-wide check would wrongly report a
         surah as already uploaded when only a *different* variant has it.
         """
-        return set(self.model.objects.filter(quality_id=quality_id).values_list("surah_number", flat=True))
+        return set(
+            self.model.objects.filter(quality_id=quality_id, is_published=False).values_list("surah_number", flat=True)
+        )
 
     def get_recitation_tracks_by_ids(
         self, track_ids: list[int], publisher_q: Q | None = None, lock: bool = False
     ) -> list[RecitationSurahTrack]:
         """
-        Return tracks whose IDs are in track_ids, optionally scoped by publisher membership via the parent asset.
+        Return draft tracks whose IDs are in track_ids, optionally scoped by publisher membership via the
+        parent asset. Published rows are never edited directly (B40): only publishing a version changes them.
 
         ``lock`` takes a row lock on the tracks (inside a transaction), so two deletes of the
         same tracks can't both write their history.
         """
-        qs = self.model.objects.filter(id__in=track_ids).select_related("quality")
+        qs = self.model.objects.filter(id__in=track_ids, is_published=False).select_related("quality")
         if publisher_q is not None:
             qs = qs.filter(publisher_q)
         if lock:
@@ -100,8 +104,10 @@ class RecitationTrackRepository:
         return file_names
 
     def get_file_names_in_use(self, names: list[str]) -> set[str]:
-        """The subset of ``names`` that a track or an ayah timing still stores."""
+        """The subset of ``names`` that a track (draft or published), an ayah timing or a
+        recitation version still stores (B40: they share audio files)."""
         in_use = set(self.model.objects.filter(audio_file__in=names).values_list("audio_file", flat=True))
+        in_use |= set(RecitationVersionTrack.objects.filter(audio_name__in=names).values_list("audio_name", flat=True))
         in_use |= set(self.model.objects.filter(waveform_peaks__in=names).values_list("waveform_peaks", flat=True))
         in_use |= set(RecitationAyahTiming.objects.filter(audio_file__in=names).values_list("audio_file", flat=True))
         return in_use
@@ -127,15 +133,15 @@ class RecitationTrackRepository:
             field.storage.delete(previous)
 
     def track_exists(self, *, asset_id: int, quality_id: int, surah_number: int) -> bool:
-        return self.model.objects.filter(asset_id=asset_id, quality_id=quality_id, surah_number=surah_number).exists()
-
-    def audio_file_in_use(self, name: str) -> bool:
-        """Whether any track stores ``name`` as its audio file."""
-        return self.model.objects.filter(audio_file=name).exists()
+        """Whether the quality's draft already has a track for this surah."""
+        return self.model.objects.filter(
+            asset_id=asset_id, quality_id=quality_id, surah_number=surah_number, is_published=False
+        ).exists()
 
     def get_track_ids_for_waveform_peaks(self, only_missing: bool = True) -> list[int]:
-        """Track ids with an audio file, optionally only those whose peaks are not computed yet."""
-        qs = self.model.objects.exclude(audio_file="")
+        """Draft track ids with an audio file (peaks are for the editor, which edits drafts),
+        optionally only those whose peaks are not computed yet."""
+        qs = self.model.objects.filter(is_published=False).exclude(audio_file="")
         if only_missing:
             qs = qs.filter(waveform_peaks="")
         return list(qs.order_by("id").values_list("id", flat=True))

@@ -31,9 +31,17 @@ class QualityOut(TimingCoverageOut):
     slug: str
     is_default: bool
     is_visible: bool
+    published_version: str | None = Field(
+        None, description="The version apps get (B40); null until a first version is published"
+    )
     tracks_count: int = 0
     created_at: AwareDatetime
     updated_at: AwareDatetime
+
+    @staticmethod
+    def resolve_published_version(obj) -> str | None:
+        version = obj.published_version if obj.published_version_id else None
+        return version.name if version else None
 
     @staticmethod
     def resolve_tracks_count(obj) -> int:

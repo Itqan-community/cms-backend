@@ -16,6 +16,7 @@ from apps.content.models import (
     RecitationSurahTrack,
     StatusChoice,
 )
+from apps.content.tests.served_tracks import serve_quality, served_track
 from apps.core.ninja_utils.paginations import DEFAULT_PAGE_SIZE
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
@@ -94,7 +95,7 @@ class PublicRecitationQualityFilteringTest(BaseTestCase):
 
         # Default quality: surahs 1 and 2. Echo quality: surah 1 only, different duration.
         for surah_number in (1, 2):
-            RecitationSurahTrack.objects.create(
+            served_track(
                 asset=self.asset,
                 quality=self.default_quality,
                 surah_number=surah_number,
@@ -102,7 +103,7 @@ class PublicRecitationQualityFilteringTest(BaseTestCase):
                 size_bytes=512,
                 audio_file=SimpleUploadedFile(f"{surah_number:03}.mp3", b"dummy"),
             )
-        self.echo_track = RecitationSurahTrack.objects.create(
+        self.echo_track = served_track(
             asset=self.asset,
             quality=self.echo_quality,
             surah_number=1,
@@ -192,7 +193,7 @@ class PublicRecitationQualityFilteringTest(BaseTestCase):
     def test_list_tracks_where_quality_is_arabic_name_should_return_that_quality(self):
         # Arrange
         arabic = RecitationQuality.objects.create(asset=self.asset, name="مع صدى", name_ar="مع صدى")
-        RecitationSurahTrack.objects.create(
+        served_track(
             asset=self.asset,
             quality=arabic,
             surah_number=3,
@@ -215,7 +216,7 @@ class PublicRecitationQualityFilteringTest(BaseTestCase):
         # Arrange - a quality literally *named* "with-echo", colliding with the other
         # quality's slug. The slug is the canonical identifier and must win.
         named_like_a_slug = RecitationQuality.objects.create(asset=self.asset, name="with-echo", name_en="with-echo")
-        RecitationSurahTrack.objects.create(
+        served_track(
             asset=self.asset,
             quality=named_like_a_slug,
             surah_number=4,
@@ -245,9 +246,9 @@ class PublicRecitationQualityFilteringTest(BaseTestCase):
         self.assertEqual(404, response.status_code, response.content)
         self.assertEqual("quality_not_found", response.json()["error_name"])
 
-    def test_list_tracks_where_quality_exists_but_empty_should_return_empty_200(self):
+    def test_list_tracks_where_quality_published_but_empty_should_return_empty_200(self):
         # Arrange
-        RecitationQuality.objects.create(asset=self.asset, name="Video", name_en="Video")
+        serve_quality(RecitationQuality.objects.create(asset=self.asset, name="Video", name_en="Video"))
         self.authenticate_client(self.app)
 
         # Act
@@ -256,6 +257,19 @@ class PublicRecitationQualityFilteringTest(BaseTestCase):
         # Assert
         self.assertEqual(200, response.status_code, response.content)
         self.assertEqual([], response.json()["results"])
+
+    def test_list_tracks_where_quality_has_no_published_version_should_return_404(self):
+        # Arrange - drafts exist, but nothing of the quality was published (B40)
+        video = RecitationQuality.objects.create(asset=self.asset, name="Video", name_en="Video")
+        RecitationSurahTrack.objects.create(asset=self.asset, quality=video, surah_number=1, audio_file="x/001.mp3")
+        self.authenticate_client(self.app)
+
+        # Act
+        response = self.client.get(f"/recitations/{self.asset.id}/?quality=video")
+
+        # Assert
+        self.assertEqual(404, response.status_code, response.content)
+        self.assertEqual("quality_not_found", response.json()["error_name"])
 
     def test_list_tracks_where_two_qualities_requested_should_not_share_cache_entries(self):
         # Arrange - this is the regression that would serve one variant's audio for another
@@ -328,7 +342,8 @@ class PublicRecitationQualityFilteringTest(BaseTestCase):
                 reciter=baker.make("content.Reciter", name=f"Reciter {index}"),
                 riwayah=baker.make("content.Riwayah", name=f"Riwayah {index}"),
             )
-            RecitationQuality.objects.create(asset=extra, name="With echo", name_en="With echo")
+            serve_quality(extra.recitation_qualities.get(is_default=True))
+            serve_quality(RecitationQuality.objects.create(asset=extra, name="With echo", name_en="With echo"))
         self.authenticate_client(self.app)
 
         # Act

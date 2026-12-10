@@ -13,9 +13,9 @@ from apps.content.models import (
     AssetTemplateChoice,
     CategoryChoice,
     RecitationAyahTiming,
-    RecitationSurahTrack,
     StatusChoice,
 )
+from apps.content.tests.served_tracks import baker_served_track
 from apps.core.ninja_utils.paginations import (
     DEFAULT_PAGE_SIZE,
     PUBLIC_RECITATION_MAX_PAGE_SIZE,
@@ -49,8 +49,7 @@ class RecitationTracksTest(BaseTestCase):
 
     def test_list_recitation_tracks_should_return_tracks_ordered_by_surah_number(self):
         # Arrange
-        baker.make(
-            RecitationSurahTrack,
+        baker_served_track(
             asset=self.asset,
             quality=self.asset.recitation_qualities.get(is_default=True),
             surah_number=2,
@@ -58,8 +57,7 @@ class RecitationTracksTest(BaseTestCase):
             size_bytes=1024,
             audio_file=SimpleUploadedFile(name="test.mp3", content=b"dummy", content_type="audio/mpeg"),
         )
-        baker.make(
-            RecitationSurahTrack,
+        baker_served_track(
             asset=self.asset,
             quality=self.asset.recitation_qualities.get(is_default=True),
             surah_number=1,
@@ -90,8 +88,7 @@ class RecitationTracksTest(BaseTestCase):
     def test_list_recitation_tracks_should_include_audio_url_when_audio_file_exists(self):
         # Arrange
         audio_file = SimpleUploadedFile("test.mp3", b"dummy", content_type="audio/mpeg")
-        baker.make(
-            RecitationSurahTrack,
+        baker_served_track(
             asset=self.asset,
             quality=self.asset.recitation_qualities.get(is_default=True),
             surah_number=1,
@@ -111,7 +108,10 @@ class RecitationTracksTest(BaseTestCase):
 
         item = items[0]
         self.assertIsNotNone(item["audio_url"])
-        self.assertIn(f"/assets/{self.asset.id}/recitations/001", item["audio_url"])
+        self.assertIn(
+            f"/assets/{self.asset.id}/recitations/{self.asset.recitation_qualities.get(is_default=True).id}/001-",
+            item["audio_url"],
+        )
 
     def test_list_recitation_tracks_for_nonexistent_or_invalid_asset_should_return_404(self):
         self.authenticate_client(self.app)
@@ -149,8 +149,7 @@ class RecitationTracksTest(BaseTestCase):
 
     def test_list_recitation_tracks_where_timings_exist_should_embed_timings(self):
         # Arrange
-        track = baker.make(
-            RecitationSurahTrack,
+        track = baker_served_track(
             asset=self.asset,
             quality=self.asset.recitation_qualities.get(is_default=True),
             surah_number=1,
@@ -193,8 +192,7 @@ class RecitationTracksTest(BaseTestCase):
 
     def test_list_recitation_tracks_where_no_timings_should_return_empty_ayahs_timings(self):
         # Arrange
-        baker.make(
-            RecitationSurahTrack,
+        baker_served_track(
             asset=self.asset,
             quality=self.asset.recitation_qualities.get(is_default=True),
             surah_number=1,
@@ -217,8 +215,7 @@ class RecitationTracksTest(BaseTestCase):
         # Forward-guard: verifies timings return ordered by start_ms after removal of the
         # Python sorted() call. Insertion order is intentionally scrambled so the test
         # would catch any future regression that drops the Prefetch ORDER BY.
-        track = baker.make(
-            RecitationSurahTrack,
+        track = baker_served_track(
             asset=self.asset,
             quality=self.asset.recitation_qualities.get(is_default=True),
             surah_number=1,
@@ -274,8 +271,7 @@ class RecitationTracksPageSizeCapTest(BaseTestCase):
             authorization_grant_type="password",
         )
         for surah_number in range(1, 4):
-            baker.make(
-                RecitationSurahTrack,
+            baker_served_track(
                 asset=self.asset,
                 quality=self.asset.recitation_qualities.get(is_default=True),
                 surah_number=surah_number,
@@ -377,8 +373,7 @@ class RecitationTracksAccessControlTest(BaseTestCase):
             reciter=baker.make("content.Reciter", name="Test Reciter"),
             riwayah=baker.make("content.Riwayah", name="Test Riwayah"),
         )
-        baker.make(
-            RecitationSurahTrack,
+        baker_served_track(
             asset=self.asset,
             quality=self.asset.recitation_qualities.get(is_default=True),
             surah_number=1,

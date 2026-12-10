@@ -31,6 +31,7 @@ from apps.content.services.admin.asset_recitation_audio_tracks_direct_upload_ser
     AssetRecitationAudioTracksDirectUploadService,
 )
 from apps.content.tasks import delete_recitation_track_files_task, sync_recitations_json_task
+from apps.content.tests.served_tracks import served_track
 from apps.core.permissions import PermissionChoice
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher, PublisherMember
@@ -191,10 +192,17 @@ class RecitationTracksBulkDeleteTest(BaseTestCase):
         self.assertTrue(default_storage.exists(reused))
         self.assertFalse(default_storage.exists(orphan))
 
-    def test_delete_tracks_where_deleted_should_resync_each_affected_qualitys_json(self):
-        # Arrange
+    def test_delete_tracks_where_drafts_deleted_should_keep_the_published_version_served(self):
+        # Arrange - surah 1 is also in the default quality's published version (B40)
         self.authenticate_user(self.staff_user)
         self.give_permission(self.staff_user, PermissionChoice.PORTAL_DELETE_RECITATION)
+        published = served_track(
+            asset=self.asset,
+            quality=self.default_quality,
+            surah_number=1,
+            audio_file=self.default_tracks[0].audio_file.name,
+            duration_ms=10_000,
+        )
 
         # Act
         with self.captureOnCommitCallbacks(execute=True):
@@ -202,15 +210,32 @@ class RecitationTracksBulkDeleteTest(BaseTestCase):
                 URL, {"track_ids": [self.default_tracks[0].id, self.echo_track.id]}, format="json"
             )
 
-        # Assert
+        # Assert - only drafts went; the export still lists the published surah
         self.assertEqual(204, response.status_code, response.content)
+        self.assertTrue(RecitationSurahTrack.objects.filter(pk=published.pk).exists())
         default_version = AssetVersion.objects.get(asset=self.asset, name=self.default_quality.slug)
         with default_version.file_url.open("rb") as f:
             payload = json.loads(f.read().decode("utf-8"))
-        self.assertEqual([2, 3], [t["surah_number"] for t in payload])
+        self.assertEqual([1], [t["surah_number"] for t in payload])
         echo_version = AssetVersion.objects.get(asset=self.asset, name=self.echo_quality.slug)
         with echo_version.file_url.open("rb") as f:
             self.assertEqual([], json.loads(f.read().decode("utf-8")))
+
+    def test_delete_tracks_where_a_published_track_is_named_should_delete_nothing(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_DELETE_RECITATION)
+        published = served_track(asset=self.asset, quality=self.default_quality, surah_number=1, audio_file="x/1.mp3")
+
+        # Act
+        response = self.client.delete(URL, {"track_ids": [self.default_tracks[1].id, published.id]}, format="json")
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("track_not_found", response.json()["error_name"])
+        self.assertEqual(
+            2, RecitationSurahTrack.objects.filter(id__in=[self.default_tracks[1].id, published.id]).count()
+        )
 
     def test_delete_tracks_where_one_quality_affected_should_queue_one_json_sync(self):
         # Arrange

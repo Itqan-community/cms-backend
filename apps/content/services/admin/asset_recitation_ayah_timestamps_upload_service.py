@@ -331,7 +331,8 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
             # have genuinely different offsets. Locked (in id order, so two uploads can't
             # deadlock) like the timing editor's save, so an upload and a save can't interleave.
             tracks = (
-                RecitationSurahTrack.objects.filter(asset=asset, quality=quality)
+                # The quality's draft (B40): timings reach apps only through a published version.
+                RecitationSurahTrack.objects.filter(asset=asset, quality=quality, is_published=False)
                 .select_for_update(of=("self",))
                 .order_by("id")
                 .only("id", "surah_number", "duration_ms")
