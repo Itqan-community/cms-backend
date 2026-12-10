@@ -202,8 +202,8 @@ def _public_asset(request: Request, asset_id: int):
 def _list_version_tracks(
     request: Request, asset_id: int, quality: str | None, version: str, page: int, page_size: int
 ) -> HttpResponse:
-    """One version of a quality. Not cached server-side: a version's audio moves from the live
-    key to its own file once frozen, and pinned reads are rare."""
+    """One published version of a quality, read from its frozen snapshot. Not cached
+    server-side: pinned reads are rare."""
     asset = _public_asset(request, asset_id)
     service = RecitationVersionService()
     resolved = service.resolve_public_quality(asset.id, quality)
