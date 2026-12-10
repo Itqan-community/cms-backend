@@ -3,7 +3,7 @@
 import logging
 from typing import Literal
 
-from django.db.models import Count, Q
+from django.db.models import Count
 from django.utils.translation import gettext_lazy as _
 from ninja import Field, Schema
 from pydantic import AwareDatetime
@@ -11,13 +11,18 @@ from pydantic import AwareDatetime
 from apps.content.api.portal.recitation_qualities import _get_recitation_or_404
 from apps.content.models import Asset, AssetVersion, RecitationQuality
 from apps.content.services.asset_content import VersionBump, next_version_number
-from apps.content.services.recitation_version import FIRST_VERSION_NUMBER, RecitationVersionService
+from apps.content.services.recitation_version import (
+    FIRST_VERSION_NUMBER,
+    RecitationVersionService,
+    VersionStatus,
+    version_status,
+)
 from apps.core.ninja_utils.errors import ItqanError, NinjaErrorResponse
 from apps.core.ninja_utils.permission_required import permission_required
 from apps.core.ninja_utils.request import Request
 from apps.core.ninja_utils.router import ItqanRouter
 from apps.core.ninja_utils.tags import NinjaTag
-from apps.core.permission_utils import permission_class
+from apps.core.permission_utils import check_permission, permission_class
 from apps.core.permissions import PermissionChoice
 
 router = ItqanRouter(tags=[NinjaTag.RECITATIONS])
@@ -39,11 +44,19 @@ class RecitationVersionOut(Schema):
     created_by: str | None = None
     created_at: AwareDatetime
     tracks_count: int = Field(0, description="Surahs in this version")
-    unfrozen_count: int = Field(
-        0, description="Surahs whose audio is still being copied to the version's own files (0 once done)"
+    status: VersionStatus = Field(
+        description=(
+            "awaiting_review: some surah changes are not approved yet; approved: ready to publish; "
+            "published: what apps get now; previously_published: published before, not now"
+        )
     )
+    is_published: bool = False
+    first_published_at: AwareDatetime | None = None
+    changes_count: int = Field(0, description="Surah changes to review")
+    approved_count: int = Field(0, description="Surah changes approved")
+    publishing_rolls_back: bool = Field(False, description="Publishing it goes back to before the published version")
     is_latest: bool = False
-    delete_blocked_reason: Literal["version_not_latest"] | None = None
+    delete_blocked_reason: Literal["version_not_latest", "version_published"] | None = None
 
     @staticmethod
     def resolve_created_by(obj: AssetVersion) -> str | None:
@@ -65,30 +78,28 @@ class RecitationVersionOut(Schema):
     def resolve_summary_ar(obj: AssetVersion) -> str:
         return obj.summary_ar or ""
 
-    @staticmethod
-    def resolve_is_latest(obj: AssetVersion) -> bool:
-        return getattr(obj, "is_latest", False)
-
-    @staticmethod
-    def resolve_delete_blocked_reason(obj: AssetVersion) -> str | None:
-        return None if getattr(obj, "is_latest", False) else "version_not_latest"
-
 
 class SurahChangeOut(Schema):
     surah_number: int
     change: Literal["added", "removed", "modified"]
     audio_changed: bool
     timings_changed: bool
+    change_id: int | None = Field(None, description="The review row of this surah change (versions only)")
+    review_state: Literal["approved", "commented"] | None = None
+    comment: str = ""
+    reviewed_by: str | None = None
+    reviewed_at: AwareDatetime | None = None
 
 
 class PendingChangesOut(Schema):
     latest_version: str | None = Field(None, description="Number of the latest version (null: none yet)")
+    published_version: str | None = Field(None, description="Number of the version apps get (null: none yet)")
     next_minor: str
     next_major: str
-    changes: list[SurahChangeOut]
+    changes: list[SurahChangeOut] = Field(description="Draft changes since the latest version")
 
 
-class PublishVersionIn(Schema):
+class CreateVersionIn(Schema):
     bump: VersionBump = "minor"
     label_en: str = Field(default="", max_length=255)
     label_ar: str = Field(default="", max_length=255)
@@ -103,9 +114,21 @@ class UpdateVersionIn(Schema):
     summary_ar: str | None = None
 
 
-class RestoreVersionIn(Schema):
-    summary_en: str | None = None
-    summary_ar: str | None = None
+class ApproveChangesIn(Schema):
+    change_ids: list[int] | None = Field(None, description="The changes to approve; all of the version's when omitted")
+
+
+class ApproveChangesOut(Schema):
+    approved: int
+
+
+class ReviewChangeIn(Schema):
+    state: Literal["approved", "commented"]
+    comment: str = ""
+
+
+class PublishVersionIn(Schema):
+    reason: str = Field(default="", max_length=500, description="Required when publishing an older version")
 
 
 # --- Helpers ---
@@ -115,11 +138,17 @@ _NOT_FOUND = (
     | NinjaErrorResponse[Literal["quality_not_found"]]
     | NinjaErrorResponse[Literal["version_not_found"]]
 )
+_AUTH = {
+    401: NinjaErrorResponse[Literal["authentication_error"]],
+    403: NinjaErrorResponse[Literal["permission_denied"]],
+}
 
 
 def _get_quality_or_404(asset: Asset, quality_slug: str) -> RecitationQuality:
     try:
-        return RecitationQuality.objects.select_related("asset").get(asset=asset, slug=quality_slug)
+        return RecitationQuality.objects.select_related("asset", "published_version").get(
+            asset=asset, slug=quality_slug
+        )
     except RecitationQuality.DoesNotExist as exc:
         raise ItqanError(
             error_name="quality_not_found",
@@ -143,6 +172,35 @@ def _get_version_or_404(quality: RecitationQuality, version_id: int) -> AssetVer
         ) from exc
 
 
+def _decorate(versions: list[AssetVersion], quality: RecitationQuality, latest_id: int | None) -> list[AssetVersion]:
+    """Fill the computed fields of RecitationVersionOut (1 query for all review counts)."""
+    service = RecitationVersionService()
+    counts = service.review_counts([v.id for v in versions])
+    published = quality.published_version
+    for v in versions:
+        total, approved = counts.get(v.id, (0, 0))
+        v.changes_count, v.approved_count = total, approved
+        v.status = version_status(v, quality, (total, approved))
+        v.is_published = quality.published_version_id == v.id
+        v.publishing_rolls_back = not v.is_published and v.publishing_rolls_back(published)
+        v.is_latest = v.id == latest_id
+        if v.first_published_at is not None:
+            v.delete_blocked_reason = "version_published"
+        elif not v.is_latest:
+            v.delete_blocked_reason = "version_not_latest"
+        else:
+            v.delete_blocked_reason = None
+        if not hasattr(v, "tracks_count"):
+            v.tracks_count = v.recitation_tracks.count()
+    return versions
+
+
+def _one(version: AssetVersion, quality: RecitationQuality) -> AssetVersion:
+    quality.refresh_from_db(fields=["published_version"])
+    latest = RecitationVersionService().repo.latest_version(quality.id)
+    return _decorate([version], quality, latest.id if latest else None)[0]
+
+
 def _changes_out(changes) -> list[dict]:
     return [
         {
@@ -150,112 +208,147 @@ def _changes_out(changes) -> list[dict]:
             "change": c.change,
             "audio_changed": c.audio_changed,
             "timings_changed": c.timings_changed,
+            "change_id": c.change_id,
+            "review_state": c.review_state,
+            "comment": c.comment,
+            "reviewed_by": c.reviewed_by,
+            "reviewed_at": c.reviewed_at,
         }
         for c in changes
     ]
 
 
-# --- Endpoints ---
-
-
-@router.get(
-    BASE,
-    response={
-        200: list[RecitationVersionOut],
-        401: NinjaErrorResponse[Literal["authentication_error"]],
-        403: NinjaErrorResponse[Literal["permission_denied"]],
-        404: _NOT_FOUND,
-    },
-)
-@permission_required([permission_class(PermissionChoice.PORTAL_READ_RECITATION)])
-def list_recitation_versions(request: Request, recitation_slug: str, quality_slug: str):
-    """The quality's versions, newest first."""
-    quality = _resolve(request, recitation_slug, quality_slug)
-    versions = list(
-        AssetVersion.objects.filter(recitation_quality=quality)
-        .select_related("created_by")
-        .annotate(
-            tracks_count=Count("recitation_tracks"),
-            unfrozen_count=Count("recitation_tracks", filter=Q(recitation_tracks__audio_frozen=False)),
-        )
-        .order_by("-created_at", "-id")
-    )
-    if versions:
-        versions[0].is_latest = True
-    return versions
-
-
-@router.get(
-    f"{BASE}pending/",
-    response={
-        200: PendingChangesOut,
-        401: NinjaErrorResponse[Literal["authentication_error"]],
-        403: NinjaErrorResponse[Literal["permission_denied"]],
-        404: _NOT_FOUND,
-    },
-)
-@permission_required([permission_class(PermissionChoice.PORTAL_READ_RECITATION)])
-def pending_recitation_version_changes(request: Request, recitation_slug: str, quality_slug: str):
-    """What the live tracks changed since the latest version: what "Publish version" would freeze."""
-    quality = _resolve(request, recitation_slug, quality_slug)
+def _pending_out(quality: RecitationQuality) -> dict:
     service = RecitationVersionService()
     names = service.repo.version_names(quality.id)
     latest = service.repo.latest_version(quality.id)
+    quality.refresh_from_db(fields=["published_version"])
+    published = quality.published_version
     return {
         "latest_version": latest.name if latest else None,
+        "published_version": published.name if published else None,
         "next_minor": next_version_number(names, start=FIRST_VERSION_NUMBER, bump="minor"),
         "next_major": next_version_number(names, start=FIRST_VERSION_NUMBER, bump="major"),
         "changes": _changes_out(service.pending_changes(quality)),
     }
 
 
+def _require_review(request: Request) -> None:
+    check_permission(
+        request.user, PermissionChoice.PORTAL_REVIEW_CONTENT, raise_exception=True, publisher=request.publisher
+    )
+
+
+# --- Endpoints ---
+
+
+@router.get(BASE, response={200: list[RecitationVersionOut], **_AUTH, 404: _NOT_FOUND})
+@permission_required([permission_class(PermissionChoice.PORTAL_READ_RECITATION)])
+def list_recitation_versions(request: Request, recitation_slug: str, quality_slug: str):
+    """The quality's versions, newest first, with their review and publishing state."""
+    quality = _resolve(request, recitation_slug, quality_slug)
+    versions = list(
+        AssetVersion.objects.filter(recitation_quality=quality)
+        .select_related("created_by")
+        .annotate(tracks_count=Count("recitation_tracks"))
+        .order_by("-created_at", "-id")
+    )
+    return _decorate(versions, quality, versions[0].id if versions else None)
+
+
+@router.get(f"{BASE}pending/", response={200: PendingChangesOut, **_AUTH, 404: _NOT_FOUND})
+@permission_required([permission_class(PermissionChoice.PORTAL_READ_RECITATION)])
+def pending_recitation_version_changes(request: Request, recitation_slug: str, quality_slug: str):
+    """What the draft changed since the latest version: what "Create version" would freeze."""
+    return _pending_out(_resolve(request, recitation_slug, quality_slug))
+
+
 @router.post(
-    BASE,
-    response={
-        201: RecitationVersionOut,
-        400: NinjaErrorResponse[Literal["no_changes"]],
-        401: NinjaErrorResponse[Literal["authentication_error"]],
-        403: NinjaErrorResponse[Literal["permission_denied"]],
-        404: _NOT_FOUND,
-    },
+    BASE, response={201: RecitationVersionOut, 400: NinjaErrorResponse[Literal["no_changes"]], **_AUTH, 404: _NOT_FOUND}
 )
 @permission_required([permission_class(PermissionChoice.PORTAL_UPDATE_RECITATION)])
-def publish_recitation_version(request: Request, recitation_slug: str, quality_slug: str, data: PublishVersionIn):
-    """Freeze the quality's live tracks (audio and timings) into its next version number."""
+def create_recitation_version(request: Request, recitation_slug: str, quality_slug: str, data: CreateVersionIn):
+    """Freeze the quality's draft (audio and timings) into its next version number, for review."""
     quality = _resolve(request, recitation_slug, quality_slug)
-    version = RecitationVersionService().publish(quality, user=request.user, **data.dict())
-    version.is_latest = True
-    version.tracks_count = version.recitation_tracks.count()
-    version.unfrozen_count = version.recitation_tracks.filter(audio_frozen=False).count()
-    return 201, version
+    version = RecitationVersionService().create(quality, user=request.user, **data.dict())
+    return 201, _one(version, quality)
 
 
-@router.get(
-    f"{BASE}{{version_id}}/changes/",
-    response={
-        200: list[SurahChangeOut],
-        401: NinjaErrorResponse[Literal["authentication_error"]],
-        403: NinjaErrorResponse[Literal["permission_denied"]],
-        404: _NOT_FOUND,
-    },
-)
+@router.get(f"{BASE}{{version_id}}/changes/", response={200: list[SurahChangeOut], **_AUTH, 404: _NOT_FOUND})
 @permission_required([permission_class(PermissionChoice.PORTAL_READ_RECITATION)])
 def recitation_version_changes(request: Request, recitation_slug: str, quality_slug: str, version_id: int):
-    """What the version changed against the one before it."""
+    """What the version changed against the one before it, with each surah's review."""
     quality = _resolve(request, recitation_slug, quality_slug)
     version = _get_version_or_404(quality, version_id)
     return _changes_out(RecitationVersionService().changes(version))
 
 
-@router.patch(
-    f"{BASE}{{version_id}}/",
+@router.post(
+    f"{BASE}{{version_id}}/changes/approve/",
     response={
-        200: RecitationVersionOut,
-        401: NinjaErrorResponse[Literal["authentication_error"]],
-        403: NinjaErrorResponse[Literal["permission_denied"]],
+        200: ApproveChangesOut,
+        400: NinjaErrorResponse[Literal["version_already_published"]],
+        **_AUTH,
         404: _NOT_FOUND,
     },
 )
+@permission_required([permission_class(PermissionChoice.PORTAL_READ_RECITATION)])
+def approve_recitation_version_changes(
+    request: Request, recitation_slug: str, quality_slug: str, version_id: int, data: ApproveChangesIn
+):
+    """Approve the version's surah changes (all of them when no ids are given). Needs "Review content"."""
+    _require_review(request)
+    quality = _resolve(request, recitation_slug, quality_slug)
+    version = _get_version_or_404(quality, version_id)
+    return {"approved": RecitationVersionService().approve(version, user=request.user, change_ids=data.change_ids)}
+
+
+@router.patch(
+    f"{BASE}{{version_id}}/changes/{{change_id}}/",
+    response={
+        200: SurahChangeOut,
+        400: NinjaErrorResponse[Literal["version_already_published"]] | NinjaErrorResponse[Literal["comment_required"]],
+        **_AUTH,
+        404: _NOT_FOUND | NinjaErrorResponse[Literal["change_not_found"]],
+    },
+)
+@permission_required([permission_class(PermissionChoice.PORTAL_READ_RECITATION)])
+def review_recitation_version_change(
+    request: Request, recitation_slug: str, quality_slug: str, version_id: int, change_id: int, data: ReviewChangeIn
+):
+    """Approve one surah change, or comment on what needs fixing. Needs "Review content"."""
+    _require_review(request)
+    quality = _resolve(request, recitation_slug, quality_slug)
+    version = _get_version_or_404(quality, version_id)
+    change = RecitationVersionService().review(
+        version, change_id, state=data.state, comment=data.comment, user=request.user
+    )
+    return _changes_out([change])[0]
+
+
+@router.post(
+    f"{BASE}{{version_id}}/publish/",
+    response={
+        200: RecitationVersionOut,
+        400: NinjaErrorResponse[Literal["version_not_approved"]]
+        | NinjaErrorResponse[Literal["rollback_reason_required"]]
+        | NinjaErrorResponse[Literal["version_removed"]],
+        **_AUTH,
+        404: _NOT_FOUND,
+    },
+)
+@permission_required([permission_class(PermissionChoice.PORTAL_PUBLISH_CONTENT)])
+def publish_recitation_version(
+    request: Request, recitation_slug: str, quality_slug: str, version_id: int, data: PublishVersionIn
+):
+    """Make an approved version the one apps get. An older version needs a reason (a rollback)."""
+    quality = _resolve(request, recitation_slug, quality_slug)
+    version = _get_version_or_404(quality, version_id)
+    version = RecitationVersionService().publish(version, user=request.user, reason=data.reason)
+    return _one(version, quality)
+
+
+@router.patch(f"{BASE}{{version_id}}/", response={200: RecitationVersionOut, **_AUTH, 404: _NOT_FOUND})
 @permission_required([permission_class(PermissionChoice.PORTAL_UPDATE_RECITATION)])
 def update_recitation_version(
     request: Request, recitation_slug: str, quality_slug: str, version_id: int, data: UpdateVersionIn
@@ -263,52 +356,32 @@ def update_recitation_version(
     """Edit a version's name (label) or summary; its number and content never change."""
     quality = _resolve(request, recitation_slug, quality_slug)
     version = _get_version_or_404(quality, version_id)
-    version = RecitationVersionService().update(version, **data.dict())
-    latest = RecitationVersionService().repo.latest_version(quality.id)
-    version.is_latest = latest is not None and latest.pk == version.pk
-    version.tracks_count = version.recitation_tracks.count()
-    version.unfrozen_count = version.recitation_tracks.filter(audio_frozen=False).count()
-    return version
+    return _one(RecitationVersionService().update(version, **data.dict()), quality)
 
 
 @router.delete(
     f"{BASE}{{version_id}}/",
     response={
         204: None,
-        400: NinjaErrorResponse[Literal["version_not_latest"]],
-        401: NinjaErrorResponse[Literal["authentication_error"]],
-        403: NinjaErrorResponse[Literal["permission_denied"]],
+        400: NinjaErrorResponse[Literal["version_not_latest"]] | NinjaErrorResponse[Literal["version_published"]],
+        **_AUTH,
         404: _NOT_FOUND,
     },
 )
 @permission_required([permission_class(PermissionChoice.PORTAL_DELETE_RECITATION)])
 def delete_recitation_version(request: Request, recitation_slug: str, quality_slug: str, version_id: int):
-    """Delete the quality's newest version. The live tracks are not touched."""
+    """Delete the quality's newest version, unless it was ever published. The draft is not touched."""
     quality = _resolve(request, recitation_slug, quality_slug)
     version = _get_version_or_404(quality, version_id)
     RecitationVersionService().delete(version)
     return 204, None
 
 
-@router.post(
-    f"{BASE}{{version_id}}/restore/",
-    response={
-        200: RecitationVersionOut,
-        401: NinjaErrorResponse[Literal["authentication_error"]],
-        403: NinjaErrorResponse[Literal["permission_denied"]],
-        404: _NOT_FOUND,
-        409: NinjaErrorResponse[Literal["version_audio_unavailable"]],
-    },
-)
+@router.post(f"{BASE}{{version_id}}/restore/", response={200: PendingChangesOut, **_AUTH, 404: _NOT_FOUND})
 @permission_required([permission_class(PermissionChoice.PORTAL_UPDATE_RECITATION)])
-def restore_recitation_version(
-    request: Request, recitation_slug: str, quality_slug: str, version_id: int, data: RestoreVersionIn
-):
-    """Make the live tracks equal to this version again and publish that as a new version."""
+def restore_recitation_version(request: Request, recitation_slug: str, quality_slug: str, version_id: int):
+    """Load this version into the draft (nothing is published); returns the draft's changes."""
     quality = _resolve(request, recitation_slug, quality_slug)
     version = _get_version_or_404(quality, version_id)
-    restored = RecitationVersionService().restore(version, user=request.user, **data.dict())
-    restored.is_latest = True
-    restored.tracks_count = restored.recitation_tracks.count()
-    restored.unfrozen_count = restored.recitation_tracks.filter(audio_frozen=False).count()
-    return restored
+    RecitationVersionService().restore(version, user=request.user)
+    return _pending_out(quality)
