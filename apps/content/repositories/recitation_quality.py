@@ -17,7 +17,7 @@ class RecitationQualityRepository:
 
     def list_for_asset(self, asset_id: int, annotate_tracks_count: bool = False) -> QuerySet[RecitationQuality]:
         """Return an asset's qualities, default first then alphabetically."""
-        qs = self.model.objects.filter(asset_id=asset_id)
+        qs = self.model.objects.filter(asset_id=asset_id).select_related("published_version")
         if annotate_tracks_count:
             qs = qs.annotate(tracks_count=Count("tracks"), **timing_coverage_subqueries(Q(quality=OuterRef("pk"))))
         return qs.order_by("-is_default", "name")
