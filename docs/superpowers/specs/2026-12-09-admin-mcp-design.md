@@ -55,6 +55,8 @@ Date: 2026-12-09. Roadmap item: C8 in `cms/TODO.md`. Chosen approach: **A, a rem
 
 - Support `MCP-Protocol-Version` values `2026-07-28`, `2025-11-25` and `2025-06-18`, and negotiate in `initialize`. We never mint `Mcp-Session-Id`. `GET`/`DELETE /mcp/` return 405.
 - Methods: `initialize`, `notifications/initialized` (202, no body), `ping`, `tools/list`, `tools/call`. Anything else returns JSON-RPC `-32601`.
+- `server/discover` (2026-07-28): both Claude clients call it first, and fall back to `initialize` at `2025-11-25` when they get `-32601` (seen in the spike). Plan Task 5 decides whether to implement it after reading the 2026-07-28 spec text. The fallback already works, so leaving it unimplemented is safe.
+- No `Origin` header on MCP calls from either client. Reject only an `Origin` that is present and not allowlisted.
 - No `mcp` SDK dependency. 2.x is ASGI/Starlette and the backend is WSGI. The protocol surface we need is small and pinned by tests. The spike confirms what claude.ai and Claude Code send.
 
 ## 5. Tools in v1
@@ -101,7 +103,15 @@ On branch `spike/admin-mcp`, local backend exposed with `ngrok http 8211`. Conse
 - **CIMD fetch TLS:** on the dev Mac the python.org Python has no CA bundle, so the first fetch failed with `CERTIFICATE_VERIFY_FAILED` and the user saw "Invalid client_id parameter value". Fix for local runs: `SSL_CERT_FILE=$(python -m certifi)`. Never turn verification off. Check that the prod image has system CA certificates before launch.
 - **Cloudflare on claude.ai:** it returns 200 to DOT's fetcher (urllib3 default User-Agent) but 403 to Python's urllib User-Agent. Don't set a custom fetcher User-Agent without testing it against claude.ai.
 
-**claude.ai connector:** not run yet. Claude in Chrome is not allowed to open claude.ai Settings, so the user has to add the connector by hand.
+**claude.ai custom connector: pass** (added by hand, because Claude in Chrome is not allowed to open claude.ai Settings). Sign-in and `get_publisher_overview` in a chat both worked.
+
+- **DOT 3.4.1 rejects claude.ai's CIMD document.** `https://claude.ai/oauth/mcp-oauth-client-metadata` (name "Claude", redirect `https://claude.ai/api/mcp/auth_callback`, auth `none`) lists `grant_types` `authorization_code`, `refresh_token` and `urn:ietf:params:oauth:grant-type:jwt-bearer`. DOT stores one grant per `Application`, so it fails with "client metadata must declare exactly one non-refresh grant type". The user sees "Invalid client_id parameter value". Fix: set DOT's supported hook `CIMD_METADATA_FETCHER` to a `SafeMetadataFetcher` subclass. When `authorization_code` is listed, it keeps only `authorization_code` and `refresh_token`, and drops grants we never issue. All other DOT checks still run. This is now part of plan Task 1. It's worth reporting upstream to DOT.
+- Both Claude clients are on `claude.ai`, so the production `CIMD_ALLOWED_HOSTS` is `["claude.ai"]`.
+- Server-side calls: OAuth discovery and the token request come from `python-httpx/0.28.1`; MCP calls carry User-Agent `Claude-User`. Discovery fetched only `/.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-authorization-server/o` (RFC 8414 path insertion, which DOT's own URLs don't provide). No OIDC discovery was fetched.
+- The first unauthenticated call is `initialize` with `2025-11-25`. After the token, every call sequence starts with `server/discover` at `2026-07-28`, falls back to `initialize` at `2025-11-25` on `-32601`, and re-initializes several times per chat. The `clientInfo` names were `Anthropic/Toolbox`, `Anthropic/ClaudeAI` and `claude-code`. This confirms the stateless design: no session ID, every call is independent.
+- Scope requested: `mcp:read` only. `resource=<origin>/mcp` arrived on authorize and token. The token has `resource=[<origin>/mcp]`, a 3600 s lifetime and a refresh token. No `Origin` header is sent on MCP calls. The consent POST carries `Origin` = our host, so normal CSRF works.
+
+**Decision: go (option A, OAuth).** Both clients completed sign-in and called a tool. The personal-token fallback is not needed.
 
 If claude.ai or Claude Code fails the OAuth path, the fallback is a personal access token. It has the same `McpConnection` row and is created on the consent page instead of through OAuth, and Claude Code sends it as `Authorization: Bearer`. The endpoint and tools are unchanged.
 
