@@ -21,6 +21,7 @@ from apps.content.models import (
     Riwayah,
     StatusChoice,
 )
+from apps.content.repositories.recitation_generated_track import RecitationGeneratedTrackRepository
 from apps.core.permissions import PermissionChoice
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
@@ -511,3 +512,74 @@ class GenerateForQualityAPITest(GeneratedQualitiesFixtures):
         # Assert
         self.assertEqual(13, response.json()["queued"])
         self.assertEqual(len(small), len(large))
+
+
+class GeneratedQualityStateAPITest(GeneratedQualitiesFixtures):
+    """A generated quality follows its source quality's visibility (QUESTIONS 222)."""
+
+    def setUp(self):
+        super().setUp()
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPDATE_RECITATION)
+        self.echo = RecitationQuality.objects.create(asset=self.asset, name="Echo", name_en="Echo")
+        self.echo_64 = RecitationQuality.objects.create(
+            asset=self.asset, name="Echo 64", name_en="Echo 64", generated_from=self.echo, generated_bitrate_kbps=64
+        )
+
+    def _patch(self, quality, body):
+        return self.client.patch(
+            f"/portal/recitations/{self.asset.slug}/qualities/{quality.slug}/", body, format="json"
+        )
+
+    def test_patch_source_visibility_should_hide_and_show_its_generated_qualities(self):
+        # Act
+        hidden = self._patch(self.echo, {"is_visible": False})
+        self.echo_64.refresh_from_db()
+        hidden_copy = self.echo_64.is_visible
+        shown = self._patch(self.echo, {"is_visible": True})
+        self.echo_64.refresh_from_db()
+
+        # Assert
+        self.assertEqual(200, hidden.status_code, hidden.content)
+        self.assertEqual(200, shown.status_code, shown.content)
+        self.assertFalse(hidden_copy)
+        self.assertTrue(self.echo_64.is_visible)
+
+    def test_patch_generated_quality_visibility_should_return_generated_quality_read_only(self):
+        # Act
+        response = self._patch(self.echo_64, {"is_visible": False})
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("generated_quality_read_only", response.json()["error_name"])
+        self.echo_64.refresh_from_db()
+        self.assertTrue(self.echo_64.is_visible)
+
+    def test_patch_generated_quality_as_default_should_return_generated_quality_read_only(self):
+        # Act
+        response = self._patch(self.echo_64, {"is_default": True})
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("generated_quality_read_only", response.json()["error_name"])
+
+    def test_patch_generated_quality_name_should_still_be_allowed(self):
+        # Act
+        response = self._patch(self.echo_64, {"name_en": "Echo, small"})
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual("Echo, small", response.json()["name_en"])
+
+    def test_generated_quality_created_from_hidden_source_should_start_hidden(self):
+        # Arrange
+        RecitationQuality.objects.filter(pk=self.echo.pk).update(is_visible=False)
+        self.echo.refresh_from_db()
+
+        # Act
+        created = RecitationGeneratedTrackRepository().get_or_create_generated_quality(
+            self.echo, 32, ("صدى 32", "Echo 32")
+        )
+
+        # Assert
+        self.assertFalse(created.is_visible)

@@ -19,6 +19,7 @@ from apps.content.models import (
     RecitationWordTiming,
 )
 from apps.content.repositories.bulk_history import bulk_create_deletion_history
+from apps.content.repositories.recitation_quality import GENERATED_QUALITY_STATE_FIELDS
 from apps.content.repositories.storage_key_locks import lock_storage_keys
 
 if TYPE_CHECKING:
@@ -88,6 +89,7 @@ class RecitationGeneratedTrackRepository:
                     name_en=name_en,
                     generated_from=source,
                     generated_bitrate_kbps=bitrate_kbps,
+                    **{field: getattr(source, field) for field in GENERATED_QUALITY_STATE_FIELDS},
                 )
         except IntegrityError:
             # Two jobs of the same source quality raced to create it.

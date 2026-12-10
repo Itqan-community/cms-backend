@@ -456,6 +456,10 @@ msgid "Some track IDs are invalid, generated copies, or do not exist."
 msgstr "بعض معرّفات المقاطع غير صالحة أو نسخ مولّدة أو غير موجودة."
 
 #, python-brace-format
+msgid "Quality with slug {slug} not found."
+msgstr "لم يتم العثور على جودة بالمعرف {slug}."
+
+#, python-brace-format
 msgid "Recitation track with id {id} not found."
 msgstr "لم يُعثر على مقطع التلاوة ذي المعرّف {id}."
 
@@ -944,15 +948,14 @@ msgstr "الآية {surah}:{ayah} ليس لها توقيت في هذا المق�
 msgid "Ayah range {from_ayah}-{to_ayah} has invalid timings."
 msgstr "نطاق الآيات {from_ayah}-{to_ayah} يحتوي على توقيتات غير صالحة."
 
-#, python-brace-format
-msgid "Quality with slug {slug} not found."
-msgstr "لم يتم العثور على جودة بالمعرف {slug}."
-
 msgid "This recitation has no default quality."
 msgstr "لا تحتوي هذه التلاوة على جودة افتراضية."
 
 msgid "Quality name (Arabic or English) is required."
 msgstr "اسم الجودة (بالعربية أو الإنجليزية) مطلوب."
+
+msgid "A generated quality follows its source quality's visibility. Change the source quality."
+msgstr "تتبع الجودة المُنشأة ظهورَ جودتها المصدر. غيّر الجودة المصدر."
 
 msgid "Use another quality's set-default action instead of clearing the default flag."
 msgstr "استخدم إجراء تعيين الافتراضي لجودة أخرى بدلاً من إلغاء علامة الافتراضي."
