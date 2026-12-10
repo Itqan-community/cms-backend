@@ -4,6 +4,7 @@ from django.db.models import Q
 from ninja import FilterLookup, FilterSchema, Query, Schema
 from ninja.pagination import paginate
 
+from apps.content.api.recitation_audio_schemas import RecitationQualityOut, quality_rows
 from apps.content.models import Asset
 from apps.content.repositories.recitation import RecitationRepository
 from apps.content.services.recitation import RecitationService
@@ -33,12 +34,6 @@ class RecitationQiraahOut(Schema):
     bio: str
 
 
-class RecitationQualityOut(Schema):
-    name: str
-    slug: str
-    is_default: bool
-
-
 class RecitationListOut(Schema):
     id: int
     name: str
@@ -55,7 +50,7 @@ class RecitationListOut(Schema):
     @staticmethod
     def resolve_qualities(obj):
         # Lets a consumer discover which ?quality= values this recitation accepts.
-        return visible_asset_qualities(obj)
+        return quality_rows(obj, visible_asset_qualities(obj))
 
 
 class RecitationFilter(FilterSchema):

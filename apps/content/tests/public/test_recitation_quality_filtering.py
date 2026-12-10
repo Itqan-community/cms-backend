@@ -310,8 +310,22 @@ class PublicRecitationQualityFilteringTest(BaseTestCase):
         recitation = next(r for r in response.json()["results"] if r["id"] == self.asset.id)
         self.assertEqual(
             [
-                {"name": "Default", "slug": "default", "is_default": True},
-                {"name": "With echo", "slug": "with-echo", "is_default": False},
+                {
+                    "name": "Default",
+                    "slug": "default",
+                    "is_default": True,
+                    "generated": False,
+                    "generated_from": None,
+                    "bitrate_kbps": None,
+                },
+                {
+                    "name": "With echo",
+                    "slug": "with-echo",
+                    "is_default": False,
+                    "generated": False,
+                    "generated_from": None,
+                    "bitrate_kbps": None,
+                },
             ],
             recitation["qualities"],
         )
@@ -371,7 +385,16 @@ class PublicRecitationQualityFilteringTest(BaseTestCase):
         self.assertEqual(200, response.status_code, response.content)
         recitation = next(r for r in response.json()["results"] if r["id"] == self.asset.id)
         self.assertEqual(
-            [{"name": "Default", "slug": "default", "is_default": True}],
+            [
+                {
+                    "name": "Default",
+                    "slug": "default",
+                    "is_default": True,
+                    "generated": False,
+                    "generated_from": None,
+                    "bitrate_kbps": None,
+                }
+            ],
             recitation["qualities"],
         )
 

@@ -7,11 +7,13 @@ from ninja import Field, Query, Schema
 from ninja.pagination import paginate
 from pydantic import AwareDatetime
 
+from apps.content.api.recitation_audio_schemas import RecitationQualityOut, quality_rows
 from apps.content.asset_tag_schemas import AssetTagOut, CategoryFilter
-from apps.content.models import REVIEWED_CATEGORIES, Asset, AssetAccessRequest, AssetVersion
+from apps.content.models import REVIEWED_CATEGORIES, Asset, AssetAccessRequest, AssetVersion, CategoryChoice
 from apps.content.repositories.access_request import AssetAccessRequestRepository
 from apps.content.services.asset_access import AssetAccessRequestService, enforce_asset_access_on_public_api
 from apps.content.services.asset_columns import version_structure
+from apps.content.services.recitation_quality_resolution import visible_asset_qualities
 from apps.content.timing_level import TIMING_LEVEL_DESCRIPTION, TimingLevel, timing_level
 from apps.core.ninja_utils.errors import ItqanError, NinjaErrorResponse
 from apps.core.ninja_utils.request import Request
@@ -115,6 +117,18 @@ class PackageCatalogOut(Schema):
     publisher_name: str | None = None
     languages: list[PackageLanguageOut]
     timing_level: TimingLevel | None = Field(None, description=TIMING_LEVEL_DESCRIPTION)
+    qualities: list[RecitationQualityOut] | None = Field(
+        None,
+        description="Recitations only: their visible qualities, generated (lower-bitrate) ones labelled. "
+        "Per-file audio fields (bitrate_kbps, sha256, sample_rate_hz, channels) are on the recitation tracks "
+        "endpoint. Null for other categories.",
+    )
+
+    @staticmethod
+    def resolve_qualities(obj: Asset) -> list[dict] | None:
+        if obj.category != CategoryChoice.RECITATION:
+            return None
+        return quality_rows(obj, visible_asset_qualities(obj))
 
     @staticmethod
     def resolve_timing_level(obj: Asset) -> TimingLevel | None:

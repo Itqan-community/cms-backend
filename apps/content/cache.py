@@ -62,7 +62,8 @@ def quality_cache_token(quality: str | None) -> str:
 def recitation_response_cache_key(asset_id: int, page: int, page_size: int, quality_slug: str) -> str:
     # The quality is part of the key: two variants of the same recitation share an
     # asset_id, so omitting it would serve one variant's audio for the other.
-    return f"public_recitation_resp:{asset_id}:{quality_slug}:{page}:{page_size}"
+    # v2: the payload gained the generated/audio fields; old entries must not be served.
+    return f"public_recitation_resp:v2:{asset_id}:{quality_slug}:{page}:{page_size}"
 
 
 def recitation_range_cache_key(

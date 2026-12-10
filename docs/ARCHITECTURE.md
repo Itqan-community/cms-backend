@@ -1148,7 +1148,11 @@ single page.
   per row — name, slug, `is_default`, default first — so a consumer can discover the valid
   `?quality=` values. Only the portal API has a recitation *detail* endpoint; it carries the
   same array. The list queryset prefetches `recitation_qualities`, so this costs one extra
-  query per page rather than one per row.
+  query per page rather than one per row. Each entry also says whether the quality is
+  `generated` (a server-made lower-bitrate copy), the slug it was `generated_from` and its
+  `bitrate_kbps`; recitation **track** endpoints (public, tenant, internal) add each file's
+  `generated`, `bitrate_kbps`, `sha256`, `sample_rate_hz` and `channels` (null until
+  measured). Shared schemas: `apps/content/api/recitation_audio_schemas.py`. All additive.
 - Quality CRUD is nested under the existing portal recitations resource at
   `/portal/recitations/{slug}/qualities/`. The default quality cannot be deleted
   (`400 cannot_delete_default_quality`), since every other endpoint falls back to it.
