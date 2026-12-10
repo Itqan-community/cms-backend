@@ -22,8 +22,10 @@ from apps.content.models import (
 )
 from apps.content.services.admin.recitation_audio_slicing_service import RecitationAudioSlicingService
 from apps.content.tests.ffmpeg import ffmpeg_failing_with_non_utf8_stderr
+from apps.content.tests.served_tracks import served_track
 from apps.core.ninja_utils.errors import ItqanError
 from apps.core.tests.base import BaseTestCase
+from apps.core.uploads import recitation_ayah_slice_key
 
 SOURCE_BODY = b"fake-source-mp3-bytes"
 
@@ -38,7 +40,7 @@ class TestRecitationAudioSlicingService(BaseTestCase):
             riwayah=baker.make(Riwayah, name="Test Riwayah"),
         )
         self.default_quality = RecitationQuality.objects.get(asset=self.asset, is_default=True)
-        self.track = RecitationSurahTrack.objects.create(
+        self.track = served_track(
             asset=self.asset,
             quality=self.default_quality,
             surah_number=1,
@@ -134,9 +136,10 @@ class TestRecitationAudioSlicingService(BaseTestCase):
         with patch("subprocess.run", side_effect=self._fake_ffmpeg(b"slice-bytes")):
             result = self.service.slice_track(self.track.id)
 
+        audio = self.track.audio_file.name
         expected_keys = [
-            f"uploads/assets/{self.asset.id}/recitations/{self.default_quality.id}/001/ayah_001.mp3",
-            f"uploads/assets/{self.asset.id}/recitations/{self.default_quality.id}/001/ayah_002.mp3",
+            recitation_ayah_slice_key(self.asset.id, self.default_quality.id, 1, 1, audio, 0, 1234),
+            recitation_ayah_slice_key(self.asset.id, self.default_quality.id, 1, 2, audio, 1234, 3456),
         ]
 
         # Assert - deterministic keys, one object per ayah, mp3 content type
@@ -165,7 +168,12 @@ class TestRecitationAudioSlicingService(BaseTestCase):
         self.assertEqual(1, mock_run.call_count)
         self.assertEqual(1, result["sliced"])
         self.assertEqual(
-            [f"uploads/assets/{self.asset.id}/recitations/{self.default_quality.id}/001/ayah_002.mp3"], result["keys"]
+            [
+                recitation_ayah_slice_key(
+                    self.asset.id, self.default_quality.id, 1, 2, self.track.audio_file.name, 1000, 2000
+                )
+            ],
+            result["keys"],
         )
         sliced = set(
             RecitationAyahTiming.objects.filter(track=self.track)
@@ -264,20 +272,50 @@ class TestRecitationAudioSlicingService(BaseTestCase):
         echo_quality = RecitationQuality.objects.create(asset=self.asset, name="With echo", name_en="With echo")
 
         # Act
-        default_key = self.service._build_slice_key(self.asset.id, self.default_quality.id, 1, 1)
-        echo_key = self.service._build_slice_key(self.asset.id, echo_quality.id, 1, 1)
+        default_key = self.service._build_slice_key(self.asset.id, self.default_quality.id, 1, 1, "a.mp3", 0, 1000)
+        echo_key = self.service._build_slice_key(self.asset.id, echo_quality.id, 1, 1, "a.mp3", 0, 1000)
 
-        # Assert - the quality segment stops variants from overwriting each other
+        # Assert
         self.assertNotEqual(default_key, echo_key)
-        self.assertEqual(
-            f"uploads/assets/{self.asset.id}/recitations/{self.default_quality.id}/001/ayah_001.mp3", default_key
+        self.assertTrue(
+            default_key.startswith(
+                f"uploads/assets/{self.asset.id}/recitations/{self.default_quality.id}/001/ayah_001_"
+            )
         )
-        self.assertEqual(f"uploads/assets/{self.asset.id}/recitations/{echo_quality.id}/001/ayah_001.mp3", echo_key)
+        self.assertTrue(
+            echo_key.startswith(f"uploads/assets/{self.asset.id}/recitations/{echo_quality.id}/001/ayah_001_")
+        )
+
+    def test_build_slice_key_where_audio_or_times_change_should_change_the_key(self):
+        # Arrange / Act - B40: a served slice URL never changes content
+        base = self.service._build_slice_key(self.asset.id, self.default_quality.id, 1, 1, "a.mp3", 0, 1000)
+        same = self.service._build_slice_key(self.asset.id, self.default_quality.id, 1, 1, "a.mp3", 0, 1000)
+        other_audio = self.service._build_slice_key(self.asset.id, self.default_quality.id, 1, 1, "b.mp3", 0, 1000)
+        other_end = self.service._build_slice_key(self.asset.id, self.default_quality.id, 1, 1, "a.mp3", 0, 1001)
+
+        # Assert
+        self.assertEqual(base, same)
+        self.assertEqual(3, len({base, other_audio, other_end}))
+
+    def test_slice_track_where_track_is_a_draft_should_slice_nothing(self):
+        # Arrange
+        draft = RecitationSurahTrack.objects.create(
+            asset=self.asset, quality=self.default_quality, surah_number=2, audio_file="d/002.mp3", duration_ms=5000
+        )
+        self._add_timing("2:1", start_ms=0, end_ms=1000, track=draft)
+
+        # Act
+        with patch("subprocess.run") as mock_run:
+            result = self.service.slice_track(draft.id)
+
+        # Assert
+        mock_run.assert_not_called()
+        self.assertEqual(0, result["sliced"])
 
     def test_slice_track_where_same_surah_exists_in_two_qualities_should_write_distinct_objects(self):
         # Arrange
         echo_quality = RecitationQuality.objects.create(asset=self.asset, name="With echo", name_en="With echo")
-        echo_track = RecitationSurahTrack.objects.create(
+        echo_track = served_track(
             asset=self.asset,
             quality=echo_quality,
             surah_number=1,

@@ -11,6 +11,7 @@ from model_bakery import baker
 from apps.content.cache import recitation_asset_meta_cache_key, recitation_tracks_cache_key
 from apps.content.models import Asset, CategoryChoice, RecitationQuality, RecitationSurahTrack, Reciter, Riwayah
 from apps.content.tasks import slice_all_recitation_tracks_task, slice_recitation_track_task
+from apps.content.tests.served_tracks import served_track
 from apps.core.ninja_utils.errors import ItqanError
 from apps.core.tests.base import BaseTestCase
 
@@ -29,7 +30,7 @@ class TestRecitationAudioSlicingTasks(BaseTestCase):
             riwayah=baker.make(Riwayah, name="Test Riwayah"),
         )
         self.quality = RecitationQuality.objects.get(asset=self.asset, is_default=True)
-        self.track = RecitationSurahTrack.objects.create(
+        self.track = served_track(
             asset=self.asset,
             quality=self.quality,
             surah_number=1,
@@ -138,14 +139,17 @@ class TestRecitationAudioSlicingTasks(BaseTestCase):
     def test_slice_all_should_enqueue_one_child_task_per_track_with_correct_ids(self):
         # Arrange - two extra tracks beside the one from setUp
         for surah_number in (2, 3):
-            RecitationSurahTrack.objects.create(
+            served_track(
                 asset=self.asset,
                 quality=self.quality,
                 surah_number=surah_number,
                 audio_file=SimpleUploadedFile(f"{surah_number:03}.mp3", b"x"),
                 duration_ms=1000,
             )
-        expected_ids = list(RecitationSurahTrack.objects.values_list("id", flat=True))
+        RecitationSurahTrack.objects.create(  # a draft: never sliced (B40)
+            asset=self.asset, quality=self.quality, surah_number=4, audio_file="draft/004.mp3", duration_ms=1000
+        )
+        expected_ids = list(RecitationSurahTrack.objects.filter(is_published=True).values_list("id", flat=True))
         self.assertEqual(3, len(expected_ids))
 
         # Act

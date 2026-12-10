@@ -26,10 +26,14 @@ class DeleteFilesOnDeleteMixin:
     as we hook into post_delete and iterate the instance's file fields.
     """
 
+    # File fields whose files may be shared with other rows: the model deletes them its own
+    # way (reference-checked) instead of on every row delete.
+    shared_file_fields: tuple[str, ...] = ()
+
     @classmethod
     def _iter_file_fields(cls) -> Iterable[models.Field]:
         for field in cls._meta.get_fields():  # type: ignore[attr-defined]
-            if isinstance(field, (models.FileField | models.ImageField)):
+            if isinstance(field, (models.FileField | models.ImageField)) and field.name not in cls.shared_file_fields:
                 yield field
 
 

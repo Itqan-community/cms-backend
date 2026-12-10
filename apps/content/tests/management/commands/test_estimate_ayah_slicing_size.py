@@ -31,8 +31,10 @@ class EstimateAyahSlicingSizeCommandTest(BaseTestCase):
         self.default_quality = RecitationQuality.objects.get(asset=self.asset, is_default=True)
         self.echo_quality = RecitationQuality.objects.create(asset=self.asset, name="Echo", slug="echo")
 
-    def _make_track(self, quality, surah_number, size_bytes, duration_ms) -> RecitationSurahTrack:
+    def _make_track(self, quality, surah_number, size_bytes, duration_ms, is_published=True) -> RecitationSurahTrack:
+        # Published rows are what the slicer cuts (B40); drafts are never sliced.
         return RecitationSurahTrack.objects.create(
+            is_published=is_published,
             asset=self.asset,
             quality=quality,
             surah_number=surah_number,
@@ -62,10 +64,13 @@ class EstimateAyahSlicingSizeCommandTest(BaseTestCase):
         self._make_timing(clear_track, 2, start_ms=1000, end_ms=2000)
         self._make_timing(echo_track, 1, start_ms=0, end_ms=1500)
 
+        draft = self._make_track(self.default_quality, 1, size_bytes=32000, duration_ms=4000, is_published=False)
+        self._make_timing(draft, 1, start_ms=0, end_ms=1000)
+
         # Act
         report = estimate_slicing_size()
 
-        # Assert - every count comes from current DB rows
+        # Assert - every count comes from current published rows (the draft is left out)
         self.assertEqual(1, report["asset_count"])
         self.assertEqual(2, report["quality_count"])
         self.assertEqual(2, report["track_count"])

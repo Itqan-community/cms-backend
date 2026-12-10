@@ -50,16 +50,17 @@ def estimate_slicing_size() -> dict[str, Any]:
     """Compute the ayah-slicing sizing estimate from current database rows."""
     asset_count = Asset.objects.filter(category=CategoryChoice.RECITATION).count()
     quality_count = RecitationQuality.objects.count()
-    track_count = RecitationSurahTrack.objects.count()
-    timing_count = RecitationAyahTiming.objects.count()
+    # Only published tracks are sliced (B40); drafts never are.
+    track_count = RecitationSurahTrack.objects.filter(is_published=True).count()
+    timing_count = RecitationAyahTiming.objects.filter(track__is_published=True).count()
 
     track_bitrate: dict[int, float | None] = {}
     track_duration: dict[int, int] = {}
     track_surah: dict[int, int] = {}
     total_source_bytes = 0
-    for track_id, size_bytes, duration_ms, surah_number in RecitationSurahTrack.objects.values_list(
-        "id", "size_bytes", "duration_ms", "surah_number"
-    ):
+    for track_id, size_bytes, duration_ms, surah_number in RecitationSurahTrack.objects.filter(
+        is_published=True
+    ).values_list("id", "size_bytes", "duration_ms", "surah_number"):
         total_source_bytes += size_bytes
         track_duration[track_id] = duration_ms
         track_surah[track_id] = surah_number
@@ -82,7 +83,9 @@ def estimate_slicing_size() -> dict[str, Any]:
     rejected_track_timing_count = 0
 
     timing_rows = list(
-        RecitationAyahTiming.objects.values_list("track_id", "ayah_key", "start_ms", "end_ms", "duration_ms")
+        RecitationAyahTiming.objects.filter(track__is_published=True).values_list(
+            "track_id", "ayah_key", "start_ms", "end_ms", "duration_ms"
+        )
     )
 
     # Phase 1 - the slicer rejects a track as a whole when any of its timings is
