@@ -8,6 +8,7 @@ from ninja_keys.auth import ApiKeyAuth as BaseApiKeyAuth
 from oauth2_provider.contrib.rest_framework import OAuth2Authentication
 
 from apps.core.ninja_utils.errors import ItqanError
+from apps.mcp.oauth import is_mcp_resource
 from apps.users.models import User
 
 EXTERNAL_USER_ID_HEADER = "X-External-User-Id"
@@ -56,6 +57,9 @@ class OAuth2Auth(OAuth2Authentication):
     def __call__(self, request):
         res = self.authenticate(request)
         if res is None:
+            return None
+        # MCP-bound tokens are only valid at the MCP endpoint, which authenticates them itself.
+        if is_mcp_resource(res[1].resource):
             return None
         request.user = res[0]
         return res
