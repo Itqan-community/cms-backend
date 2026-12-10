@@ -386,7 +386,32 @@ The admin MCP server (C8) lets Claude (claude.ai, Claude Desktop and mobile, Cla
 - **No open client registration.** Dynamic Client Registration is off. A client may instead use the URL of its Client ID Metadata Document (CIMD) as its `client_id`, but only from a host in `CIMD_ALLOWED_HOSTS` (default `claude.ai`, which serves the documents for both claude.ai and Claude Code). Django-oauth-toolkit fetches the document and stores it as a public `Application`. Any other `client_id` URL gets `invalid_request` ("Invalid client_id parameter value") and no `Application` is created. Fanar narrows a document's `grant_types` to `authorization_code` and `refresh_token`, because claude.ai's document also lists `jwt-bearer`, which Fanar never issues.
 - **MCP tokens last 1 hour.** A token whose RFC 8707 `resource` is `MCP_RESOURCE_URI` (sent on the token request, or inherited from the authorization grant or the refresh token) expires after 3600 seconds. All other tokens keep 24 hours.
 
-The protected-resource metadata (RFC 9728) names `MCP_RESOURCE_URI` as the resource and `<api host>/o` as its authorization server. Locally, CIMD fetches with the python.org Python on macOS fail with `CERTIFICATE_VERIFY_FAILED` unless `SSL_CERT_FILE=$(python -m certifi)` is set; never turn TLS verification off.
+### Consent for MCP clients
+
+DOT's own approval page never handles an MCP request. `/o/authorize/` treats a request as MCP when any requested scope starts with `mcp:` or its `resource` is accepted for `MCP_RESOURCE_URI`, and redirects it (GET or POST, signed in or not) to `MCP_CONSENT_URL` with the query unchanged. Every other request, including the developer flow above, runs through DOT as before.
+
+The web app's consent page calls the portal API with the session token:
+
+| Endpoint | What it does |
+|----------|--------------|
+| `GET /portal/mcp/authorize/?<authorize query>` | Validates the request through DOT (which fetches the CIMD document, bounded by its 5 s timeout) and returns `client_host` (the verified host of the CIMD `client_id` URL, e.g. `claude.ai`; `null` with `preregistered: true` for a client staff registered), `client_name` (secondary), the requested `scopes`, the `publishers` the user may connect (active memberships; every publisher for staff) and `redirect_host`. |
+| `POST /portal/mcp/authorize/` | Body `{query, publisher_id, scopes, allow}`. Returns `{redirect_to}`: the client's callback with `code`, `state` and `iss`, or with `error=access_denied` when `allow` is false. On allow it creates the user's `McpConnection` to that client for the chosen publisher, replacing (and revoking the tokens of) any earlier one, and DOT mints a code bound to `MCP_RESOURCE_URI` with only the granted scopes. |
+| `GET /portal/mcp/connections/` | The user's active connections (`client_host`, `client_name`, `publisher_name`, `scopes`, `created_at`, `last_used_at`). |
+| `DELETE /portal/mcp/connections/{id}/` | Revokes one of the user's own connections and deletes its tokens (204; `connection_not_found` for anyone else's). |
+
+Rules: only `mcp:` scopes (no `scope` means `mcp:read`; DOT's default `read` never reaches an MCP token), `resource` exactly `MCP_RESOURCE_URI`, `response_type=code`. The user grants a subset of the requested scopes that includes `mcp:read`, so `mcp:read` alone can be granted when `mcp:read mcp:write` was requested. Errors (400 unless noted):
+
+| `error_name` | When |
+|--------------|------|
+| `invalid_client` | Unknown or non-allowlisted client, CIMD document not fetched or invalid, or a redirect URI the client did not register. No `redirect_to`: the user is not sent anywhere. |
+| `invalid_request`, `invalid_scope`, `invalid_target`, `unauthorized_client`, `unsupported_response_type` | The OAuth error of that name (e.g. PKCE missing, a non-`mcp:` scope, a missing or other `resource`). `extra.redirect_to` returns the user to the client with the error and `iss`. |
+| `scope_not_requested` / `read_scope_required` | The decision grants a scope that was not requested, or leaves out `mcp:read`. |
+| `permission_denied` (403) / `publisher_not_found` (404) | The user may not connect that publisher / it does not exist (staff). |
+| `connection_conflict` (409) | Two approvals for the same client raced; try again. |
+
+### Discovery
+
+The protected-resource metadata (RFC 9728) is served at `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/mcp`. It names `MCP_RESOURCE_URI` as the resource and `<api host>/o` as its authorization server. The authorization-server metadata (RFC 8414) is served at `/.well-known/oauth-authorization-server/o` (the path-insertion form both Claude clients fetch) as well as DOT's `/o/.well-known/oauth-authorization-server`; its `issuer` is the same `<api host>/o`. Locally, CIMD fetches with the python.org Python on macOS fail with `CERTIFICATE_VERIFY_FAILED` unless `SSL_CERT_FILE=$(python -m certifi)` is set; never turn TLS verification off.
 
 ---
 

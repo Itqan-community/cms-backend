@@ -26,3 +26,4 @@ class NinjaTag(models.TextChoices):
     PACKAGES = "Packages"
     DEPENDABOT = "Dependabot"
     AI = "AI"
+    MCP = "MCP"

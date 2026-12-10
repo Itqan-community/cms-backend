@@ -6,7 +6,9 @@ from django.urls import include, path
 from django.utils import timezone
 from django.views.generic import TemplateView
 from oauth2_provider import urls as oauth2_urls
+from oauth2_provider.views import OAuthProtectedResourceMetadataView, OAuthServerMetadataView
 
+from apps.mcp.views_oauth import McpAwareAuthorizationView
 from config.cms_api import cms_api, cms_auth_api
 from config.developers_api import developers_api
 from config.portal_api import portal_api
@@ -32,7 +34,16 @@ urlpatterns = [
     path("accounts/", include("allauth.urls")),
     path("accounts/profile/", TemplateView.as_view(template_name="profile.html")),
     path("i18n/", include("django.conf.urls.i18n")),
+    # MCP clients (spec §1): MCP authorize requests go to the web app's consent page, everything else to DOT.
+    # Must come before the DOT include so it wins for /o/authorize/.
+    path("o/authorize/", McpAwareAuthorizationView.as_view()),
     path("o/", include(oauth2_urls)),
+    # RFC 9728 protected-resource metadata for /mcp, at the root and in the path-component form.
+    path(".well-known/oauth-protected-resource", OAuthProtectedResourceMetadataView.as_view()),
+    path(".well-known/oauth-protected-resource/mcp", OAuthProtectedResourceMetadataView.as_view()),
+    # RFC 8414 path insertion for the issuer <api>/o, which both Claude clients fetch; DOT only serves
+    # /o/.well-known/oauth-authorization-server.
+    path(".well-known/oauth-authorization-server/o", OAuthServerMetadataView.as_view()),
     # Internal API mount
     path("cms-api/", cms_api.urls),
     # Tenant API mount
