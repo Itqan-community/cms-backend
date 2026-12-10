@@ -87,6 +87,22 @@ On branch `spike/admin-mcp`, local backend exposed with `ngrok http 8211`. Conse
 2. Claude Code (`claude mcp add --transport http fanar <url>/mcp/`) completes sign-in (CIMD or a pre-registered `--client-id`) and calls the tool.
 3. We record from logs: which discovery URLs are fetched, the CIMD `client_id` URLs (to fill `CIMD_ALLOWED_HOSTS`), whether `resource` arrives on both authorize and token requests, the `MCP-Protocol-Version` sent, and whether `iss` and S256 are accepted.
 
+### Findings (2026-12-10)
+
+**Claude Code 2.1.337: pass.** CIMD sign-in, token, `tools/list` and `tools/call get_publisher_overview` (3 mushaf incl. 1 draft, 1 font) all worked through the tunnel.
+
+- Discovery: `POST /mcp` without a token returned 401 + `WWW-Authenticate resource_metadata`, then `GET /.well-known/oauth-protected-resource/mcp` and `GET /.well-known/oauth-authorization-server/o` (RFC 8414 path insertion). An earlier attempt also fetched `/o/.well-known/openid-configuration`. Keep all of these routes.
+- CIMD `client_id`: `https://claude.ai/oauth/claude-code-client-metadata` (name "Claude Code", redirect URIs `http://localhost/callback` and `http://127.0.0.1/callback`, auth method `none`). It is on host `claude.ai`, so `CIMD_ALLOWED_HOSTS=["claude.ai"]` covers Claude Code. DOT stores the resolved client as an `Application` row.
+- Redirect: `http://localhost:<random port>/callback` (61904). DOT accepted it against the portless registered URI (RFC 8252 loopback rule).
+- `resource=<origin>/mcp` (no trailing slash, matching the metadata's `resource`) arrived on both authorize and token. The issued token has `resource=[<origin>/mcp]` and a 3600 s lifetime. S256 was used, and the client accepted the `iss` parameter.
+- **Scope:** the client asked for `mcp:read mcp:write`, everything in `scopes_supported`. It does not ask for less on its own, so write access is decided only on our consent page. Task 4's consent page must show write as a separate opt-in that is off by default.
+- **Protocol:** the first call after the token was `server/discover` with `MCP-Protocol-Version: 2026-07-28`. The spike answered `-32601`. Claude Code then fell back to `initialize` with `protocolVersion 2025-11-25`, and used `2025-11-25` from then on. Task 5 must either implement `server/discover` per the 2026-07-28 spec, or keep the 2025-11-25 path as the supported one. Check the spec text before picking.
+- No `Origin` header is sent, so the Origin check must allow a missing Origin and reject only a wrong one. `GET /mcp/` returning 405 is fine; Claude Code carries on. There is no `Mcp-Session-Id`. User-Agent: `claude-code/2.1.337 (cli)` for MCP calls, `Bun/…` for OAuth calls.
+- **CIMD fetch TLS:** on the dev Mac the python.org Python has no CA bundle, so the first fetch failed with `CERTIFICATE_VERIFY_FAILED` and the user saw "Invalid client_id parameter value". Fix for local runs: `SSL_CERT_FILE=$(python -m certifi)`. Never turn verification off. Check that the prod image has system CA certificates before launch.
+- **Cloudflare on claude.ai:** it returns 200 to DOT's fetcher (urllib3 default User-Agent) but 403 to Python's urllib User-Agent. Don't set a custom fetcher User-Agent without testing it against claude.ai.
+
+**claude.ai connector:** not run yet. Claude in Chrome is not allowed to open claude.ai Settings, so the user has to add the connector by hand.
+
 If claude.ai or Claude Code fails the OAuth path, the fallback is a personal access token. It has the same `McpConnection` row and is created on the consent page instead of through OAuth, and Claude Code sends it as `Authorization: Bearer`. The endpoint and tools are unchanged.
 
 ## 7. Questions for the user (defaults chosen)
