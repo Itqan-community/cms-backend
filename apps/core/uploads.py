@@ -1,3 +1,4 @@
+import secrets
 from typing import TYPE_CHECKING
 import uuid
 
@@ -55,13 +56,22 @@ def upload_to_asset_files(instance: "AssetVersion", filename: str) -> str:
     return f"uploads/assets/{instance.asset_id}/versions/{version_id}/{safe_filename}"
 
 
+def recitation_draft_audio_key(asset_id: int, quality_id: int, surah_number: int, ext: str = "mp3") -> str:
+    """A new, never reused storage key for an uploaded surah track (B40).
+
+    Each upload gets a fresh random token, so an upload never overwrites a file that a
+    published track or a recitation version still serves.
+    """
+    return f"uploads/assets/{asset_id}/recitations/{quality_id}/{surah_number:03}-{secrets.token_hex(6)}.{ext}"
+
+
 def upload_to_recitation_surah_track_files(instance: "RecitationSurahTrack", filename: str) -> str:
     """
-    Generate upload path for recitation surah track audio files.
-    Format: uploads/assets/{asset_id}/recitations/{surah_number:03}.{ext}
+    Generate upload path for recitation surah track audio files (admin uploads).
+    Format: uploads/assets/{asset_id}/recitations/{quality_id}/{surah_number:03}-{token}.{ext}
     """
     ext = filename.split(".")[-1].lower() if "." in filename else "mp3"
-    return f"uploads/assets/{instance.asset_id}/recitations/{int(instance.surah_number):03}.{ext}"
+    return recitation_draft_audio_key(instance.asset_id, instance.quality_id, int(instance.surah_number), ext)
 
 
 def upload_to_recitation_track_waveform_peaks(instance: "RecitationSurahTrack", filename: str) -> str:
