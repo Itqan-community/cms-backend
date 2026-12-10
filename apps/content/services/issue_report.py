@@ -12,10 +12,12 @@ from django.utils import timezone
 from django.utils.html import strip_tags
 from django.utils.translation import gettext as _
 
-from apps.content.models import ContentIssueReport, ContentIssueReportComment
+from apps.content.models import CategoryChoice, ContentIssueReport, ContentIssueReportComment
 from apps.content.repositories.issue_report import IssueReportRepository
 from apps.content.services.issue_context import validate_issue_context
 from apps.core.ninja_utils.errors import ItqanError
+from apps.core.permissions import PermissionChoice
+from apps.publishers.services.effective_permissions import effective_permissions
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +30,27 @@ if TYPE_CHECKING:
     from apps.content.models import Asset
     from apps.usage_tracking.models import UsageApp
     from apps.users.models import User
+
+
+# Besides staff, a member holding one of these at the asset's publisher may change the status of
+# reports on its assets (resolve, start review, dismiss): whoever may edit the asset fixes it.
+TRIAGE_PERMISSIONS: dict[str, frozenset[str]] = {
+    CategoryChoice.RECITATION: frozenset({PermissionChoice.PORTAL_UPDATE_RECITATION}),
+    CategoryChoice.TEXT: frozenset(
+        {PermissionChoice.PORTAL_UPDATE_TEXT_ASSET, PermissionChoice.PORTAL_EDIT_TEXT_ASSET_CONTENT}
+    ),
+    CategoryChoice.MUSHAF: frozenset({PermissionChoice.PORTAL_UPDATE_MUSHAF}),
+    CategoryChoice.FONT: frozenset({PermissionChoice.PORTAL_UPDATE_FONT}),
+}
+
+
+def can_change_report_status(user: User, report: ContentIssueReport) -> bool:
+    """Staff, or a member who may edit the report's asset at the asset's own publisher."""
+    if user.is_staff:
+        return True
+    asset = report.asset
+    needed = TRIAGE_PERMISSIONS.get(asset.category) if asset is not None else None
+    return bool(needed) and not needed.isdisjoint(effective_permissions(user, asset.publisher_id))
 
 
 class IssueReportService:
@@ -184,19 +207,23 @@ class IssueReportService:
             )
 
         if not user.is_staff:
-            if report.reporter_id != user.pk:
+            triager = can_change_report_status(user, report)
+            # A triager may change the status alone; the text and location stay the reporter's.
+            edits_report = not triager or description is not None or update_context
+            if edits_report and report.reporter_id != user.pk:
                 raise ItqanError(
                     error_name="permission_denied",
                     message=_("You can only update your own issue reports."),
                     status_code=403,
                 )
-            if report.status != ContentIssueReport.StatusChoice.PENDING:
+            if edits_report and report.status != ContentIssueReport.StatusChoice.PENDING:
                 raise ItqanError(
                     error_name="report_not_editable",
                     message=_("You can only update pending issue reports."),
                     status_code=403,
                 )
-            status = None  # reporters cannot change status
+            if not triager:
+                status = None  # reporters cannot change status
 
         if description is not None:
             clean_description = strip_tags(description).strip()
