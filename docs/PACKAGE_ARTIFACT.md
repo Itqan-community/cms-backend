@@ -390,6 +390,8 @@ Each result lists the asset's installable languages, source first, with the newe
 
 `timing_level` is the finest timing a recitation has (`ayah`, `word` or `sentence`), `null` without timings. Recitations are not listed today, so it is always `null` in practice; it is there for clients to show once they are.
 
+`qualities` is, for recitations, their visible qualities: `name`, `slug`, `is_default`, `generated` (a lower-bitrate copy the server made), `generated_from` (the source quality's slug) and `bitrate_kbps` (generated qualities). It is `null` for every other category, so `null` in practice today too. Per-file audio fields (`bitrate_kbps`, `sha256`, `sample_rate_hz`, `channels`) are on the recitation tracks endpoint.
+
 ```json
 {
   "slug": "tafsir-jalalayn",
@@ -403,7 +405,8 @@ Each result lists the asset's installable languages, source first, with the newe
     {"language": "ar", "is_source": true, "latest_version": "2.4.0"},
     {"language": "en", "is_source": false, "latest_version": "1.3.0"}
   ],
-  "timing_level": null
+  "timing_level": null,
+  "qualities": null
 }
 ```
 

@@ -85,6 +85,8 @@ class RecitationService:
         """
         Delete surah tracks (with their timings) in one go; return the qualities they belonged to.
 
+        The generated (lower-bitrate) copies of the tracks are deleted with them.
+
         Every id must name a track inside the caller's publisher scope, or nothing is deleted.
         After commit, a task removes the files and each affected quality's recitations JSON is
         rebuilt; the caller clears the public caches of the returned qualities.
@@ -102,6 +104,8 @@ class RecitationService:
                     status_code=400,
                 )
 
+            # Lower-bitrate copies the server generated from these tracks go with them.
+            tracks += track_repo.get_generated_tracks_of([t.id for t in tracks], exclude_ids=unique_ids)
             file_names = track_repo.delete_recitation_tracks(tracks)
             qualities = list({track.quality_id: track.quality for track in tracks}.values())
 
@@ -221,6 +225,15 @@ class RecitationService:
         asset = self._get_recitation_or_404(recitation_slug, publisher_q=publisher_q)
 
         guard_channel_changes(asset, fields)
+
+        # Defaults for generated (lower-bitrate) qualities: None means "leave as is".
+        for field in ("generate_lower_qualities", "generated_bitrates_kbps"):
+            if field in fields and fields[field] is None:
+                fields.pop(field)
+        if "generated_bitrates_kbps" in fields:
+            from apps.content.services.admin.recitation_quality_generation_service import validate_bitrates
+
+            fields["generated_bitrates_kbps"] = validate_bitrates(fields["generated_bitrates_kbps"])
 
         # Trim input fields if present
         for field in ["name_ar", "name_en", "description_ar", "description_en"]:

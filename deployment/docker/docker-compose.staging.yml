@@ -89,6 +89,24 @@ services:
     command: celery -A config worker -l info --concurrency=${CELERY_WORKER_CONCURRENCY:-2}
     restart: unless-stopped
 
+  # Transcodes recitation audio into lower bitrates (generated qualities). Its own
+  # queue and one job at a time, so CPU-heavy ffmpeg runs never hold the default worker.
+  celery-transcode-worker:
+    image: ${IMAGE_REPO}:${IMAGE_TAG}
+    env_file:
+      - .env
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.staging
+      PYTHONUNBUFFERED: "1"
+      PGSSLMODE: require
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: celery -A config worker -l info -Q transcode -n transcode@%h --prefetch-multiplier=1 --concurrency=${CELERY_TRANSCODE_CONCURRENCY:-1}
+    restart: unless-stopped
+
   celery-beat:
     image: ${IMAGE_REPO}:${IMAGE_TAG}
     env_file:

@@ -86,6 +86,9 @@ def resolve_quality_for_asset(asset_id: int, quality_id: int | None) -> Recitati
     An explicit ``quality_id`` must belong to this asset, so a caller cannot write
     tracks or timings into another recitation's variant. Shared by the audio upload
     and ayah-timing upload paths, which must agree on this rule.
+
+    A generated quality (lower-bitrate copies the server made) is refused: its tracks
+    and timings follow its source quality and are rewritten from it.
     """
     if quality_id is not None:
         quality = RecitationQuality.objects.filter(id=quality_id, asset_id=asset_id).first()
@@ -97,6 +100,7 @@ def resolve_quality_for_asset(asset_id: int, quality_id: int | None) -> Recitati
                 ),
                 status_code=404,
             )
+        refuse_generated_quality(quality)
         return quality
 
     default_quality = RecitationQuality.objects.filter(asset_id=asset_id, is_default=True).first()
@@ -106,4 +110,17 @@ def resolve_quality_for_asset(asset_id: int, quality_id: int | None) -> Recitati
             message=_("This recitation has no default quality."),
             status_code=404,
         )
+    refuse_generated_quality(default_quality)
     return default_quality
+
+
+def refuse_generated_quality(quality: RecitationQuality) -> None:
+    """Refuse writing tracks or timings into a generated quality (they are copied from its source)."""
+    if quality.generated_from_id:
+        raise ItqanError(
+            error_name="generated_quality_read_only",
+            message=_(
+                "This quality is generated from another quality. Upload audio or timings to the source quality instead."
+            ),
+            status_code=400,
+        )

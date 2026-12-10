@@ -21,7 +21,7 @@ from apps.content.repositories.recitation_track import RecitationTrackRepository
 from apps.content.repositories.storage_key_locks import lock_storage_keys
 from apps.content.services.recitation import RecitationService
 from apps.content.services.recitation_quality_resolution import resolve_quality_for_asset
-from apps.content.tasks import compute_track_waveform_peaks_task
+from apps.content.tasks import compute_track_waveform_peaks_task, generate_track_qualities_task
 from apps.core.ninja_utils.errors import ItqanError
 from apps.mixins.recitations_helpers import extract_surah_number_from_mp3_filename, get_mp3_duration_ms
 
@@ -48,6 +48,14 @@ class AssetRecitationAudioTracksDirectUploadService:
     )
 
     def _get_s3_client(self):
+        # Direct uploads go straight to R2; without an endpoint boto3 raises a bare
+        # ValueError, which surfaced as an unexplained 500 in the portal.
+        if not settings.CLOUDFLARE_R2_ENDPOINT:
+            raise ItqanError(
+                "upload_storage_unavailable",
+                _("File storage is not set up on this server, so audio files cannot be uploaded."),
+                status_code=503,
+            )
         return boto3.client(
             "s3",
             endpoint_url=settings.CLOUDFLARE_R2_ENDPOINT,
@@ -201,14 +209,28 @@ class AssetRecitationAudioTracksDirectUploadService:
         duration_ms: int | None = None,
         size_bytes: int | None = None,
         quality_id: int | None = None,
+        generation_bitrates_kbps: list[int] | None = None,
     ) -> dict[str, Any]:
+        """Complete the multipart upload and create the track.
+
+        ``generation_bitrates_kbps`` (already resolved and validated by the caller) queues the
+        job that makes lower-bitrate copies of the track; empty or None means none.
+        """
         # The key is fixed per surah: hold its lock from publishing the object until the
         # track row exists, so the file cleanup of a just-deleted track of the same surah
         # can't delete the new object in between (it re-checks the rows under this lock).
         with transaction.atomic():
             lock_storage_keys([key])
             return self._finish_upload_locked(
-                key, upload_id, parts, asset_id, filename, duration_ms, size_bytes, quality_id
+                key,
+                upload_id,
+                parts,
+                asset_id,
+                filename,
+                duration_ms,
+                size_bytes,
+                quality_id,
+                list(generation_bitrates_kbps or []),
             )
 
     def _finish_upload_locked(
@@ -221,6 +243,7 @@ class AssetRecitationAudioTracksDirectUploadService:
         duration_ms: int | None,
         size_bytes: int | None,
         quality_id: int | None,
+        generation_bitrates_kbps: list[int],
     ) -> dict[str, Any]:
         s3 = self._get_s3_client()
         r2_key = self._to_r2_key(key)
@@ -272,6 +295,7 @@ class AssetRecitationAudioTracksDirectUploadService:
                     duration_ms=duration_ms,
                     size_bytes=size_bytes,
                     upload_finished_at=timezone.now(),
+                    generation_bitrates_kbps=generation_bitrates_kbps,
                 )
         except IntegrityError as exc:
             # Another upload for this surah won. The key is fixed per surah, so the object is
@@ -291,6 +315,8 @@ class AssetRecitationAudioTracksDirectUploadService:
         # ffmpeg) must never fail an upload that has already been stored.
         track_id = track.id
         transaction.on_commit(lambda: compute_track_waveform_peaks_task.delay(track_id), robust=True)
+        if generation_bitrates_kbps:
+            transaction.on_commit(lambda: generate_track_qualities_task.delay(track_id), robust=True)
 
         logger.info(
             f"Multipart upload complete [asset_id={asset_id}, quality_id={resolved_quality_id}, "
@@ -304,6 +330,7 @@ class AssetRecitationAudioTracksDirectUploadService:
             "sizeBytes": track.size_bytes,
             "finishedAt": track.upload_finished_at.isoformat(),
             "key": key,
+            "generationStatus": track.generation_status,
         }
 
     def abort_upload(self, key: str, upload_id: str) -> dict[str, Any]:

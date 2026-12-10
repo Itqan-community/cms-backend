@@ -7,6 +7,7 @@ from ninja import Query, Schema
 from ninja.pagination import paginate
 from pydantic import Field
 
+from apps.content.api.recitation_audio_schemas import TrackAudioFieldsOut
 from apps.content.models import RecitationSurahTrack
 from apps.content.repositories.recitation import RecitationRepository
 from apps.content.services.recitation import RecitationService
@@ -28,7 +29,7 @@ class ReciterOut(Schema):
     bio: str
 
 
-class RecitationSurahTrackOut(Schema):
+class RecitationSurahTrackOut(TrackAudioFieldsOut):
     surah_number: int
     surah_name: str
     surah_name_en: str

@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from django.utils.translation import gettext
+
 from apps.content.repositories.recitation_track import RecitationTrackRepository
 from apps.core.ninja_utils.errors import ItqanError
 from apps.mixins.recitations_helpers import extract_surah_number_from_mp3_filename
@@ -54,23 +56,25 @@ class ValidateRecitationTracksUploadService:
 
         if not filenames:
             top_status: Literal["valid", "invalid"] = "invalid"
-            message = "No files were submitted. Select at least one MP3 file and try again."
+            message = gettext("No files were submitted. Select at least one MP3 file and try again.")
 
         elif all(f.status == "skip" for f in files):
             top_status = "invalid"
-            message = "All submitted files already have uploaded tracks. No new files to upload."
+            message = gettext("All submitted files already have uploaded tracks. No new files to upload.")
 
         elif any(f.status == "invalid" for f in files):
             top_status = "invalid"
-            message = "Some files are invalid (either for naming or extension or duplication). Fix them and try again."
+            message = gettext(
+                "Some files are invalid (either for naming or extension or duplication). Fix them and try again."
+            )
 
         elif any(f.status == "valid" for f in files) and any(f.status == "skip" for f in files):
             top_status = "valid"
-            message = "Some files will be skipped because their tracks already exist."
+            message = gettext("Some files will be skipped because their tracks already exist.")
 
         else:
             top_status = "valid"
-            message = "All files are valid and ready to upload."
+            message = gettext("All files are valid and ready to upload.")
 
         return TrackUploadValidationResult(
             asset_id=asset_id,

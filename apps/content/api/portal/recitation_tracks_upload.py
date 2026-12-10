@@ -8,6 +8,7 @@ from apps.content.services.admin.asset_recitation_audio_tracks_direct_upload_ser
     AssetRecitationAudioTracksDirectUploadService,
 )
 from apps.content.services.admin.asset_recitation_json_file_sync_service import sync_asset_recitations_json_file
+from apps.content.services.admin.recitation_quality_generation_service import resolve_generation_bitrates
 from apps.content.services.recitation import RecitationService
 from apps.content.services.recitation_quality_resolution import resolve_quality_for_asset
 from apps.content.services.validate_recitation_tracks_upload_service import ValidateRecitationTracksUploadService
@@ -45,7 +46,8 @@ class ValidateUploadOut(Schema):
     "recitation-tracks/validate-upload/",
     response={
         200: ValidateUploadOut,
-        400: NinjaErrorResponse[Literal["validation_error"]],
+        400: NinjaErrorResponse[Literal["validation_error"]]
+        | NinjaErrorResponse[Literal["generated_quality_read_only"]],
         401: NinjaErrorResponse[Literal["authentication_error"]],
         403: NinjaErrorResponse[Literal["permission_denied"]],
         404: NinjaErrorResponse[Literal["asset_not_found"]] | NinjaErrorResponse[Literal["quality_not_found"]],
@@ -95,11 +97,13 @@ class UploadStartOut(Schema):
         200: UploadStartOut,
         400: NinjaErrorResponse[Literal["duplicate_track"]]
         | NinjaErrorResponse[Literal["invalid_filename"]]
-        | NinjaErrorResponse[Literal["invalid_surah_number"]],
+        | NinjaErrorResponse[Literal["invalid_surah_number"]]
+        | NinjaErrorResponse[Literal["generated_quality_read_only"]],
         401: NinjaErrorResponse[Literal["authentication_error"]],
         403: NinjaErrorResponse[Literal["permission_denied"]],
         404: NinjaErrorResponse[Literal["asset_not_found"]] | NinjaErrorResponse[Literal["quality_not_found"]],
         409: NinjaErrorResponse[Literal["duplicate_track"]],
+        503: NinjaErrorResponse[Literal["upload_storage_unavailable"]],
     },
 )
 @permission_required(
@@ -140,6 +144,7 @@ class UploadSignPartOut(Schema):
         401: NinjaErrorResponse[Literal["authentication_error"]],
         403: NinjaErrorResponse[Literal["permission_denied"]],
         404: NinjaErrorResponse[Literal["asset_not_found"]] | NinjaErrorResponse[Literal["quality_not_found"]],
+        503: NinjaErrorResponse[Literal["upload_storage_unavailable"]],
     },
 )
 @permission_required(
@@ -171,6 +176,16 @@ class UploadFinishIn(Schema):
     duration_ms: int | None = None
     size_bytes: int | None = None
     quality_id: int | None = None
+    generate_lower_qualities: bool | None = Field(
+        None,
+        description="Make lower-bitrate copies of this track on the server. Omitted: the recitation's default.",
+    )
+    generated_bitrates_kbps: list[int] | None = Field(
+        None,
+        description="MP3 bitrates for the copies (192, 128, 96, 64, 48, 32); those at or above the upload's own "
+        "bitrate are skipped. Omitted: the recitation's default.",
+        max_length=6,
+    )
 
 
 class UploadFinishOut(Schema):
@@ -181,6 +196,7 @@ class UploadFinishOut(Schema):
     size_bytes: int
     finished_at: datetime
     key: str
+    generation_status: str = Field("", description='"pending" when lower-bitrate copies were queued, else ""')
 
 
 @router.post(
@@ -189,11 +205,14 @@ class UploadFinishOut(Schema):
         200: UploadFinishOut,
         400: NinjaErrorResponse[Literal["duplicate_track"]]
         | NinjaErrorResponse[Literal["invalid_filename"]]
-        | NinjaErrorResponse[Literal["invalid_surah_number"]],
+        | NinjaErrorResponse[Literal["invalid_surah_number"]]
+        | NinjaErrorResponse[Literal["generated_quality_read_only"]]
+        | NinjaErrorResponse[Literal["invalid_bitrate"]],
         401: NinjaErrorResponse[Literal["authentication_error"]],
         403: NinjaErrorResponse[Literal["permission_denied"]],
         404: NinjaErrorResponse[Literal["asset_not_found"]] | NinjaErrorResponse[Literal["quality_not_found"]],
         409: NinjaErrorResponse[Literal["duplicate_track"]],
+        503: NinjaErrorResponse[Literal["upload_storage_unavailable"]],
     },
 )
 @permission_required(
@@ -206,10 +225,17 @@ def finish_upload(request: Request, data: UploadFinishIn):
     asset = RecitationService().get_recitation_for_upload(data.asset_id, publisher_q=request.publisher_q())
 
     service = AssetRecitationAudioTracksDirectUploadService()
-    service.authorize_upload_key(
+    parts_of_key = service.authorize_upload_key(
         data.key,
         publisher_q=request.publisher_q(),
         expected_asset_id=asset.id,
+    )
+    # Resolved before the multipart upload is completed, so an invalid bitrate leaves nothing behind.
+    generation_bitrates = resolve_generation_bitrates(
+        asset,
+        resolve_quality_for_asset(asset.id, parts_of_key.quality_id),
+        enabled=data.generate_lower_qualities,
+        bitrates_kbps=data.generated_bitrates_kbps,
     )
 
     result = service.finish_upload(
@@ -221,6 +247,7 @@ def finish_upload(request: Request, data: UploadFinishIn):
         duration_ms=data.duration_ms,
         size_bytes=data.size_bytes,
         quality_id=data.quality_id,
+        generation_bitrates_kbps=generation_bitrates,
     )
 
     sync_asset_recitations_json_file(asset.id, quality_id=result["qualityId"])
@@ -233,6 +260,7 @@ def finish_upload(request: Request, data: UploadFinishIn):
         size_bytes=result["sizeBytes"],
         finished_at=result["finishedAt"],
         key=result["key"],
+        generation_status=result.get("generationStatus", ""),
     )
 
 
@@ -254,6 +282,7 @@ class UploadAbortOut(Schema):
         401: NinjaErrorResponse[Literal["authentication_error"]],
         403: NinjaErrorResponse[Literal["permission_denied"]],
         404: NinjaErrorResponse[Literal["asset_not_found"]] | NinjaErrorResponse[Literal["quality_not_found"]],
+        503: NinjaErrorResponse[Literal["upload_storage_unavailable"]],
     },
 )
 @permission_required(

@@ -264,6 +264,18 @@ class Asset(DeleteFilesOnDeleteMixin, BaseModel):
         blank=True,
         help_text="Year of recording for recitation assets",
     )
+    generate_lower_qualities = models.BooleanField(
+        default=False,
+        help_text=(
+            "Recitation assets: default for new track uploads. When on, the server transcodes each uploaded "
+            "track into the lower bitrates in generated_bitrates_kbps, each kept as its own generated quality."
+        ),
+    )
+    generated_bitrates_kbps = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Recitation assets: default MP3 bitrates (kbps) to generate from uploads, e.g. [128, 64].",
+    )
 
     is_external = models.BooleanField(
         default=False,
@@ -1580,6 +1592,17 @@ class RecitationQuality(BaseModel):
         db_index=True,
         help_text="When false, the quality is omitted from public/tenant APIs and its timings export is withdrawn.",
     )
+    generated_from = models.ForeignKey(
+        "self",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="generated_qualities",
+        help_text="Set on a quality the server made by transcoding another quality's tracks: that source quality.",
+    )
+    generated_bitrate_kbps = models.PositiveSmallIntegerField(
+        null=True, blank=True, help_text="MP3 bitrate of a generated quality's tracks."
+    )
 
     class Meta:
         verbose_name_plural = "recitation qualities"
@@ -1589,6 +1612,11 @@ class RecitationQuality(BaseModel):
                 fields=["asset"],
                 condition=models.Q(is_default=True),
                 name="quality_one_default_per_asset",
+            ),
+            models.UniqueConstraint(
+                fields=["generated_from", "generated_bitrate_kbps"],
+                condition=models.Q(generated_from__isnull=False),
+                name="quality_one_generated_per_source_bitrate",
             ),
         ]
         indexes = [
@@ -1662,6 +1690,54 @@ class RecitationSurahTrack(DeleteFilesOnDeleteMixin, BaseModel):
         help_text=(
             "Precomputed waveform for the timestamp editor: signed 8-bit min/max pairs, "
             "WAVEFORM_PEAKS_PER_SECOND buckets per second. Empty until compute_track_waveform_peaks_task runs."
+        ),
+    )
+    # Audio file fields of Marqoom Audio v0.1 (filled by the quality-generation job).
+    bitrate_kbps = models.PositiveIntegerField(null=True, blank=True, help_text="Audio bitrate in kbps")
+    sha256 = models.CharField(max_length=64, blank=True, default="", help_text="Lowercase SHA-256 of the audio file")
+    sample_rate_hz = models.PositiveIntegerField(null=True, blank=True, help_text="Sample rate in Hz")
+    channels = models.PositiveSmallIntegerField(null=True, blank=True, help_text="Number of audio channels")
+
+    class GenerationStatus(models.TextChoices):
+        NONE = "", _("Not requested")
+        PENDING = "pending", _("Pending")
+        RUNNING = "running", _("Generating")
+        DONE = "done", _("Done")
+        SKIPPED = "skipped", _("Nothing to generate")
+        FAILED = "failed", _("Failed")
+
+    generated_from = models.ForeignKey(
+        "self",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="generated_tracks",
+        help_text="Set on a track the server transcoded from another track: that source track.",
+    )
+    timing_offset_ms = models.IntegerField(
+        default=0,
+        help_text=(
+            "Generated tracks: measured shift of the audio against the source (encoder padding). "
+            "The source's timings are copied with this offset added."
+        ),
+    )
+    generation_status = models.CharField(
+        max_length=10,
+        choices=GenerationStatus.choices,
+        default=GenerationStatus.NONE,
+        blank=True,
+        help_text="Source tracks: state of the job that makes the lower-bitrate copies.",
+    )
+    generation_bitrates_kbps = models.JSONField(
+        default=list, blank=True, help_text="Source tracks: the bitrates (kbps) asked for at upload."
+    )
+    generation_error = models.CharField(
+        max_length=500,
+        blank=True,
+        default="",
+        help_text=(
+            "Source tracks: error code of the last failed generation (e.g. transcode_failed); "
+            "the portal shows it as a message naming the surah."
         ),
     )
 

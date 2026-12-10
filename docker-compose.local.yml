@@ -123,6 +123,32 @@ services:
         condition: service_healthy
     command: uv run celery -A config worker -l info --concurrency=${CELERY_WORKER_CONCURRENCY:-2}
 
+  # Transcodes recitation audio into lower bitrates (generated qualities). Its own
+  # queue and one job at a time, so CPU-heavy ffmpeg runs never hold the default worker.
+  celery-transcode-worker:
+    build:
+      context: .
+      dockerfile: deployment/docker/Dockerfile.backend
+      args:
+        DEPENDENCY_GROUP: dev
+    env_file:
+      - .env
+    environment:
+      <<: *common-env
+    volumes:
+      - .:/app
+      - /app/.venv
+    depends_on:
+      postgres:
+        condition: service_healthy
+      audit-postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    command: uv run celery -A config worker -l info -Q transcode -n transcode@%h --prefetch-multiplier=1 --concurrency=${CELERY_TRANSCODE_CONCURRENCY:-1}
+
   celery-beat:
     build:
       context: .

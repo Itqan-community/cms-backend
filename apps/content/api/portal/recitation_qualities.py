@@ -6,6 +6,7 @@ from ninja import Field, Schema
 from pydantic import AwareDatetime
 
 from apps.content.models import Asset, CategoryChoice
+from apps.content.services.admin.recitation_quality_generation_service import RecitationQualityGenerationService
 from apps.content.services.recitation_quality import RecitationQualityService
 from apps.content.timing_coverage import TimingCoverageOut
 from apps.core.ninja_utils.errors import ItqanError, NinjaErrorResponse
@@ -32,6 +33,10 @@ class QualityOut(TimingCoverageOut):
     is_default: bool
     is_visible: bool
     tracks_count: int = 0
+    generated_from_id: int | None = Field(None, description="Set on a generated quality: the source quality's id")
+    generated_bitrate_kbps: int | None = None
+    generating_tracks_count: int = Field(0, description="Tracks whose lower-bitrate copies are being made")
+    failed_generation_tracks_count: int = Field(0, description="Tracks whose lower-bitrate copies failed")
     created_at: AwareDatetime
     updated_at: AwareDatetime
 
@@ -39,10 +44,31 @@ class QualityOut(TimingCoverageOut):
     def resolve_tracks_count(obj) -> int:
         return getattr(obj, "tracks_count", 0)
 
+    @staticmethod
+    def resolve_generating_tracks_count(obj) -> int:
+        return getattr(obj, "generating_tracks_count", 0)
+
+    @staticmethod
+    def resolve_failed_generation_tracks_count(obj) -> int:
+        return getattr(obj, "failed_generation_tracks_count", 0)
+
 
 class QualityCreateIn(Schema):
     name_ar: str = Field(default="", max_length=255)
     name_en: str = Field(default="", max_length=255)
+
+
+class GenerateLowerQualitiesIn(Schema):
+    bitrates_kbps: list[int] = Field(min_length=1, max_length=6, description="Target bitrates in kbps.")
+    dry_run: bool = Field(default=False, description="Only count what would be queued (for a confirmation).")
+
+
+class GenerateLowerQualitiesOut(Schema):
+    queued: int = Field(description="Tracks queued (or, with dry_run, that would be queued).")
+    skipped_in_progress: int = Field(description="Tracks whose generation job is already pending or running.")
+    skipped_existing: int = Field(description="Tracks that already have a copy at every chosen bitrate.")
+    skipped_upscale: int = Field(description="Tracks whose own bitrate is at or below every missing bitrate.")
+    dry_run: bool
 
 
 class QualityPatchIn(Schema):
@@ -158,3 +184,36 @@ def delete_quality(request: Request, recitation_slug: str, quality_slug: str):
         f"Recitation quality deleted via portal [asset_id={asset.id}, slug={quality_slug}, user_id={request.user.id}]"
     )
     return 204, None
+
+
+@router.post(
+    "recitations/{recitation_slug}/qualities/{quality_slug}/generate-lower-qualities/",
+    response={
+        200: GenerateLowerQualitiesOut,
+        202: GenerateLowerQualitiesOut,
+        400: NinjaErrorResponse[Literal["generated_quality_read_only"]]
+        | NinjaErrorResponse[Literal["invalid_bitrate"]],
+        401: NinjaErrorResponse[Literal["authentication_error"]],
+        403: NinjaErrorResponse[Literal["permission_denied"]],
+        404: NinjaErrorResponse[Literal["recitation_not_found"]] | NinjaErrorResponse[Literal["quality_not_found"]],
+    },
+)
+@permission_required([permission_class(PermissionChoice.PORTAL_UPDATE_RECITATION)])
+def generate_lower_qualities(request: Request, recitation_slug: str, quality_slug: str, data: GenerateLowerQualitiesIn):
+    """Queue lower-bitrate copies for the already uploaded tracks of a quality.
+
+    Only tracks missing a copy at a chosen bitrate are queued, each for its missing bitrates;
+    bitrates at or above a track's own are skipped, and tracks whose job is pending or running
+    are left alone, so a second call queues nothing new. `dry_run` answers 200 with the counts
+    only; a real run answers 202.
+    """
+    asset = _get_recitation_or_404(request, recitation_slug)
+    result = RecitationQualityGenerationService().request_for_quality(
+        asset.id, quality_slug, data.bitrates_kbps, dry_run=data.dry_run
+    )
+    if not data.dry_run:
+        logger.info(
+            f"Generate lower qualities requested via portal [asset_id={asset.id}, quality={quality_slug}, "
+            f"bitrates={data.bitrates_kbps}, queued={result['queued']}, user_id={request.user.id}]"
+        )
+    return (200 if data.dry_run else 202), result

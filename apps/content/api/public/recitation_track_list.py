@@ -8,6 +8,7 @@ from django.utils.translation import gettext_lazy as _
 from ninja import Query, Schema
 from pydantic import Field
 
+from apps.content.api.recitation_audio_schemas import TrackAudioFieldsOut, track_audio_fields
 from apps.content.cache import (
     RECITATION_ASSET_META_CACHE_TTL,
     RECITATION_RESPONSE_CACHE_TTL,
@@ -38,7 +39,7 @@ class RecitationAyahTimingOut(Schema):
     duration_ms: int
 
 
-class RecitationSurahTrackOut(Schema):
+class RecitationSurahTrackOut(TrackAudioFieldsOut):
     surah_number: int
     surah_name: str
     surah_name_en: str
@@ -145,6 +146,7 @@ def list_recitation_tracks(
                 "revelation_order": surah["revelation_order"],
                 "revelation_place": surah["revelation_place"],
                 "ayahs_count": surah["ayahs_count"],
+                **track_audio_fields(track),
                 "ayahs_timings": [
                     {
                         "ayah_key": t.ayah_key,

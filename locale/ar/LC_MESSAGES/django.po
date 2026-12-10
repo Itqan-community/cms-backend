@@ -293,6 +293,21 @@ msgstr "عرض"
 msgid "API Access"
 msgstr "الوصول إلى واجهة البرمجة (API)"
 
+msgid "Not requested"
+msgstr "لم يُطلب"
+
+msgid "Generating"
+msgstr "قيد التوليد"
+
+msgid "Done"
+msgstr "تم"
+
+msgid "Nothing to generate"
+msgstr "لا شيء للتوليد"
+
+msgid "Failed"
+msgstr "فشل"
+
 msgid "Unreviewed"
 msgstr "لم تُراجَع"
 
@@ -329,6 +344,9 @@ msgstr "تم رفض طلب وصولك إلى {asset_name}"
 msgid "You have {count} pending access request(s)"
 msgstr "لديك {count} طلب(ات) وصول معلقة"
 
+msgid "File storage is not set up on this server, so audio files cannot be uploaded."
+msgstr "لم يُضبط تخزين الملفات على هذا الخادم، لذا لا يمكن رفع الملفات الصوتية."
+
 #, python-brace-format
 msgid "Failed to initiate upload (R2 error: {error_code})."
 msgstr "فشل بدء الرفع (خطأ R2: {error_code})."
@@ -364,6 +382,15 @@ msgstr "الأصل {asset_id} غير موجود"
 msgid "Quality {quality_id} not found for asset {asset_id}"
 msgstr "لم يتم العثور على الجودة {quality_id} للأصل {asset_id}"
 
+msgid "ffmpeg binary not found; lower qualities cannot be generated."
+msgstr "لم يُعثر على ffmpeg؛ لا يمكن توليد جودات أقل."
+
+msgid "Processing the audio timed out."
+msgstr "انتهت مهلة معالجة الصوت."
+
+msgid "ffmpeg could not process the audio file."
+msgstr "تعذّر على ffmpeg معالجة الملف الصوتي."
+
 #, python-brace-format
 msgid "Recitation track {track_id} not found."
 msgstr "لم يتم العثور على مسار التلاوة {track_id}."
@@ -398,8 +425,46 @@ msgid "Failed to slice ayah audio with ffmpeg."
 msgstr "تعذر تقطيع صوت الآية باستخدام ffmpeg."
 
 #, python-brace-format
+msgid "Unsupported bitrate(s): {invalid}. Choose from {choices} kbps."
+msgstr "معدل بت غير مدعوم: {invalid}. اختر من {choices} كيلوبت/ث."
+
+#, python-brace-format
+msgid "The audio file of {surah} is missing from storage, so no copies were made."
+msgstr "الملف الصوتي لسورة {surah} غير موجود في التخزين، فلم تُنشأ نسخ."
+
+#, python-brace-format
+msgid "ffmpeg could not process the audio file of {surah}."
+msgstr "تعذّر على ffmpeg معالجة الملف الصوتي لسورة {surah}."
+
+#, python-brace-format
+msgid "ffmpeg is not installed on the server, so the copies of {surah} could not be made."
+msgstr "ffmpeg غير مثبّت على الخادم، فتعذّر إنشاء نسخ سورة {surah}."
+
+#, python-brace-format
+msgid "The copies of {surah} could not be saved. Try again."
+msgstr "تعذّر حفظ نسخ سورة {surah}. حاول مرة أخرى."
+
+#, python-brace-format
+msgid "Making the copies of {surah} failed."
+msgstr "فشل إنشاء نسخ سورة {surah}."
+
+#, python-brace-format
+msgid "Failed to store a generated copy of track {track_id}."
+msgstr "تعذّر حفظ نسخة مولّدة من المقطع {track_id}."
+
+msgid "Some track IDs are invalid, generated copies, or do not exist."
+msgstr "بعض معرّفات المقاطع غير صالحة أو نسخ مولّدة أو غير موجودة."
+
+#, python-brace-format
+msgid "Quality with slug {slug} not found."
+msgstr "لم يتم العثور على جودة بالمعرف {slug}."
+
+#, python-brace-format
 msgid "Recitation track with id {id} not found."
 msgstr "لم يُعثر على مقطع التلاوة ذي المعرّف {id}."
+
+msgid "This track is a generated copy; its timings follow the source track. Edit those instead."
+msgstr "هذا المقطع نسخة مولّدة، وتزمينه يتبع المقطع الأصلي. عدّل تزمين الأصل بدلًا منه."
 
 msgid "Someone else saved this surah's timings. Reload to see them."
 msgstr "حفظ شخص آخر تزمين هذه السورة. أعد التحميل لرؤيته."
@@ -883,15 +948,14 @@ msgstr "الآية {surah}:{ayah} ليس لها توقيت في هذا المق�
 msgid "Ayah range {from_ayah}-{to_ayah} has invalid timings."
 msgstr "نطاق الآيات {from_ayah}-{to_ayah} يحتوي على توقيتات غير صالحة."
 
-#, python-brace-format
-msgid "Quality with slug {slug} not found."
-msgstr "لم يتم العثور على جودة بالمعرف {slug}."
-
 msgid "This recitation has no default quality."
 msgstr "لا تحتوي هذه التلاوة على جودة افتراضية."
 
 msgid "Quality name (Arabic or English) is required."
 msgstr "اسم الجودة (بالعربية أو الإنجليزية) مطلوب."
+
+msgid "A generated quality follows its source quality's visibility. Change the source quality."
+msgstr "تتبع الجودة المُنشأة ظهورَ جودتها المصدر. غيّر الجودة المصدر."
 
 msgid "Use another quality's set-default action instead of clearing the default flag."
 msgstr "استخدم إجراء تعيين الافتراضي لجودة أخرى بدلاً من إلغاء علامة الافتراضي."
@@ -911,6 +975,9 @@ msgstr "تمت إعادة تسمية المعامل folder إلى quality. اس�
 #, python-brace-format
 msgid "Quality {quality_id} does not belong to asset {asset_id}."
 msgstr "الجودة {quality_id} لا تنتمي إلى الأصل {asset_id}."
+
+msgid "This quality is generated from another quality. Upload audio or timings to the source quality instead."
+msgstr "هذه الجودة مولّدة من جودة أخرى. ارفع الصوت أو التزمين إلى الجودة الأصلية بدلًا منها."
 
 msgid "Audio storage is not configured."
 msgstr "التخزين الصوتي غير مُعد."
@@ -962,6 +1029,21 @@ msgstr "لا يمكن حذف الأصل النصي لأنه مرتبط بعنا�
 #, python-brace-format
 msgid "Version with id {id} not found for text asset {slug}."
 msgstr "الإصدار ذو المعرّف {id} غير موجود للأصل النصي {slug}."
+
+msgid "No files were submitted. Select at least one MP3 file and try again."
+msgstr "لم تُرسل أي ملفات. اختر ملف MP3 واحدًا على الأقل وحاول مرة أخرى."
+
+msgid "All submitted files already have uploaded tracks. No new files to upload."
+msgstr "كل الملفات المرسلة لها مقاطع مرفوعة مسبقًا. لا ملفات جديدة للرفع."
+
+msgid "Some files are invalid (either for naming or extension or duplication). Fix them and try again."
+msgstr "بعض الملفات غير صالحة (في التسمية أو الامتداد أو التكرار). صحّحها وحاول مرة أخرى."
+
+msgid "Some files will be skipped because their tracks already exist."
+msgstr "ستُتخطّى بعض الملفات لأن مقاطعها موجودة مسبقًا."
+
+msgid "All files are valid and ready to upload."
+msgstr "كل الملفات صالحة وجاهزة للرفع."
 
 msgid "The external user identifier cannot be empty."
 msgstr "لا يمكن أن يكون معرّف المستخدم الخارجي فارغاً."
