@@ -1649,6 +1649,11 @@ class RecitationQuality(BaseModel):
 class RecitationSurahTrack(DeleteFilesOnDeleteMixin, BaseModel):
     """Audio track per-surah for a recitation Asset"""
 
+    # A draft row, the published row and recitation versions share audio files (B40), so
+    # deleting one row must not delete its file: a post_delete receiver hands the names to
+    # the reference-checked cleanup task instead.
+    shared_file_fields = ("audio_file", "waveform_peaks")
+
     history = HistoricalRecords(
         app="simple_history",
         use_base_model_db=False,

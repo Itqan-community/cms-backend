@@ -16,6 +16,38 @@ def clear_recitation_tracks_cache(sender, instance: RecitationSurahTrack, **kwar
     invalidate_recitation_tracks_cache(instance.asset_id)
 
 
+_PENDING_TRACK_FILES_ATTR = "_pending_recitation_track_files"
+
+
+@receiver(post_delete, sender=RecitationSurahTrack)
+def queue_deleted_track_files_cleanup(sender, instance: RecitationSurahTrack, **kwargs) -> None:
+    """A deleted track's audio and peaks may still be named by another row or a recitation
+    version (B40), so they go to the reference-checked cleanup task after commit, never
+    straight to storage. Names are batched per transaction: deleting a recitation cascades
+    to hundreds of tracks, which must queue one task, not one each."""
+    names = [f.name for f in (instance.audio_file, instance.waveform_peaks) if f and f.name]
+    if not names:
+        return
+    connection = transaction.get_connection()
+    batch = getattr(connection, _PENDING_TRACK_FILES_ATTR, None)
+    # A batch belongs to the on_commit callback that flushes it; after a commit or a rollback
+    # that callback is gone from the queue, and a new batch starts.
+    if batch is not None and any(item[1] is batch["flush"] for item in connection.run_on_commit):
+        batch["names"].extend(names)
+        return
+
+    batch = {"names": list(names)}
+
+    def flush(batch=batch) -> None:
+        from apps.content.tasks import delete_recitation_track_files_task
+
+        delete_recitation_track_files_task.delay(sorted(set(batch["names"])))
+
+    batch["flush"] = flush
+    setattr(connection, _PENDING_TRACK_FILES_ATTR, batch)
+    transaction.on_commit(flush, robust=True)
+
+
 @receiver(post_save, sender=Asset)
 def clear_public_recitation_cache_on_access_policy_change(
     sender, instance: Asset, update_fields=None, **kwargs

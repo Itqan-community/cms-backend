@@ -413,7 +413,8 @@ def compute_personalized_recommendations_task() -> dict:
 )
 def slice_all_recitation_tracks_task() -> dict:
     """
-    Enqueue slice_recitation_track_task for every existing recitation track.
+    Enqueue slice_recitation_track_task for every published recitation track (drafts are
+    never served, so never sliced).
 
     Only track IDs are loaded (values_list) and each track is scheduled as its
     own child task; no slicing happens inside this task. Intended for manual or
@@ -424,7 +425,7 @@ def slice_all_recitation_tracks_task() -> dict:
     """
     from apps.content.models import RecitationSurahTrack
 
-    track_ids = list(RecitationSurahTrack.objects.values_list("id", flat=True))
+    track_ids = list(RecitationSurahTrack.objects.filter(is_published=True).values_list("id", flat=True))
     for track_id in track_ids:
         slice_recitation_track_task.delay(track_id)
     logger.info(f"Task completed [task=slice_all_recitation_tracks_task, scheduled={len(track_ids)}]")
@@ -453,12 +454,12 @@ _FILE_CLEANUP_CHUNK = 100
 @shared_task(soft_time_limit=1500, time_limit=1560, ignore_result=True)
 def delete_recitation_track_files_task(file_names: list[str]) -> None:
     """
-    Best-effort removal of the files of bulk-deleted recitation tracks and their ayah timings.
+    Best-effort removal of the files of deleted recitation tracks and their ayah timings.
 
-    Track, peaks and sliced-ayah keys are fixed per surah/ayah, so a track re-uploaded before
-    or while this task runs owns the same key again. Each chunk of names is locked
-    (``lock_storage_keys``, also held by every writer of those keys), re-checked against the
-    rows, and only names no row stores are deleted, all under the lock.
+    Files are shared: a draft row, the published row and recitation versions may name the
+    same audio (B40). Each chunk of names is locked (``lock_storage_keys``, also held by the
+    writers of fixed keys), re-checked against every row that can name a file, and only
+    names nothing references are deleted, all under the lock.
     """
     from django.core.files.storage import default_storage
 
@@ -485,3 +486,19 @@ def delete_recitation_track_files_task(file_names: list[str]) -> None:
         f"Task completed [task=delete_recitation_track_files_task, files={len(file_names)}, "
         f"kept_in_use={kept}, failed={failed}]"
     )
+
+
+def queue_recitation_track_files_cleanup(file_names: list[str]) -> None:
+    """After the current transaction commits, delete those of ``file_names`` that no track row
+    (draft or published) or recitation version names any more (B40). Call it inside the
+    transaction that deleted or repointed the rows."""
+    names = sorted({name for name in file_names if name})
+    if names:
+        transaction.on_commit(lambda: delete_recitation_track_files_task.delay(names), robust=True)
+
+
+def queue_recitation_track_slicing(track_ids: list[int]) -> None:
+    """After the current transaction commits, slice the ayahs of these (published) tracks.
+    Draft tracks are skipped by the slicer itself."""
+    for track_id in dict.fromkeys(track_ids):
+        transaction.on_commit(lambda t=track_id: slice_recitation_track_task.delay(t), robust=True)
