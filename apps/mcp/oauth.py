@@ -14,12 +14,22 @@ DEFAULT_ACCESS_TOKEN_SECONDS = 86400
 
 
 def is_mcp_resource(resource: list[str] | str | None) -> bool:
-    """True when the RFC 8707 resource indicator(s) name the MCP endpoint (a trailing slash is ignored)."""
+    """True when a token with these RFC 8707 resource indicator(s) would be accepted for the MCP endpoint.
+
+    Uses DOT's own audience matcher (the one ``AccessToken.allows_audience`` uses: URL prefix, with
+    scheme/host case, default ports and dot segments normalized), so e.g. a host-root resource counts as
+    MCP here exactly when DOT would accept it on ``/mcp``. An empty resource means an unrestricted token,
+    which is not an MCP token.
+    """
     if not resource:
         return False
-    values = [resource] if isinstance(resource, str) else resource
-    target = settings.MCP_RESOURCE_URI.rstrip("/")
-    return any(isinstance(value, str) and value.rstrip("/") == target for value in values)
+    values = [resource] if isinstance(resource, str) else list(resource)
+    # Imported here: config.settings imports this module, and DOT's settings read Django settings.
+    from oauth2_provider.settings import oauth2_settings
+
+    validator = oauth2_settings.RESOURCE_SERVER_TOKEN_RESOURCE_VALIDATOR
+    # allows_audience() accepts any restricted token when no validator is configured; fail closed the same way.
+    return validator is None or bool(validator(settings.MCP_RESOURCE_URI, values))
 
 
 def token_expires_in(request: Request) -> int:
