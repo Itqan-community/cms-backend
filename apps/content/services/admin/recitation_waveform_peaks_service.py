@@ -26,6 +26,7 @@ from django.utils.translation import gettext_lazy as _
 
 from apps.content.models import RecitationSurahTrack
 from apps.content.repositories.recitation_track import RecitationTrackRepository
+from apps.content.services.admin.audio_probe import file_sha256, probe_audio
 from apps.core.ninja_utils.errors import ItqanError
 
 logger = logging.getLogger(__name__)
@@ -81,8 +82,12 @@ class RecitationWaveformPeaksService:
     def __init__(self, repository: RecitationTrackRepository | None = None) -> None:
         self.repository = repository or RecitationTrackRepository()
 
-    def compute_for_track(self, track_id: int) -> dict[str, Any]:
-        """Decode the track's audio and store its peaks; returns track/asset ids and the peaks size."""
+    def compute_for_track(self, track_id: int, audio_fields_only: bool = False) -> dict[str, Any]:
+        """Decode the track's audio and store its peaks; returns track/asset ids and the peaks size.
+
+        Also stores the Marqoom audio fields (bitrate, sample rate, channels, sha256) of every
+        upload. ``audio_fields_only`` skips the waveform (the backfill of those fields).
+        """
         try:
             track = RecitationSurahTrack.objects.get(pk=track_id)
         except RecitationSurahTrack.DoesNotExist as exc:
@@ -100,6 +105,9 @@ class RecitationWaveformPeaksService:
             source_path = temp_dir / "source.mp3"
             pcm_path = temp_dir / "samples.pcm"
             self._download_audio(track, source_path)
+            self._save_audio_fields(track, source_path)
+            if audio_fields_only:
+                return {"track_id": track.id, "asset_id": track.asset_id, "peaks_bytes": 0}
             self._decode_to_pcm(track, source_path, pcm_path)
             with open(pcm_path, "rb") as pcm:
                 peaks = reduce_pcm_to_peaks(pcm)
@@ -118,6 +126,15 @@ class RecitationWaveformPeaksService:
 
         logger.info(f"Waveform peaks computed [track_id={track.id}, asset_id={track.asset_id}, bytes={len(peaks)}]")
         return {"track_id": track.id, "asset_id": track.asset_id, "peaks_bytes": len(peaks)}
+
+    def _save_audio_fields(self, track: RecitationSurahTrack, source: Path) -> None:
+        """Best effort: a file ffprobe cannot read still gets its waveform."""
+        try:
+            probe = probe_audio(source)
+        except ItqanError:
+            logger.warning("Audio fields not stored for track %s: ffprobe failed", track.id, exc_info=True)
+            return
+        self.repository.save_audio_fields(track.id, probe, file_sha256(source))
 
     @staticmethod
     def _download_audio(track: RecitationSurahTrack, target: Path) -> None:
