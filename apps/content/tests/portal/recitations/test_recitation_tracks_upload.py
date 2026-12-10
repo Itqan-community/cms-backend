@@ -101,6 +101,22 @@ class RecitationTracksUploadAPITest(BaseTestCase):
             body["files"],
         )
 
+    def test_validate_upload_where_reader_arabic_should_return_the_message_in_arabic(self):
+        # Arrange
+        self.authenticate_user(self.staff_user, language="ar")
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPDATE_RECITATION)
+
+        # Act
+        response = self.client.post(
+            "/portal/recitation-tracks/validate-upload/",
+            {"asset_id": self.recitation_asset.id, "filenames": ["002.mp3"]},
+            format="json",
+        )
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual("كل الملفات صالحة وجاهزة للرفع.", response.json()["message"])
+
     def test_validate_upload_where_mix_of_new_existing_and_invalid_should_return_invalid(self):
         # Arrange
         self.authenticate_user(self.staff_user)

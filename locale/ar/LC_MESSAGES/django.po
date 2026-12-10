@@ -382,6 +382,15 @@ msgstr "الأصل {asset_id} غير موجود"
 msgid "Quality {quality_id} not found for asset {asset_id}"
 msgstr "لم يتم العثور على الجودة {quality_id} للأصل {asset_id}"
 
+msgid "ffmpeg binary not found; lower qualities cannot be generated."
+msgstr "لم يُعثر على ffmpeg؛ لا يمكن توليد جودات أقل."
+
+msgid "Processing the audio timed out."
+msgstr "انتهت مهلة معالجة الصوت."
+
+msgid "ffmpeg could not process the audio file."
+msgstr "تعذّر على ffmpeg معالجة الملف الصوتي."
+
 #, python-brace-format
 msgid "Recitation track {track_id} not found."
 msgstr "لم يتم العثور على مسار التلاوة {track_id}."
@@ -438,15 +447,6 @@ msgstr "تعذّر حفظ نسخ سورة {surah}. حاول مرة أخرى."
 #, python-brace-format
 msgid "Making the copies of {surah} failed."
 msgstr "فشل إنشاء نسخ سورة {surah}."
-
-msgid "ffmpeg binary not found; lower qualities cannot be generated."
-msgstr "لم يُعثر على ffmpeg؛ لا يمكن توليد جودات أقل."
-
-msgid "Processing the audio timed out."
-msgstr "انتهت مهلة معالجة الصوت."
-
-msgid "ffmpeg could not process the audio file."
-msgstr "تعذّر على ffmpeg معالجة الملف الصوتي."
 
 #, python-brace-format
 msgid "Failed to store a generated copy of track {track_id}."
@@ -1029,6 +1029,21 @@ msgstr "لا يمكن حذف الأصل النصي لأنه مرتبط بعنا�
 #, python-brace-format
 msgid "Version with id {id} not found for text asset {slug}."
 msgstr "الإصدار ذو المعرّف {id} غير موجود للأصل النصي {slug}."
+
+msgid "No files were submitted. Select at least one MP3 file and try again."
+msgstr "لم تُرسل أي ملفات. اختر ملف MP3 واحدًا على الأقل وحاول مرة أخرى."
+
+msgid "All submitted files already have uploaded tracks. No new files to upload."
+msgstr "كل الملفات المرسلة لها مقاطع مرفوعة مسبقًا. لا ملفات جديدة للرفع."
+
+msgid "Some files are invalid (either for naming or extension or duplication). Fix them and try again."
+msgstr "بعض الملفات غير صالحة (في التسمية أو الامتداد أو التكرار). صحّحها وحاول مرة أخرى."
+
+msgid "Some files will be skipped because their tracks already exist."
+msgstr "ستُتخطّى بعض الملفات لأن مقاطعها موجودة مسبقًا."
+
+msgid "All files are valid and ready to upload."
+msgstr "كل الملفات صالحة وجاهزة للرفع."
 
 msgid "The external user identifier cannot be empty."
 msgstr "لا يمكن أن يكون معرّف المستخدم الخارجي فارغاً."
