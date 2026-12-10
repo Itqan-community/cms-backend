@@ -496,6 +496,9 @@ OAUTH2_PROVIDER: dict[str, Any] = {
     "PKCE_REQUIRED": True,
     "COMPLIANT_BCP_RFC9700_PKCE_METHOD": True,
     "COMPLIANT_BCP_RFC9700_AUTHZ_RESPONSE_ISS": True,
+    # Claude Code registers http://localhost/callback and calls back on a random port. RFC 8252 lets
+    # loopback redirects use any port; DOT applies that to "localhost" only with this switch.
+    "ALLOW_LOCALHOST_LOOPBACK": True,
     # Refresh tokens rotate; replaying a used one revokes its whole family.
     "ROTATE_REFRESH_TOKEN": True,
     "REFRESH_TOKEN_REUSE_PROTECTION": True,

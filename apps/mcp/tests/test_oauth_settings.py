@@ -295,6 +295,27 @@ class McpOAuthSettingsTests(BaseTestCase):
         self.assertEqual(["invalid_request"], query["error"])
         self.assertNotIn("code", query)
 
+    def test_localhost_redirect_on_any_port_accepted(self):
+        # Arrange: Claude Code registers http://localhost/callback and listens on a random port (RFC 8252).
+        Application.objects.filter(pk=self.public_app.pk).update(redirect_uris="http://localhost/callback")
+        self.client.force_login(self.user)
+        _, challenge = _pkce_pair()
+        redirect_uri = "http://localhost:61904/callback"
+
+        # Act
+        accepted = self._authorize(redirect_uri=redirect_uri, code_challenge=challenge, code_challenge_method="S256")
+        other_host = self._authorize(
+            redirect_uri="http://localhost.evil.example:61904/callback",
+            code_challenge=challenge,
+            code_challenge_method="S256",
+        )
+
+        # Assert
+        self.assertEqual(302, accepted.status_code, accepted.content)
+        self.assertTrue(accepted["Location"].startswith(f"{redirect_uri}?"), accepted["Location"])
+        self.assertIn("code", _query(accepted))
+        self.assertEqual(400, other_host.status_code, other_host.content)
+
     def test_authorize_response_has_iss(self):
         # Arrange
         self.client.force_login(self.user)
