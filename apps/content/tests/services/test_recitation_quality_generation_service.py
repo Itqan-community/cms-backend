@@ -29,7 +29,10 @@ from apps.content.models import (
     Reciter,
     Riwayah,
 )
-from apps.content.services.admin import recitation_quality_generation_service as generation_module
+from apps.content.services.admin import (
+    audio_probe as audio_probe_module,
+    recitation_quality_generation_service as generation_module,
+)
 from apps.content.services.admin.recitation_quality_generation_service import (
     DEFAULT_GENERATED_BITRATES_KBPS,
     RecitationQualityGenerationService,
@@ -241,7 +244,7 @@ class TestRecitationQualityGenerationService(BaseTestCase):
         self.service = RecitationQualityGenerationService()
 
     def _patch_run(self, **kwargs):
-        return patch.object(generation_module.subprocess, subprocess.run.__name__, **kwargs)
+        return patch.object(audio_probe_module.subprocess, subprocess.run.__name__, **kwargs)
 
     def _generate(self, offset_ms: int | None = None, **fake_kwargs) -> dict:
         with self._patch_run(side_effect=_fake_ffmpeg(**fake_kwargs)), self.captureOnCommitCallbacks(execute=False):

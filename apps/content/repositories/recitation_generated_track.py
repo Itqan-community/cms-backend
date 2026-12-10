@@ -23,7 +23,7 @@ from apps.content.repositories.recitation_quality import GENERATED_QUALITY_STATE
 from apps.content.repositories.storage_key_locks import lock_storage_keys
 
 if TYPE_CHECKING:
-    from apps.content.services.admin.recitation_quality_generation_service import AudioProbe
+    from apps.content.services.admin.audio_probe import AudioProbe
 
 
 @dataclass
