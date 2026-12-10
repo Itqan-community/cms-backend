@@ -107,7 +107,7 @@ class NinjaAuthBehavioralTests(SimpleTestCase):
         with patch.object(
             OAuth2Auth,
             "authenticate",
-            return_value=(fake_user, "mock_token"),
+            return_value=(fake_user, MagicMock(resource=None)),
         ):
             OAuth2Auth()(request)
 

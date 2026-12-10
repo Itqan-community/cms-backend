@@ -341,7 +341,7 @@ AUTH_USER_MODEL = "users.User"
 AUTHENTICATION_BACKENDS = [
     "allauth.account.auth_backends.AuthenticationBackend",
     "django.contrib.auth.backends.ModelBackend",
-    "oauth2_provider.backends.OAuth2Backend",
+    "apps.core.auth_backends.FanarOAuth2Backend",
 ]
 
 
