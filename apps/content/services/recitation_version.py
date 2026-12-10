@@ -1,17 +1,20 @@
-"""Recitation versions: numbered, frozen snapshots of one quality's audio and timings (B40).
+"""Recitation versions (B40): drafts, review and publishing, as for text assets.
 
-The live tracks stay the working copy every consumer surface serves; a version freezes them
-when the publisher publishes one. See docs/superpowers/specs/2026-12-09-recitation-versioning-design.md.
+Every portal tool edits a quality's draft tracks (``is_published=False``). "Create version"
+freezes the draft into a numbered ``AssetVersion`` with one ``AssetVersionChange`` per changed
+surah; reviewers approve those, and publishing an approved version makes it the quality's
+``published_version`` and rebuilds its published tracks (``is_published=True``), the only rows
+consumers read. See docs/superpowers/specs/2026-12-09-recitation-versioning-design.md.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
 import logging
 from typing import Literal
 
 from django.db import transaction
-from django.utils import timezone
 from django.utils.translation import gettext_lazy as _, override
 
 from apps.content.models import (
@@ -19,71 +22,51 @@ from apps.content.models import (
     RecitationQuality,
     RecitationTimingSnapshot,
     RecitationVersionTrack,
+    ReviewStateChoice,
     VersionStateChoice,
 )
-from apps.content.repositories.recitation_version import LiveTrack, RecitationVersionRepository
-from apps.content.repositories.storage_key_locks import lock_storage_keys
+from apps.content.repositories.recitation_version import RecitationVersionRepository, TrackState
 from apps.content.services.asset_content import VersionBump, next_version_number
-from apps.content.services.recitation_version_storage import (
-    copy_file,
-    delete_file,
-    file_exists,
-    file_sha256,
-    frozen_audio_name,
-)
 from apps.core.ninja_utils.errors import ItqanError
 
 logger = logging.getLogger(__name__)
 
 FIRST_VERSION_NUMBER = "1.0"
 ChangeKind = Literal["added", "removed", "modified"]
+VersionStatus = Literal["awaiting_review", "approved", "published", "previously_published"]
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class SurahChange:
     surah_number: int
     change: ChangeKind
     audio_changed: bool
     timings_changed: bool
-
-
-def surah_display_name(surah_number: int) -> str:
-    """The surah's name in the active language ("Al-Mulk" / "الملك"), for user-facing messages."""
-    from django.utils.translation import get_language
-
-    from apps.core.mixins.constants import QURAN_SURAHS
-
-    surah = QURAN_SURAHS.get(surah_number)
-    if not surah:
-        return str(surah_number)
-    return surah["name"] if (get_language() or "").startswith("ar") else surah["name_en"]
-
-
-def _same_audio(live: LiveTrack, entry: RecitationVersionTrack) -> bool:
-    """Whether a live track still has the file a version entry was taken from."""
-    return (
-        live.audio_name == entry.source_name
-        and live.size_bytes == entry.source_size
-        and live.uploaded_at == entry.source_uploaded_at
-    )
+    change_id: int | None = None
+    review_state: str | None = None
+    comment: str = ""
+    reviewed_by: str | None = None
+    reviewed_at: datetime | None = field(default=None)
 
 
 def _entry_fingerprint(entry: RecitationVersionTrack) -> str | None:
     return entry.timings.fingerprint if entry.timings_id else None
 
 
-def _diff(live: list[LiveTrack], entries: list[RecitationVersionTrack]) -> list[SurahChange]:
-    live_by = {t.surah_number: t for t in live}
+def _diff(tracks: list[TrackState], entries: list[RecitationVersionTrack]) -> list[SurahChange]:
+    """What ``tracks`` (draft or published rows) change against a version's ``entries``.
+    Track files are never overwritten, so the same name is the same audio."""
+    track_by = {t.surah_number: t for t in tracks}
     entry_by = {e.surah_number: e for e in entries}
     changes: list[SurahChange] = []
-    for surah in sorted(set(live_by) | set(entry_by)):
-        track, entry = live_by.get(surah), entry_by.get(surah)
+    for surah in sorted(set(track_by) | set(entry_by)):
+        track, entry = track_by.get(surah), entry_by.get(surah)
         if entry is None:
             changes.append(SurahChange(surah, "added", True, track.timings_fingerprint is not None))
         elif track is None:
             changes.append(SurahChange(surah, "removed", True, entry.timings_id is not None))
         else:
-            audio = not _same_audio(track, entry)
+            audio = track.audio_name != entry.audio_name
             timings = track.timings_fingerprint != _entry_fingerprint(entry)
             if audio or timings:
                 changes.append(SurahChange(surah, "modified", audio, timings))
@@ -101,17 +84,20 @@ def _diff_entries(old: list[RecitationVersionTrack], new: list[RecitationVersion
         elif after is None:
             changes.append(SurahChange(surah, "removed", True, before.timings_id is not None))
         else:
-            same_bytes = bool(before.audio_sha256) and before.audio_sha256 == after.audio_sha256
-            audio = not (
-                same_bytes
-                or before.audio_name == after.audio_name
-                and before.source_size == after.source_size
-                and before.source_uploaded_at == after.source_uploaded_at
-            )
+            audio = before.audio_name != after.audio_name
             timings = before.timings_id != after.timings_id
             if audio or timings:
                 changes.append(SurahChange(surah, "modified", audio, timings))
     return changes
+
+
+def version_status(version: AssetVersion, quality: RecitationQuality, counts: tuple[int, int]) -> VersionStatus:
+    if quality.published_version_id == version.pk:
+        return "published"
+    if version.first_published_at is not None:
+        return "previously_published"
+    total, approved = counts
+    return "approved" if approved >= total else "awaiting_review"
 
 
 class RecitationVersionService:
@@ -121,28 +107,43 @@ class RecitationVersionService:
     # ---- reads ----------------------------------------------------------------------------
 
     def pending_changes(self, quality: RecitationQuality) -> list[SurahChange]:
-        """What the live tracks changed since the quality's latest version (all surahs
-        when it has none)."""
+        """What the draft changed since the quality's newest version (all surahs when it has none)."""
         latest = self.repo.latest_version(quality.id)
         entries = self.repo.entries(latest.id) if latest else []
-        return _diff(self.repo.live_tracks(quality.id), entries)
+        return _diff(self.repo.quality_tracks(quality.id, published=False), entries)
 
     def changes(self, version: AssetVersion) -> list[SurahChange]:
-        """What ``version`` changed against the version before it."""
+        """What ``version`` changed against the version before it, with each surah's review."""
         previous = self.repo.previous_version(version)
-        return _diff_entries(self.repo.entries(previous.id) if previous else [], self.repo.entries(version.id))
+        diff = _diff_entries(self.repo.entries(previous.id) if previous else [], self.repo.entries(version.id))
+        rows = self.repo.changes_by_surah(version.id)
+        for item in diff:
+            row = rows.get(item.surah_number)
+            if row is None:
+                continue
+            item.change_id = row.id
+            review = getattr(row, "review", None)
+            if review is not None:
+                item.review_state = review.state
+                item.comment = review.comment
+                item.reviewed_by = review.reviewed_by.name if review.reviewed_by else None
+                item.reviewed_at = review.reviewed_at
+        return diff
+
+    def review_counts(self, version_ids: list[int]) -> dict[int, tuple[int, int]]:
+        return self.repo.review_counts(version_ids)
 
     # ---- consumers (public API) ----------------------------------------------------------
 
     def resolve_public_quality(self, asset_id: int, quality: str | None) -> RecitationQuality:
-        """The visible quality a public caller named (slug or name), or the default one."""
+        """The visible, published quality a public caller named (slug or name), or the default one."""
         from apps.content.services.recitation_quality_resolution import find_quality_by_token
 
         if quality is not None:
             matched = find_quality_by_token(asset_id, quality, require_visible=True)
         else:
             matched = RecitationQuality.objects.filter(asset_id=asset_id, is_default=True, is_visible=True).first()
-        if matched is None:
+        if matched is None or matched.published_version_id is None:
             raise ItqanError(
                 error_name="quality_not_found",
                 message=_("Quality {quality} not found.").format(quality=quality or ""),
@@ -179,9 +180,9 @@ class RecitationVersionService:
             )
         return tracks
 
-    # ---- publish --------------------------------------------------------------------------
+    # ---- create a version from the draft -------------------------------------------------
 
-    def publish(
+    def create(
         self,
         quality: RecitationQuality,
         *,
@@ -192,10 +193,10 @@ class RecitationVersionService:
         summary_en: str = "",
         summary_ar: str = "",
     ) -> AssetVersion:
-        """Freeze the quality's live tracks into its next version number."""
+        """Freeze the quality's draft into its next version number, to be reviewed and published."""
         with transaction.atomic():
             quality = self.repo.lock_quality(quality.id)
-            version = self._publish_locked(
+            version = self._create_locked(
                 quality,
                 user=user,
                 bump=bump,
@@ -205,12 +206,12 @@ class RecitationVersionService:
                 summary_ar=summary_ar,
             )
         logger.info(
-            f"Recitation version published [asset_id={quality.asset_id}, quality_id={quality.id}, "
+            f"Recitation version created [asset_id={quality.asset_id}, quality_id={quality.id}, "
             f"version_id={version.id}, name={version.name}]"
         )
         return version
 
-    def _publish_locked(
+    def _create_locked(
         self,
         quality: RecitationQuality,
         *,
@@ -220,15 +221,11 @@ class RecitationVersionService:
         label_ar: str,
         summary_en: str,
         summary_ar: str,
-        restored_audio: dict[int, RecitationVersionTrack] | None = None,
     ) -> AssetVersion:
-        """``restored_audio``: surahs whose live audio a restore just copied from these entries,
-        so the new version points at the same frozen file instead of freezing it again."""
-        live = self.repo.live_tracks(quality.id, lock=True)
-        restored_audio = restored_audio or {}
+        draft = self.repo.quality_tracks(quality.id, published=False, lock=True)
         latest = self.repo.latest_version(quality.id)
-        previous = {e.surah_number: e for e in (self.repo.entries(latest.id) if latest else [])}
-        if not _diff(live, list(previous.values())):
+        changes = _diff(draft, self.repo.entries(latest.id) if latest else [])
+        if not changes:
             raise ItqanError(
                 error_name="no_changes",
                 message=_("Nothing changed since the latest version of this quality."),
@@ -236,7 +233,6 @@ class RecitationVersionService:
             )
 
         name = next_version_number(self.repo.version_names(quality.id), start=FIRST_VERSION_NUMBER, bump=bump)
-        now = timezone.now()
         version = self.repo.create_version(
             asset=quality.asset,
             recitation_quality=quality,
@@ -247,47 +243,31 @@ class RecitationVersionService:
             summary_ar=summary_ar,
             created_by=user if getattr(user, "is_authenticated", False) else None,
             state=VersionStateChoice.PUBLISHED,
-            first_published_at=now,
         )
-        snapshot_ids = self._ensure_snapshots(live)
-
-        entries: list[RecitationVersionTrack] = []
-        for track in live:
-            prior = previous.get(track.surah_number)
-            reuse = prior is not None and _same_audio(track, prior)
-            if not reuse and track.surah_number in restored_audio:
-                prior, reuse = restored_audio[track.surah_number], True
-            entries.append(
+        snapshot_ids = self._ensure_snapshots(draft)
+        self.repo.create_entries(
+            [
                 RecitationVersionTrack(
                     version=version,
                     surah_number=track.surah_number,
-                    audio_name=prior.audio_name if reuse else track.audio_name,
-                    audio_frozen=prior.audio_frozen if reuse else False,
-                    audio_sha256=prior.audio_sha256 if reuse else "",
+                    audio_name=track.audio_name,
                     size_bytes=track.size_bytes,
                     duration_ms=track.duration_ms,
                     original_filename=track.original_filename,
-                    source_name=track.audio_name,
-                    source_size=track.size_bytes,
-                    source_uploaded_at=track.uploaded_at,
                     timings_id=snapshot_ids.get(track.timings_fingerprint) if track.timings_fingerprint else None,
                 )
-            )
-        self.repo.create_entries(entries)
-
-        if any(not e.audio_frozen for e in entries):
-            from apps.content.tasks import freeze_recitation_version_audio_task
-
-            version_id = version.id
-            transaction.on_commit(lambda: freeze_recitation_version_audio_task.delay(version_id), robust=True)
+                for track in draft
+            ]
+        )
+        self.repo.create_changes(version, [(c.surah_number, c.change) for c in changes])
         return version
 
-    def _ensure_snapshots(self, live: list[LiveTrack]) -> dict[str, int]:
+    def _ensure_snapshots(self, tracks: list[TrackState]) -> dict[str, int]:
         """Snapshot ids by timing fingerprint, creating the snapshots that don't exist yet
         (only those tracks' rows are read)."""
-        wanted = {t.timings_fingerprint for t in live if t.timings_fingerprint}
+        wanted = {t.timings_fingerprint for t in tracks if t.timings_fingerprint}
         ids = self.repo.snapshot_ids(wanted)
-        missing = [t for t in live if t.timings_fingerprint and t.timings_fingerprint not in ids]
+        missing = [t for t in tracks if t.timings_fingerprint and t.timings_fingerprint not in ids]
         if missing:
             data = self.repo.timing_snapshot_data([t.id for t in missing])
             self.repo.create_snapshots(
@@ -306,6 +286,136 @@ class RecitationVersionService:
             ids = self.repo.snapshot_ids(wanted)
         return ids
 
+    # ---- review ---------------------------------------------------------------------------
+
+    def approve(self, version: AssetVersion, *, user, change_ids: list[int] | None = None) -> int:
+        """Approve the version's surah changes (all of them when ``change_ids`` is None)."""
+        self._refuse_if_published(version)
+        approved = self.repo.approve_changes(version.id, change_ids, user)
+        logger.info(f"Recitation version changes approved [version_id={version.id}, approved={approved}]")
+        return approved
+
+    def review(self, version: AssetVersion, change_id: int, *, state: str, comment: str, user) -> SurahChange:
+        self._refuse_if_published(version)
+        change = self.repo.change(version.id, change_id)
+        if change is None:
+            raise ItqanError(error_name="change_not_found", message=_("This change was not found."), status_code=404)
+        comment = (comment or "").strip()
+        if state == ReviewStateChoice.COMMENTED and not comment:
+            raise ItqanError(
+                error_name="comment_required",
+                message=_("Write a comment to explain what needs fixing."),
+                status_code=400,
+            )
+        self.repo.set_review(change, state=state, comment=comment, user=user)
+        return next(c for c in self.changes(version) if c.change_id == change.id)
+
+    @staticmethod
+    def _refuse_if_published(version: AssetVersion) -> None:
+        if AssetVersion.objects.filter(pk=version.pk, first_published_at__isnull=False).exists():
+            raise ItqanError(
+                error_name="version_already_published",
+                message=_("This version was already published; its review can't change."),
+                status_code=400,
+            )
+
+    # ---- publish --------------------------------------------------------------------------
+
+    def publish(self, version: AssetVersion, *, user, reason: str = "") -> AssetVersion:
+        """Make an approved version the one apps get, and rebuild the quality's published tracks.
+
+        Surahs whose audio and timings are unchanged keep their published rows (and sliced
+        ayah MP3s); changed ones get new rows from the version's snapshots; surahs the
+        version doesn't have stop being served.
+        """
+        from apps.content.repositories.recitation_track import RecitationTrackRepository
+
+        reason = (reason or "").strip()
+        with transaction.atomic():
+            quality = self.repo.lock_quality(version.recitation_quality_id)
+            version = self.repo.version_for_update(version.id)
+            if version.removed_at is not None:
+                raise ItqanError(
+                    error_name="version_removed",
+                    message=_("This version was removed by an Itqan admin and can't be published."),
+                    status_code=400,
+                )
+            if quality.published_version_id == version.id:
+                return version
+            pending = self.repo.pending_review_count(version.id)
+            if pending:
+                raise ItqanError(
+                    error_name="version_not_approved",
+                    message=_("This version has {count} change(s) that are not approved yet.").format(count=pending),
+                    status_code=400,
+                )
+            previous = quality.published_version
+            if version.publishing_rolls_back(previous) and not reason:
+                raise ItqanError(
+                    error_name="rollback_reason_required",
+                    message=_(
+                        "Give a reason for going back to an earlier version. Developers still using a newer "
+                        "version see it in the quran-pm CLI."
+                    ),
+                    status_code=400,
+                )
+
+            entries = self.repo.entries_with_timings(version.id)
+            published = {t.surah_number: t for t in self.repo.quality_tracks(quality.id, published=True, lock=True)}
+            wanted = {e.surah_number: e for e in entries}
+            stale = []
+            to_create = []
+            for surah, entry in wanted.items():
+                row = published.get(surah)
+                if row and row.audio_name == entry.audio_name and row.timings_fingerprint == _entry_fingerprint(entry):
+                    continue
+                if row:
+                    stale.append(row.id)
+                to_create.append(entry)
+            stale += [row.id for surah, row in published.items() if surah not in wanted]
+            track_repo = RecitationTrackRepository()
+            cleanup = track_repo.delete_recitation_tracks(self.repo.tracks_by_ids(stale)) if stale else []
+            new_track_ids = self.repo.create_published_tracks(quality, to_create)
+            self.repo.set_published_version(quality, version, reason=reason)
+
+            self._after_publish_commit(quality, version, new_track_ids, cleanup, first=previous is None)
+        logger.info(
+            f"Recitation version published [quality_id={quality.id}, version_id={version.id}, "
+            f"previous_version_id={previous.id if previous else None}, rebuilt={len(to_create)}, "
+            f"stale_rows={len(stale)}]"
+        )
+        return version
+
+    @staticmethod
+    def _after_publish_commit(
+        quality: RecitationQuality, version: AssetVersion, new_track_ids: list[int], cleanup: list[str], *, first: bool
+    ) -> None:
+        from apps.content.cache import invalidate_recitation_quality_cache, invalidate_recitation_tracks_cache
+        from apps.content.tasks import (
+            delete_recitation_track_files_task,
+            notify_asset_version_created,
+            slice_recitation_track_task,
+            sync_recitations_json_task,
+        )
+
+        asset_id, quality_id, version_id = quality.asset_id, quality.id, version.id
+        if cleanup:
+            transaction.on_commit(lambda: delete_recitation_track_files_task.delay(cleanup), robust=True)
+        for track_id in new_track_ids:
+            transaction.on_commit(lambda t=track_id: slice_recitation_track_task.delay(t), robust=True)
+        transaction.on_commit(
+            lambda: sync_recitations_json_task.delay(asset_id=asset_id, quality_id=quality_id), robust=True
+        )
+
+        def _invalidate() -> None:
+            invalidate_recitation_tracks_cache(asset_id=asset_id)
+            invalidate_recitation_quality_cache(asset_id, quality)
+
+        transaction.on_commit(_invalidate, robust=True)
+        if not first:
+            # Subscribers hear about updates, not a quality's first release (as for text assets).
+            transaction.on_commit(lambda: notify_asset_version_created.delay(version_id), robust=True)
+
     # ---- edit / delete --------------------------------------------------------------------
 
     def update(self, version: AssetVersion, **fields: str | None) -> AssetVersion:
@@ -318,9 +428,18 @@ class RecitationVersionService:
         return version
 
     def delete(self, version: AssetVersion) -> None:
-        """Delete the quality's newest version; files no version uses any more go too."""
+        """Delete the quality's newest version, unless it was ever published (A1 rule)."""
+        from apps.content.tasks import delete_recitation_track_files_task
+
         with transaction.atomic():
             self.repo.lock_quality(version.recitation_quality_id)
+            version = self.repo.version_for_update(version.id)
+            if version.first_published_at is not None:
+                raise ItqanError(
+                    error_name="version_published",
+                    message=_("A version that was published can't be deleted."),
+                    status_code=400,
+                )
             latest = self.repo.latest_version(version.recitation_quality_id)
             if latest is None or latest.pk != version.pk:
                 raise ItqanError(
@@ -329,229 +448,92 @@ class RecitationVersionService:
                     status_code=400,
                 )
             entries = self.repo.entries(version.id)
-            frozen = sorted({e.audio_name for e in entries if e.audio_frozen})
+            names = sorted({e.audio_name for e in entries})
             snapshot_ids = {e.timings_id for e in entries if e.timings_id}
+            version_id = version.pk
             version.delete()
             self.repo.delete_unused_snapshots(snapshot_ids)
-            if frozen:
-                from apps.content.tasks import delete_unused_recitation_version_files_task
+            # Files only this version still named (a draft upload since replaced) can go now.
+            transaction.on_commit(lambda: delete_recitation_track_files_task.delay(names), robust=True)
+        logger.info(f"Recitation version deleted [version_id={version_id}]")
 
-                transaction.on_commit(lambda: delete_unused_recitation_version_files_task.delay(frozen), robust=True)
-        logger.info(f"Recitation version deleted [version_id={version.pk}, frozen_files={len(frozen)}]")
+    # ---- restore into the draft ----------------------------------------------------------
 
-    # ---- restore --------------------------------------------------------------------------
-
-    def restore(
-        self,
-        version: AssetVersion,
-        *,
-        user,
-        summary_en: str | None = None,
-        summary_ar: str | None = None,
-    ) -> AssetVersion:
-        """Make the live tracks equal to ``version`` and publish that as a new version.
-
-        Returns the latest version unchanged when the live tracks already equal it.
-        """
+    def restore(self, version: AssetVersion, *, user) -> None:
+        """Make the quality's draft equal to ``version`` (audio by name, no copy; timings from
+        its snapshots). Draft changes not in any version are first saved as their own version,
+        so a restore never loses work. Nothing is published."""
         from apps.content.repositories.recitation_track import RecitationTrackRepository
-        from apps.content.services.admin.asset_recitation_audio_tracks_direct_upload_service import (
-            AssetRecitationAudioTracksDirectUploadService,
-        )
-        from apps.content.tasks import (
-            compute_track_waveform_peaks_task,
-            delete_recitation_track_files_task,
-            slice_recitation_track_task,
-            sync_recitations_json_task,
-        )
+        from apps.content.tasks import compute_track_waveform_peaks_task, delete_recitation_track_files_task
 
         with transaction.atomic():
             quality = self.repo.lock_quality(version.recitation_quality_id)
-            self._save_pending_before_restore(quality, version, user)
+            self._save_draft_before_restore(quality, version, user)
             entries = self.repo.entries_with_timings(version.id)
-            live = {t.surah_number: t for t in self.repo.live_tracks(quality.id, lock=True)}
+            draft = {t.surah_number: t for t in self.repo.quality_tracks(quality.id, published=False, lock=True)}
             wanted = {e.surah_number for e in entries}
-            now = timezone.now()
             cleanup: list[str] = []
             peaks: list[int] = []
-            reslice: dict[int, list[str] | None] = {}
-            restored_audio: dict[int, RecitationVersionTrack] = {}
 
             for entry in entries:
-                track = live.get(entry.surah_number)
-                if track is None or not _same_audio(track, entry):
-                    if not entry.audio_frozen:
-                        # The live file it pointed at was replaced before the freeze ran.
-                        raise ItqanError(
-                            error_name="version_audio_unavailable",
-                            message=_(
-                                "The audio of Surah {surah} in this version is no longer stored, so it can't be restored."
-                            ).format(surah=surah_display_name(entry.surah_number)),
-                            status_code=409,
-                        )
-                    target = (
-                        track.audio_name
-                        if track
-                        else AssetRecitationAudioTracksDirectUploadService()._build_key(
-                            quality.asset_id, quality.id, entry.surah_number
-                        )
-                    )
-                    lock_storage_keys([target])
-                    copy_file(entry.audio_name, target)
-                    if track:
-                        old_peaks = self.repo.update_track_audio(
-                            track.id,
-                            size_bytes=entry.size_bytes,
-                            duration_ms=entry.duration_ms,
-                            original_filename=entry.original_filename,
-                            uploaded_at=now,
-                        )
-                        if old_peaks:
-                            cleanup.append(old_peaks)
-                        track_id = track.id
-                    else:
-                        track_id = self.repo.create_track(
-                            asset_id=quality.asset_id,
-                            quality=quality,
-                            surah_number=entry.surah_number,
-                            audio_file=target,
-                            size_bytes=entry.size_bytes,
-                            duration_ms=entry.duration_ms,
-                            original_filename=entry.original_filename,
-                            upload_finished_at=now,
-                        ).id
+                track = draft.get(entry.surah_number)
+                if track is None:
+                    track_id = self.repo.create_track(
+                        asset_id=quality.asset_id,
+                        quality=quality,
+                        surah_number=entry.surah_number,
+                        audio_file=entry.audio_name,
+                        size_bytes=entry.size_bytes,
+                        duration_ms=entry.duration_ms,
+                        original_filename=entry.original_filename,
+                        is_published=False,
+                    ).id
                     peaks.append(track_id)
-                    reslice[track_id] = None
-                    restored_audio[entry.surah_number] = entry
-                    track_fingerprint = None if track is None else track.timings_fingerprint
+                    fingerprint = None
                 else:
                     track_id = track.id
-                    track_fingerprint = track.timings_fingerprint
-                if track_fingerprint != _entry_fingerprint(entry) or (track is None and entry.timings_id):
-                    changed_keys, removed_files = self.repo.replace_track_timings(
+                    fingerprint = track.timings_fingerprint
+                    if track.audio_name != entry.audio_name:
+                        old_peaks = self.repo.point_track_at_audio(
+                            track_id,
+                            audio_name=entry.audio_name,
+                            size_bytes=entry.size_bytes,
+                            duration_ms=entry.duration_ms,
+                            original_filename=entry.original_filename,
+                        )
+                        cleanup.append(track.audio_name)
+                        if old_peaks:
+                            cleanup.append(old_peaks)
+                        peaks.append(track_id)
+                if fingerprint != _entry_fingerprint(entry):
+                    _, removed_files = self.repo.replace_track_timings(
                         track_id, entry.timings.data if entry.timings_id else None
                     )
                     cleanup.extend(removed_files)
-                    if track_id not in reslice and changed_keys:
-                        reslice[track_id] = changed_keys
 
-            gone = [t.id for s, t in live.items() if s not in wanted]
+            gone = [t.id for s, t in draft.items() if s not in wanted]
             if gone:
-                track_repo = RecitationTrackRepository()
-                cleanup.extend(track_repo.delete_recitation_tracks(self.repo.tracks_by_ids(gone)))
-
-            label = version.name
-            with override("en"):
-                default_en = str(_("Restored from version {name}").format(name=label))
-            with override("ar"):
-                default_ar = str(_("Restored from version {name}").format(name=label))
-            try:
-                restored = self._publish_locked(
-                    quality,
-                    user=user,
-                    bump="minor",
-                    label_en="",
-                    label_ar="",
-                    summary_en=summary_en or default_en,
-                    summary_ar=summary_ar or default_ar,
-                    restored_audio=restored_audio,
-                )
-            except ItqanError as exc:
-                if exc.error_name != "no_changes":
-                    raise
-                restored = self.repo.latest_version(quality.id)
-
-            asset_id, quality_id = quality.asset_id, quality.id
+                cleanup.extend(RecitationTrackRepository().delete_recitation_tracks(self.repo.tracks_by_ids(gone)))
             if cleanup:
                 transaction.on_commit(lambda: delete_recitation_track_files_task.delay(cleanup), robust=True)
             for track_id in peaks:
                 transaction.on_commit(lambda t=track_id: compute_track_waveform_peaks_task.delay(t), robust=True)
-            for track_id, keys in reslice.items():
-                transaction.on_commit(lambda t=track_id, k=keys: slice_recitation_track_task.delay(t, k), robust=True)
-            transaction.on_commit(
-                lambda: sync_recitations_json_task.delay(asset_id=asset_id, quality_id=quality_id), robust=True
-            )
-
-        from apps.content.cache import invalidate_recitation_quality_cache
-
-        invalidate_recitation_quality_cache(asset_id, quality)
         logger.info(
-            f"Recitation version restored [version_id={version.id}, new_version_id={restored.id}, "
-            f"audio={len(peaks)}, timings={len(reslice)}, deleted={len(gone)}]"
+            f"Recitation version restored into the draft [version_id={version.id}, audio={len(peaks)}, "
+            f"deleted={len(gone)}]"
         )
-        return restored
 
-    def _save_pending_before_restore(self, quality: RecitationQuality, version: AssetVersion, user) -> None:
-        """Live changes not in any version would be lost by a restore: publish them first."""
+    def _save_draft_before_restore(self, quality: RecitationQuality, version: AssetVersion, user) -> None:
+        """Draft changes not in any version would be lost by a restore: save them as a version first."""
         latest = self.repo.latest_version(quality.id)
-        if latest is None or not _diff(self.repo.live_tracks(quality.id), self.repo.entries(latest.id)):
+        if latest is None or not _diff(
+            self.repo.quality_tracks(quality.id, published=False), self.repo.entries(latest.id)
+        ):
             return
         with override("en"):
             summary_en = str(_("Changes saved before restoring version {name}").format(name=version.name))
         with override("ar"):
             summary_ar = str(_("Changes saved before restoring version {name}").format(name=version.name))
-        self._publish_locked(
+        self._create_locked(
             quality, user=user, bump="minor", label_en="", label_ar="", summary_en=summary_en, summary_ar=summary_ar
         )
-
-
-# ---- freezing audio ---------------------------------------------------------------------------
-
-
-def freeze_audio_names(names: list[str]) -> int:
-    """Copy each live file that unfrozen version entries point at to its content-addressed
-    name (stored once per sha256) and repoint the entries. Returns how many entries froze.
-
-    Each name is locked like every writer of the fixed track keys, so an upload can't
-    replace the file mid-copy. Entries whose live track no longer has the file they were
-    taken from (replaced before this ran) stay unfrozen: their audio is gone.
-    """
-    repo = RecitationVersionRepository()
-    frozen = 0
-    for name in names:
-        try:
-            with transaction.atomic():
-                lock_storage_keys([name])
-                entries = repo.unfrozen_entries_for(name)
-                if not entries:
-                    continue
-                live = repo.live_track_by_name(name)
-                if live is not None:
-                    entries = [
-                        e
-                        for e in entries
-                        if e.source_size == live.size_bytes and e.source_uploaded_at == live.upload_finished_at
-                    ]
-                if not entries or not file_exists(name):
-                    logger.warning(
-                        f"Recitation version audio not frozen: the live file changed or is gone [name={name}]"
-                    )
-                    continue
-                sha = file_sha256(name)
-                target = frozen_audio_name(entries[0].version.asset_id, sha)
-                lock_storage_keys([target])
-                if not file_exists(target):
-                    copy_file(name, target)
-                repo.mark_frozen([e.id for e in entries], frozen_name=target, sha256=sha)
-                frozen += len(entries)
-        except Exception as exc:  # one bad file must not stop the rest
-            logger.error(f"Freezing recitation version audio failed [name={name}]: {exc}")
-    return frozen
-
-
-def delete_unused_version_files(names: list[str]) -> int:
-    """Delete content-addressed version files that no version entry uses any more."""
-    repo = RecitationVersionRepository()
-    deleted = 0
-    for name in names:
-        if "/recitations/versions/" not in name:
-            continue  # never a live key
-        with transaction.atomic():
-            lock_storage_keys([name])
-            if repo.frozen_names_in_use({name}):
-                continue
-            try:
-                delete_file(name)
-                deleted += 1
-            except Exception as exc:
-                logger.warning(f"Failed to delete recitation version file {name}: {exc}")
-    return deleted
