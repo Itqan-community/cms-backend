@@ -14,7 +14,7 @@ class PublicRecitationVersionsTest(RecitationVersionTestMixin, BaseTestCase):
         self.make_recitation()
         self.track = self.make_track(1)
         self.service = RecitationVersionService()
-        self.v1 = self.service.publish(self.quality, user=self.user, summary_en="First", summary_ar="الأول")
+        self.v1 = self.create_and_publish(summary_en="First", summary_ar="الأول")
         RecitationAyahTiming.objects.filter(track=self.track, ayah_key="1:2").update(end_ms=1500)
 
     def test_list_recitation_tracks_where_version_given_should_serve_that_version(self):
@@ -34,13 +34,24 @@ class PublicRecitationVersionsTest(RecitationVersionTestMixin, BaseTestCase):
         )
         self.assertTrue(track["audio_url"].startswith(f"{CLOUDFLARE_R2_PUBLIC_BASE_URL}/media/"))
 
-    def test_list_recitation_tracks_where_no_version_should_serve_live_tracks(self):
+    def test_list_recitation_tracks_where_no_version_should_serve_the_published_version_not_the_draft(self):
         # Arrange / Act
         response = self.client.get(f"/recitations/{self.asset.id}/")
 
         # Assert
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["results"][0]["ayahs_timings"][1]["end_ms"], 1500)
+        self.assertEqual(response.json()["results"][0]["ayahs_timings"][1]["end_ms"], 2000)
+
+    def test_list_recitation_tracks_where_version_created_but_not_published_should_return_version_not_found(self):
+        # Arrange
+        self.service.create(self.quality, user=self.user)
+
+        # Act
+        response = self.client.get(f"/recitations/{self.asset.id}/?version=1.1")
+
+        # Assert
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json()["error_name"], "version_not_found")
 
     def test_list_recitation_tracks_where_version_unknown_should_return_version_not_found(self):
         # Arrange / Act
@@ -50,9 +61,11 @@ class PublicRecitationVersionsTest(RecitationVersionTestMixin, BaseTestCase):
         self.assertEqual(response.status_code, 404)
         self.assertEqual(response.json()["error_name"], "version_not_found")
 
-    def test_list_recitation_versions_where_published_should_list_them_newest_first(self):
+    def test_list_recitation_versions_where_published_should_list_only_published_ones_newest_first(self):
         # Arrange
-        self.service.publish(self.quality, user=self.user, summary_en="Second")
+        self.create_and_publish(summary_en="Second")
+        RecitationAyahTiming.objects.filter(track=self.track, ayah_key="1:1").update(end_ms=900)
+        self.service.create(self.quality, user=self.user, summary_en="Unpublished")
 
         # Act
         response = self.client.get(f"/recitations/{self.asset.id}/versions/")
