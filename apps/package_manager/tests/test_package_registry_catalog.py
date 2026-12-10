@@ -10,14 +10,18 @@ from apps.content.models import (
     AssetLanguage,
     AssetTemplateChoice,
     AssetVersion,
+    CategoryChoice,
     Qiraah,
+    RecitationQuality,
     Reciter,
+    Riwayah,
     StatusChoice,
     VersionStateChoice,
 )
 from apps.content.tests.publishing import publish
 from apps.content.tests.tagging import tagged
 from apps.core.tests.base import BaseTestCase
+from apps.package_manager.api.public.packages import PackageCatalogOut
 from apps.publishers.models import Publisher
 
 
@@ -101,6 +105,7 @@ class PackageCatalogApiTests(BaseTestCase):
                     {"language": "en", "is_source": False, "latest_version": "2.0.0", "structure": text_structure},
                 ],
                 "timing_level": None,
+                "qualities": None,
             },
             body["results"][0],
         )
@@ -118,6 +123,41 @@ class PackageCatalogApiTests(BaseTestCase):
         (item,) = response.json()["results"]
         self.assertIn("timing_level", item)
         self.assertIsNone(item["timing_level"])
+
+    def test_list_packages_where_text_asset_should_report_null_qualities(self):
+        # Arrange
+        self._version(self._asset("tafsir"), "1.0")
+
+        # Act
+        response = self.client.get("/packages/")
+
+        # Assert
+        (item,) = response.json()["results"]
+        self.assertIn("qualities", item)
+        self.assertIsNone(item["qualities"])
+
+    def test_catalog_schema_where_recitation_should_list_its_qualities_with_generated_ones_labelled(self):
+        # Arrange
+        recitation = baker.make(
+            Asset,
+            category=CategoryChoice.RECITATION,
+            publisher=self.publisher,
+            reciter=baker.make(Reciter, name="Catalog Reciter"),
+            riwayah=baker.make(Riwayah, name="Catalog Riwayah"),
+        )
+        default = recitation.recitation_qualities.get(is_default=True)
+        RecitationQuality.objects.create(
+            asset=recitation, name="64 kbps", name_en="64 kbps", generated_from=default, generated_bitrate_kbps=64
+        )
+
+        # Act
+        qualities = PackageCatalogOut.resolve_qualities(recitation)
+
+        # Assert
+        self.assertEqual(
+            [(False, None, None), (True, default.slug, 64)],
+            [(q["generated"], q["generated_from"], q["bitrate_kbps"]) for q in qualities],
+        )
 
     def test_list_packages_where_assets_are_not_installable_should_leave_them_out(self):
         # Arrange

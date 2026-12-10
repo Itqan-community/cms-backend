@@ -120,6 +120,9 @@ class PackageRegistryRepository:
             qs = qs.filter(tags__slug=tag)
         if exclude_categories:
             qs = qs.exclude(category__in=exclude_categories)
+        if CategoryChoice.RECITATION not in exclude_categories:
+            # `qualities` in the catalog; recitations are hidden today, so no query is spent.
+            qs = qs.prefetch_related("recitation_qualities")
         # `timing_level` in the catalog. Only recitations have timings, so the CASE skips
         # the subquery on every other row.
         qs = qs.annotate(

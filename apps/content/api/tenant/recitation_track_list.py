@@ -6,6 +6,7 @@ from ninja import Query, Schema
 from ninja.pagination import paginate
 from pydantic import Field
 
+from apps.content.api.recitation_audio_schemas import TrackAudioFieldsOut
 from apps.content.models import RecitationSurahTrack, Reciter
 from apps.content.repositories.recitation import RecitationRepository
 from apps.content.services.asset_access import enforce_asset_access_on_public_api
@@ -33,7 +34,7 @@ class ReciterOut(Schema):
         return public_media_url(obj.image_url, context["request"]) if obj.image_url else None
 
 
-class RecitationSurahTrackOut(Schema):
+class RecitationSurahTrackOut(TrackAudioFieldsOut):
     surah_number: int
     surah_name: str
     surah_name_en: str
