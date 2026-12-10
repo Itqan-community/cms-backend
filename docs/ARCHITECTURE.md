@@ -1332,6 +1332,10 @@ tracks of recitations whose default is on; `--asset`, `--track`, `--bitrates 64,
 queues every uploaded track of one quality for the bitrates it has no copy of yet, skipping
 known upscales and jobs already pending or running (so a second call queues nothing new);
 `dry_run: true` returns the counts for the confirmation dialog.
+The Marqoom audio fields (`bitrate_kbps`, `sha256`, `sample_rate_hz`, `channels`) are filled for
+every upload by the waveform peaks job (ffprobe and a hash of the file it already downloads; best
+effort, so an unreadable file still gets its waveform). `manage.py compute_waveform_peaks
+--audio-fields` backfills them for tracks still missing them, without decoding a waveform.
 
 
 ---

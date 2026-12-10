@@ -20,6 +20,7 @@ from apps.content.models import (
 )
 from apps.content.repositories.bulk_history import bulk_create_deletion_history
 from apps.content.repositories.recitation_quality import GENERATED_QUALITY_STATE_FIELDS
+from apps.content.repositories.recitation_track import RecitationTrackRepository
 from apps.content.repositories.storage_key_locks import lock_storage_keys
 
 if TYPE_CHECKING:
@@ -66,12 +67,7 @@ class RecitationGeneratedTrackRepository:
         )
 
     def save_audio_fields(self, track_id: int, probe: AudioProbe, sha256: str) -> None:
-        self.model.objects.filter(pk=track_id).update(
-            bitrate_kbps=probe.bitrate_kbps,
-            sample_rate_hz=probe.sample_rate_hz,
-            channels=probe.channels,
-            sha256=sha256,
-        )
+        RecitationTrackRepository().save_audio_fields(track_id, probe, sha256)
 
     def get_or_create_generated_quality(
         self, source: RecitationQuality, bitrate_kbps: int, names: tuple[str, str]

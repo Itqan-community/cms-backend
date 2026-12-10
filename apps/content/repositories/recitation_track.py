@@ -16,6 +16,7 @@ from apps.content.models import (
 )
 from apps.content.repositories.bulk_history import bulk_create_deletion_history
 from apps.content.repositories.storage_key_locks import lock_storage_keys
+from apps.content.services.admin.audio_probe import AudioProbe
 
 
 class RecitationTrackRepository:
@@ -153,6 +154,20 @@ class RecitationTrackRepository:
     def audio_file_in_use(self, name: str) -> bool:
         """Whether any track stores ``name`` as its audio file."""
         return self.model.objects.filter(audio_file=name).exists()
+
+    def get_track_ids_missing_audio_fields(self) -> list[int]:
+        """Track ids with an audio file whose Marqoom audio fields (sha256, bitrate...) are not filled yet."""
+        return list(
+            self.model.objects.exclude(audio_file="").filter(sha256="").order_by("id").values_list("id", flat=True)
+        )
+
+    def save_audio_fields(self, track_id: int, probe: AudioProbe, sha256: str) -> None:
+        self.model.objects.filter(pk=track_id).update(
+            bitrate_kbps=probe.bitrate_kbps,
+            sample_rate_hz=probe.sample_rate_hz,
+            channels=probe.channels,
+            sha256=sha256,
+        )
 
     def get_track_ids_for_waveform_peaks(self, only_missing: bool = True) -> list[int]:
         """Track ids with an audio file, optionally only those whose peaks are not computed yet."""

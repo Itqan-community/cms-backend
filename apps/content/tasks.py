@@ -192,7 +192,7 @@ def notify_publishers_pending_access_requests() -> None:
     soft_time_limit=1500,
     time_limit=1800,
 )
-def compute_track_waveform_peaks_task(self, track_id: int) -> dict | None:
+def compute_track_waveform_peaks_task(self, track_id: int, audio_fields_only: bool = False) -> dict | None:
     """
     Precompute the waveform peaks the portal's timestamp editor draws for one track.
 
@@ -211,7 +211,7 @@ def compute_track_waveform_peaks_task(self, track_id: int) -> dict | None:
     from apps.core.ninja_utils.errors import ItqanError
 
     try:
-        result = RecitationWaveformPeaksService().compute_for_track(track_id)
+        result = RecitationWaveformPeaksService().compute_for_track(track_id, audio_fields_only=audio_fields_only)
     except ItqanError as exc:
         if exc.error_name == "storage_error" and self.request.retries < self.max_retries:
             logger.warning(
