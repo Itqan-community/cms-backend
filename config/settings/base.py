@@ -474,7 +474,10 @@ MCP_CONSENT_URL = config("MCP_CONSENT_URL", default=f"{FRONTEND_BASE_URL}/oauth/
 # claude.ai serves the documents for both claude.ai and Claude Code.
 CIMD_ALLOWED_HOSTS = config("CIMD_ALLOWED_HOSTS", cast=Csv(), default="claude.ai")
 _MCP_RESOURCE = urlsplit(MCP_RESOURCE_URI)
-# The OAuth server lives on the same API host as /mcp, mounted at /o.
+# The OAuth server lives on the same API host as /mcp, mounted at /o. It is also DOT's fixed issuer
+# (OIDC_ISS_ENDPOINT), so the protected-resource metadata, the RFC 8414 `issuer` and the RFC 9207 `iss`
+# always agree, whichever host a request arrives on (the consent POST may come through the web app's proxy).
+# MCP_RESOURCE_URI must therefore name the real API host on every deployment.
 _MCP_AUTHORIZATION_SERVER = f"{_MCP_RESOURCE.scheme}://{_MCP_RESOURCE.netloc}/o"
 
 # Django Oauth2 Toolkit: OAuth2 Provider Configuration
@@ -484,6 +487,7 @@ OAUTH2_PROVIDER: dict[str, Any] = {
     # oauthlib calls this per token: 1 h for MCP tokens (resource = MCP_RESOURCE_URI), 24 h otherwise.
     "ACCESS_TOKEN_EXPIRE_SECONDS": token_expires_in,
     "OIDC_ENABLED": True,
+    "OIDC_ISS_ENDPOINT": _MCP_AUTHORIZATION_SERVER,
     "SCOPES": {
         "read": "Reading scope",
         "write": "Writing scope",
