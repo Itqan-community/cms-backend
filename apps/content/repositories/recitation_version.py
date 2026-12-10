@@ -413,12 +413,14 @@ class RecitationVersionRepository:
         after it up to the one published until now records ``reason`` as its withdrawal reason."""
         previous = quality.published_version
         if previous is not None and (version.created_at, version.pk) < (previous.created_at, previous.pk):
-            (
+            rolled_back = (
                 AssetVersion.objects.filter(recitation_quality=quality, first_published_at__isnull=False)
                 .filter(Q(created_at__gt=version.created_at) | Q(created_at=version.created_at, pk__gt=version.pk))
                 .filter(Q(created_at__lt=previous.created_at) | Q(created_at=previous.created_at, pk__lte=previous.pk))
-                .update(withdrawal_reason=reason, updated_at=timezone.now())
             )
+            for withdrawn in rolled_back:  # few rows; saved one by one so the audit history records them
+                withdrawn.withdrawal_reason = reason
+                withdrawn.save(update_fields=["withdrawal_reason", "updated_at"])
         if version.first_published_at is None or version.withdrawal_reason:
             version.first_published_at = version.first_published_at or timezone.now()
             version.withdrawal_reason = ""
