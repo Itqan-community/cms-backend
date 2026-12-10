@@ -1601,6 +1601,17 @@ class RecitationQuality(BaseModel):
         db_index=True,
         help_text="When false, the quality is omitted from public/tenant APIs and its timings export is withdrawn.",
     )
+    published_version = models.ForeignKey(
+        "AssetVersion",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text=(
+            "The recitation version apps get (B40). Its tracks are the quality's is_published rows; "
+            "empty until a first version is published, and then nothing of the quality is served."
+        ),
+    )
 
     class Meta:
         verbose_name_plural = "recitation qualities"
@@ -1686,10 +1697,24 @@ class RecitationSurahTrack(DeleteFilesOnDeleteMixin, BaseModel):
         ),
     )
 
+    is_published = models.BooleanField(
+        default=False,
+        db_index=True,
+        help_text=(
+            "False: the quality's draft, which every portal tool edits and nothing serves. "
+            "True: a track of the quality's published version, the only rows consumers read (B40)."
+        ),
+    )
+
     class Meta:
         # Uniqueness is per quality, not per asset: an asset may publish the same surah
-        # once in each of its variants (clear, with echo, 128kbps, ...).
-        unique_together = [["quality", "surah_number"]]
+        # once in each of its variants (clear, with echo, 128kbps, ...). A surah has at most
+        # one draft row and one published row per quality.
+        constraints = [
+            models.UniqueConstraint(
+                fields=["quality", "surah_number", "is_published"], name="unique_track_per_quality_surah_state"
+            )
+        ]
         indexes = [
             models.Index(fields=["quality", "surah_number"]),
             models.Index(fields=["asset", "surah_number"]),
@@ -1942,28 +1967,19 @@ class RecitationTimingSnapshot(BaseModel):
 
 
 class RecitationVersionTrack(BaseModel):
-    """One surah of a recitation version: its audio file and timings as they were published.
+    """One surah of a recitation version: its audio file and timings as they were frozen.
 
-    ``audio_name`` is a storage name. Until the freeze task runs it is the live track's key
-    (``audio_frozen`` false); after, it is the content-addressed copy
-    ``.../versions/{sha256}.mp3`` that no upload or delete ever overwrites. ``source_*`` is the
-    fingerprint of the live file the audio was taken from, which tells whether a live track
-    still has the same audio without reading it.
+    ``audio_name`` is the storage name of the uploaded file. No writer overwrites a track file
+    in place (draft uploads get a unique key), so the name alone identifies the audio, and a
+    file is deleted only when no draft row, published row or version track names it.
     """
 
     version = models.ForeignKey(AssetVersion, on_delete=models.CASCADE, related_name="recitation_tracks")
     surah_number = models.PositiveSmallIntegerField(validators=[MinValueValidator(1), MaxValueValidator(114)])
     audio_name = models.CharField(max_length=512, help_text="Storage name of the audio file")
-    audio_frozen = models.BooleanField(
-        default=False, help_text="True once the audio is a content-addressed copy, not the live file"
-    )
-    audio_sha256 = models.CharField(max_length=64, blank=True, default="", help_text="Set when frozen")
     size_bytes = models.PositiveBigIntegerField(default=0)
     duration_ms = models.PositiveIntegerField(default=0)
     original_filename = models.CharField(max_length=512, blank=True, default="")
-    source_name = models.CharField(max_length=512, help_text="Live storage name the audio was taken from")
-    source_size = models.PositiveBigIntegerField(default=0)
-    source_uploaded_at = models.DateTimeField(null=True, blank=True)
     timings = models.ForeignKey(
         RecitationTimingSnapshot,
         on_delete=models.PROTECT,
@@ -1977,7 +1993,7 @@ class RecitationVersionTrack(BaseModel):
         constraints = [
             models.UniqueConstraint(fields=["version", "surah_number"], name="unique_surah_per_recitation_version")
         ]
-        indexes = [models.Index(fields=["audio_name"]), models.Index(fields=["source_name"])]
+        indexes = [models.Index(fields=["audio_name"])]
 
     def __str__(self) -> str:
         return f"RecitationVersionTrack(version={self.version_id}, surah={self.surah_number})"
