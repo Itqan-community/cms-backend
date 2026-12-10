@@ -127,8 +127,14 @@ def sentence_rows(track: RecitationSurahTrack) -> list[dict]:
 
 class RecitationTrackTimingsService:
     def get_track(self, track_id: int, publisher_q: Q, *, for_update: bool = False) -> RecitationSurahTrack:
-        """Resolve a recitation track inside the caller's publisher scope, else 404."""
-        queryset = RecitationSurahTrack.objects.filter(publisher_q).filter(asset__category=CategoryChoice.RECITATION)
+        """Resolve a draft recitation track inside the caller's publisher scope, else 404.
+
+        The timing editor, review and approve-all edit the draft only (B40): published rows
+        change only when a version is published.
+        """
+        queryset = RecitationSurahTrack.objects.filter(publisher_q).filter(
+            asset__category=CategoryChoice.RECITATION, is_published=False
+        )
         if for_update:
             queryset = queryset.select_for_update(of=("self",))
         track = queryset.filter(pk=track_id).first()

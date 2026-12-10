@@ -586,6 +586,7 @@ class AssetAdmin(AuditedModelAdmin):
                             asset_id=int(asset_id),
                             quality__is_default=True,
                             surah_number=surah_number,
+                            is_published=False,
                         ).exists()
 
                     # Get surah names

@@ -18,6 +18,7 @@ from apps.content.cache import recitation_asset_meta_cache_key, recitation_range
 from apps.content.models import Asset, CategoryChoice, RecitationAyahTiming, RecitationSurahTrack, StatusChoice
 from apps.content.services.recitation_range import BUILD_VERSION, RecitationRangeService
 from apps.content.tests.ffmpeg import ffmpeg_failing_with_non_utf8_stderr
+from apps.content.tests.served_tracks import baker_served_track
 from apps.core.ninja_utils.errors import ItqanError
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
@@ -51,8 +52,7 @@ class RecitationRangeTest(BaseTestCase):
             riwayah=baker.make("content.Riwayah", name="Test Riwayah"),
         )
         self.quality = self.asset.recitation_qualities.get(is_default=True)
-        self.track = baker.make(
-            RecitationSurahTrack,
+        self.track = baker_served_track(
             asset=self.asset,
             quality=self.quality,
             surah_number=1,

@@ -17,6 +17,7 @@ from apps.content.models import (
     VersionStateChoice,
 )
 from apps.content.tests.publishing import publish
+from apps.content.tests.served_tracks import baker_served_track
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
 from apps.users.models import User
@@ -630,7 +631,7 @@ class DetailAssetAvailableLanguagesTest(BaseTestCase):
             if visible
             else baker.make(RecitationQuality, asset=asset, name="Hidden", is_visible=False)
         )
-        track = baker.make(RecitationSurahTrack, asset=asset, quality=quality, surah_number=1, duration_ms=1000)
+        track = baker_served_track(asset=asset, quality=quality, surah_number=1, duration_ms=1000)
         baker.make(RecitationAyahTiming, track=track, ayah_key="1:1", start_ms=0, end_ms=1000)
         return asset
 

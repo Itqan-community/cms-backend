@@ -23,17 +23,22 @@ TIMING_LEVEL_DESCRIPTION = (
 
 
 def _timings_exists(model: type[Model], *, visible_qualities_only: bool) -> Exists:
-    timings = model.objects.filter(track__asset=OuterRef("pk"))
+    # Consumers read the published version's rows of visible qualities; the portal reads the
+    # drafts it edits (B40).
     if visible_qualities_only:
+        timings = model.objects.filter(track__asset=OuterRef("pk"), track__is_published=True)
         timings = timings.filter(track__quality__is_visible=True)
+    else:
+        timings = model.objects.filter(track__asset=OuterRef("pk"), track__is_published=False)
     return Exists(timings)
 
 
 def has_ayah_timings_exists(*, visible_qualities_only: bool) -> Exists:
     """`Exists` for an asset row (``OuterRef("pk")``) that has at least one ayah timing.
 
-    Consumer surfaces pass ``visible_qualities_only=True``: a hidden quality's timings are
-    withdrawn from consumers. The portal counts every quality.
+    Consumer surfaces pass ``visible_qualities_only=True``: only published rows of visible
+    qualities count (a hidden or unpublished quality is withdrawn from consumers). The
+    portal counts the drafts of every quality.
     """
     return _timings_exists(RecitationAyahTiming, visible_qualities_only=visible_qualities_only)
 

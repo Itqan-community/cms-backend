@@ -168,9 +168,10 @@ class RecitationDetailOut(Schema):
     def resolve_timing_level(obj: Asset) -> TimingLevel | None:
         # Annotated on retrieve; write endpoints return one unannotated row, so a few queries.
         if getattr(obj, "has_ayah_timings", None) is None:
-            obj.has_ayah_timings = RecitationAyahTiming.objects.filter(track__asset=obj).exists()
-            obj.has_sentence_timings = RecitationSentenceTiming.objects.filter(track__asset=obj).exists()
-            obj.has_word_timings = RecitationWordTiming.objects.filter(track__asset=obj).exists()
+            drafts = {"track__asset": obj, "track__is_published": False}
+            obj.has_ayah_timings = RecitationAyahTiming.objects.filter(**drafts).exists()
+            obj.has_sentence_timings = RecitationSentenceTiming.objects.filter(**drafts).exists()
+            obj.has_word_timings = RecitationWordTiming.objects.filter(**drafts).exists()
         return timing_level_of(obj)
 
     @staticmethod

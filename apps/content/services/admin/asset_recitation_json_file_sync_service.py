@@ -9,6 +9,7 @@ from django.utils.translation import gettext_lazy as _
 
 from apps.content.api.public.recitation_track_list import RecitationAyahTimingOut, RecitationSurahTrackOut
 from apps.content.models import Asset, AssetVersion, RecitationQuality, RecitationSurahTrack
+from apps.core.cdn import purge_cdn_urls
 from apps.core.mixins.constants import QURAN_SURAHS
 from config.settings.base import CLOUDFLARE_R2_PUBLIC_BASE_URL
 
@@ -17,7 +18,8 @@ logger = logging.getLogger(__name__)
 
 def _build_recitations_json(asset: Asset, quality: RecitationQuality) -> tuple[str, str]:
     tracks = (
-        RecitationSurahTrack.objects.filter(asset=asset, quality=quality)
+        # Apps download this file: only the published version's rows go in (B40).
+        RecitationSurahTrack.objects.filter(asset=asset, quality=quality, is_published=True)
         .prefetch_related("ayah_timings")
         .order_by("surah_number")
         .only("surah_number", "audio_file", "duration_ms", "size_bytes")
@@ -66,6 +68,20 @@ def _build_recitations_json(asset: Asset, quality: RecitationQuality) -> tuple[s
     return payload, filename
 
 
+def _same_as_stored(version: AssetVersion, payload: bytes) -> bool:
+    """Whether the version's stored export already holds exactly ``payload`` (read only when the
+    size matches, so most real changes cost no download)."""
+    # The name is not compared: storage slugifies, truncates and may suffix it. The URL stays
+    # the same while the content does.
+    if not version.file_url or version.size_bytes != len(payload):
+        return False
+    try:
+        with version.file_url.open("rb") as stored:
+            return stored.read() == payload
+    except Exception:
+        return False
+
+
 def sync_asset_recitations_json_file(asset_id: int, quality_id: int | None = None) -> tuple[AssetVersion, str]:
     """
     Build the recitation JSON for one quality of the Asset and save it to an AssetVersion.
@@ -104,12 +120,24 @@ def sync_asset_recitations_json_file(asset_id: int, quality_id: int | None = Non
     payload_bytes = payload.encode("utf-8")
     track_count = payload.count('"surah_number"')
 
+    if _same_as_stored(version, payload_bytes):
+        # Draft edits rebuild the export too, but drafts are not in it: nothing to write or
+        # purge when the published content is unchanged.
+        logger.info(
+            f"Recitation JSON sync unchanged [asset_id={asset_id}, quality_id={quality.pk}, version_id={version.pk}]"
+        )
+        return version, filename
+
     # Atomic write to this quality's version file
     with transaction.atomic():
         content = ContentFile(payload_bytes)
         version.file_url.save(filename, content, save=False)
         version.size_bytes = len(payload_bytes)
         version.save(update_fields=["file_url", "size_bytes", "updated_at"])
+        # The file is rewritten under the same URL, which the storage edge caches: purge it
+        # once the new content is committed.
+        url = f"{CLOUDFLARE_R2_PUBLIC_BASE_URL}/media/{version.file_url.name}"
+        transaction.on_commit(lambda: purge_cdn_urls([url]), robust=True)
 
     logger.info(
         f"Recitation JSON sync complete [asset_id={asset_id}, quality_id={quality.pk}, version_id={version.pk}, "
