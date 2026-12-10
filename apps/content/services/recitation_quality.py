@@ -108,6 +108,13 @@ class RecitationQualityService:
         """
         quality = self.get_quality_or_404(asset_id, quality_slug, publisher_q=publisher_q)
 
+        if quality.generated_from_id and (fields.get("is_visible") is not None or fields.get("is_default")):
+            raise ItqanError(
+                error_name="generated_quality_read_only",
+                message=_("A generated quality follows its source quality's visibility. Change the source quality."),
+                status_code=400,
+            )
+
         if "is_default" in fields:
             is_default = fields.pop("is_default")
             if is_default is False:
@@ -156,6 +163,8 @@ class RecitationQualityService:
 
         if visibility_changed:
             invalidate_recitation_quality_cache(asset_id, quality)
+            for generated in self.repo.copy_state_to_generated(quality):
+                invalidate_recitation_quality_cache(asset_id, generated)
 
         if name_fields or visibility_changed:
             logger.info(f"Recitation quality updated [quality_id={quality.pk}, asset_id={asset_id}]")

@@ -11,6 +11,12 @@ if TYPE_CHECKING:
     from django.db.models import QuerySet
 
 
+# The state a generated quality copies from its source quality: set when it is created and
+# kept in sync when the source changes. One list, so a later publish/version state (B40)
+# only needs adding here.
+GENERATED_QUALITY_STATE_FIELDS: tuple[str, ...] = ("is_visible",)
+
+
 class RecitationQualityRepository:
     def __init__(self) -> None:
         self.model = RecitationQuality
@@ -79,6 +85,19 @@ class RecitationQualityRepository:
             setattr(quality, field, value)
         quality.save()
         return quality
+
+    def copy_state_to_generated(self, source: RecitationQuality) -> list[RecitationQuality]:
+        """Give every quality generated from ``source`` the source's state; return the ones changed."""
+        changed = []
+        for generated in RecitationQuality.objects.filter(generated_from=source):
+            fields = [f for f in GENERATED_QUALITY_STATE_FIELDS if getattr(generated, f) != getattr(source, f)]
+            if not fields:
+                continue
+            for field in fields:
+                setattr(generated, field, getattr(source, field))
+            generated.save(update_fields=[*fields, "updated_at"])
+            changed.append(generated)
+        return changed
 
     def delete_quality(self, quality: RecitationQuality) -> None:
         """Delete a quality. Its tracks and their ayah timings cascade with it."""
