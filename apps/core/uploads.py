@@ -1,3 +1,4 @@
+import hashlib
 import secrets
 from typing import TYPE_CHECKING
 import uuid
@@ -98,20 +99,45 @@ def upload_to_reciter_image(instance: "Reciter", filename: str) -> str:
     return f"uploads/reciters/{instance.id}/{filename}"
 
 
+def recitation_ayah_slice_key(
+    asset_id: int,
+    quality_id: int,
+    surah_number: int,
+    ayah_number: int,
+    audio_name: str,
+    start_ms: int,
+    end_ms: int,
+) -> str:
+    """
+    Content-addressed storage key for one sliced per-ayah audio file (B40).
+
+    Format: uploads/assets/{asset_id}/recitations/{quality_id}/{surah_number:03}/ayah_{ayah_number:03}_{token}.mp3
+
+    ``token`` digests exactly what decides the slice's bytes: the source audio's storage
+    name (never overwritten) and the ayah's start and end. A served slice URL therefore
+    never changes content, and a new cut always gets a new name. Non-security digest
+    (blake2b), like the ayah-range clip keys.
+    """
+    digest = hashlib.blake2b(digest_size=6)
+    digest.update(f"{audio_name}\x00{start_ms}:{end_ms}".encode())
+    return (
+        f"uploads/assets/{asset_id}/recitations/{quality_id}/{surah_number:03}/"
+        f"ayah_{ayah_number:03}_{digest.hexdigest()}.mp3"
+    )
+
+
 def upload_to_recitation_ayah_audio(instance: "RecitationAyahTiming", filename: str) -> str:
     """
-    Stable, deterministic storage key for one sliced per-ayah audio file.
-
-    Format: uploads/assets/{asset_id}/recitations/{quality_id}/{surah_number:03}/ayah_{ayah_number:03}.mp3
-
-    Mirrors RecitationAudioSlicingService._build_slice_key() exactly so the key
-    written by the slicer is always identical to the key stored here. Never
-    coupled to user input — asset_id, quality_id and surah_number come from the
-    related RecitationSurahTrack; ayah_number is parsed from the canonical
-    "{surah}:{ayah}" ayah_key field.
+    Storage key for one sliced per-ayah audio file: the same content-addressed key the
+    slicer writes (``recitation_ayah_slice_key``). Never coupled to user input.
     """
-    surah_number: int = instance.track.surah_number
-    quality_id: int = instance.track.quality_id
-    asset_id: int = instance.track.asset_id
-    ayah_number: int = int(instance.ayah_key.split(":")[1])
-    return f"uploads/assets/{asset_id}/recitations/{quality_id}/{surah_number:03}/ayah_{ayah_number:03}.mp3"
+    track = instance.track
+    return recitation_ayah_slice_key(
+        track.asset_id,
+        track.quality_id,
+        int(track.surah_number),
+        int(instance.ayah_key.split(":")[1]),
+        track.audio_file.name,
+        instance.start_ms,
+        instance.end_ms,
+    )
