@@ -1,0 +1,827 @@
+"""Consent flow for MCP clients through the Fanar web app (spec §1 steps 4-5, S2, S3, S4, S8)."""
+
+import datetime
+import secrets
+from unittest.mock import patch
+from urllib.parse import urlencode, urlsplit
+
+from django.conf import settings
+from django.core.cache import cache
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
+from oauth2_provider.cimd import SafeMetadataFetcher
+from oauth2_provider.models import AccessToken, Application, Grant, RefreshToken
+
+from apps.core.tests.base import BaseTestCase
+from apps.mcp.constants import MCP_ACCESS_TOKEN_SECONDS, MCP_SCOPE_READ, MCP_SCOPE_WRITE
+from apps.mcp.models import McpConnection
+from apps.mcp.tests.oauth_helpers import (
+    CLAUDE_AI_CIMD_URL,
+    CLAUDE_AI_REDIRECT_URI,
+    CLAUDE_CODE_CIMD_URL,
+    CLAUDE_CODE_REDIRECT_URI,
+    claude_ai_document,
+    claude_code_document,
+    pkce_pair,
+    url_query,
+)
+from apps.publishers.models import Publisher, PublisherMember
+from apps.publishers.tests.group_helpers import member_group
+from apps.users.models import User
+
+_AUTHORIZE_URL = "/portal/mcp/authorize/"
+_CONNECTIONS_URL = "/portal/mcp/connections/"
+_PREREGISTERED_REDIRECT_URI = "https://client.example/callback"
+
+
+def _fetch_documents(client_id: str) -> tuple[dict, int]:
+    documents = {CLAUDE_AI_CIMD_URL: claude_ai_document(), CLAUDE_CODE_CIMD_URL: claude_code_document()}
+    return documents[client_id], 3600
+
+
+class _ConsentTestCase(BaseTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        # DOT keeps a CIMD failure backoff in the cache; never let one test's failure leak into the next.
+        cache.clear()
+        self.user = User.objects.create_user(email="mcp-consent@example.com", password="pass123", name="Consent")
+        self.publisher = Publisher.objects.create(name="Consent Publisher")
+        self.other_publisher = Publisher.objects.create(name="Other Publisher")
+        PublisherMember.objects.create(
+            user=self.user,
+            publisher=self.publisher,
+            group=member_group(),
+            status=PublisherMember.StatusChoice.ACTIVE,
+        )
+        self.verifier, self.challenge = pkce_pair()
+        fetch = patch.object(SafeMetadataFetcher, SafeMetadataFetcher.fetch.__name__, side_effect=_fetch_documents)
+        self.fetch = fetch.start()
+        self.addCleanup(fetch.stop)
+
+    # --- helpers ---
+
+    def _params(self, **overrides: str | None) -> dict[str, str]:
+        params = {
+            "response_type": "code",
+            "client_id": CLAUDE_AI_CIMD_URL,
+            "redirect_uri": CLAUDE_AI_REDIRECT_URI,
+            "scope": MCP_SCOPE_READ,
+            "state": "state-123",
+            "code_challenge": self.challenge,
+            "code_challenge_method": "S256",
+            "resource": settings.MCP_RESOURCE_URI,
+            **overrides,
+        }
+        return {key: value for key, value in params.items() if value is not None}
+
+    def _query(self, **overrides: str | None) -> str:
+        return urlencode(self._params(**overrides))
+
+    def _summary(self, query: str):
+        return self.client.get(f"{_AUTHORIZE_URL}?{query}")
+
+    def _decide(self, query: str, publisher_id: int, scopes: list[str], allow: bool = True):
+        body = {"query": query, "publisher_id": publisher_id, "scopes": scopes, "allow": allow}
+        return self.client.post(_AUTHORIZE_URL, data=body, format="json")
+
+    def _exchange(self, code: str, client_id: str, redirect_uri: str):
+        return self.client.post(
+            "/o/token/",
+            {
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": redirect_uri,
+                "client_id": client_id,
+                "code_verifier": self.verifier,
+                "resource": settings.MCP_RESOURCE_URI,
+            },
+        )
+
+    def _issuer(self) -> str:
+        return self.client.get("/.well-known/oauth-authorization-server/o").json()["issuer"]
+
+
+class McpAwareAuthorizationViewTests(_ConsentTestCase):
+    def test_non_mcp_authorize_falls_through_to_dot(self):
+        # Arrange
+        Application.objects.create(
+            name="Developer app",
+            client_id="consent-dev-client",
+            client_type=Application.CLIENT_PUBLIC,
+            authorization_grant_type=Application.GRANT_AUTHORIZATION_CODE,
+            redirect_uris=_PREREGISTERED_REDIRECT_URI,
+        )
+        params = self._params(
+            client_id="consent-dev-client", redirect_uri=_PREREGISTERED_REDIRECT_URI, scope="read", resource=None
+        )
+
+        # Act
+        anonymous = self.client.get("/o/authorize/", params)
+        self.client.force_login(self.user)
+        signed_in = self.client.get("/o/authorize/", params)
+
+        # Assert: DOT's own login redirect and approval page, exactly as before.
+        self.assertEqual(302, anonymous.status_code)
+        self.assertNotIn(settings.MCP_CONSENT_URL, anonymous["Location"])
+        self.assertIn("/accounts/login/", anonymous["Location"])
+        self.assertEqual(200, signed_in.status_code, signed_in.content)
+        self.assertTemplateUsed(signed_in, "oauth2_provider/authorize.html")
+
+    def test_mcp_authorize_redirects_to_consent_url_with_query(self):
+        # Arrange: Claude Code's request, sent before the user has signed in anywhere.
+        query = self._query(
+            client_id=CLAUDE_CODE_CIMD_URL,
+            redirect_uri=CLAUDE_CODE_REDIRECT_URI,
+            scope=f"{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}",
+        )
+
+        # Act
+        response = self.client.get(f"/o/authorize/?{query}")
+
+        # Assert
+        self.assertEqual(302, response.status_code)
+        self.assertEqual(f"{settings.MCP_CONSENT_URL}?{query}", response["Location"])
+        self.fetch.assert_not_called()  # nothing is fetched or created before consent
+        self.assertFalse(Application.objects.filter(client_id=CLAUDE_CODE_CIMD_URL).exists())
+
+    def test_authorize_where_mcp_scope_or_resource_should_redirect_to_consent(self):
+        # Arrange: either an mcp: scope or the MCP resource makes it an MCP request.
+        host_root = settings.MCP_RESOURCE_URI.rsplit("/mcp", 1)[0]
+        queries = [
+            self._query(resource=None),  # mcp scope, no resource
+            self._query(scope="read"),  # MCP resource, non-MCP scope
+            self._query(scope="read", resource=host_root),  # DOT would accept this token on /mcp
+            self._query(scope=None),  # MCP resource, default scope
+        ]
+        self.client.force_login(self.user)
+
+        # Act
+        responses = [self.client.get(f"/o/authorize/?{query}") for query in queries]
+
+        # Assert
+        for query, response in zip(queries, responses, strict=True):
+            self.assertEqual(302, response.status_code, query)
+            self.assertEqual(f"{settings.MCP_CONSENT_URL}?{query}", response["Location"])
+
+    def test_authorize_where_mcp_post_should_redirect_without_granting(self):
+        # Arrange: a hand-made approval POST to DOT's page, with skip_authorization on.
+        Application.objects.create(
+            name="Pre-registered MCP client",
+            client_id="consent-prereg-client",
+            client_type=Application.CLIENT_PUBLIC,
+            authorization_grant_type=Application.GRANT_AUTHORIZATION_CODE,
+            redirect_uris=_PREREGISTERED_REDIRECT_URI,
+            skip_authorization=True,
+        )
+        self.client.force_login(self.user)
+        base = self._params(client_id="consent-prereg-client", redirect_uri=_PREREGISTERED_REDIRECT_URI)
+        posts = [
+            {**base, "allow": True},
+            {**base, "scope": "read", "allow": True},  # MCP resource with a non-MCP scope
+            {**base, "resource": "", "allow": True},  # MCP scope without a resource
+        ]
+
+        # Act
+        responses = [self.client.post("/o/authorize/", data) for data in posts]
+        skipped = self.client.get("/o/authorize/", base)
+
+        # Assert
+        for response in [*responses, skipped]:
+            self.assertEqual(302, response.status_code, response.content)
+            self.assertTrue(response["Location"].startswith(f"{settings.MCP_CONSENT_URL}?"), response["Location"])
+            self.assertNotIn("csrfmiddlewaretoken", response["Location"])
+            self.assertNotIn("allow=", response["Location"])
+        self.assertFalse(Grant.objects.exists())
+        self.assertFalse(AccessToken.objects.exists())
+
+
+class AuthorizationSummaryTests(_ConsentTestCase):
+    def test_summary_shows_cimd_host_not_only_name(self):
+        # Arrange: the client names itself "Fanar official"; the verified host is what counts (S4).
+        self.fetch.side_effect = None
+        self.fetch.return_value = (claude_ai_document(client_name="Fanar official"), 3600)
+        self.authenticate_user(self.user)
+
+        # Act
+        response = self._summary(self._query())
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        body = response.json()
+        self.assertEqual("claude.ai", body["client_host"])
+        self.assertEqual("Fanar official", body["client_name"])
+        self.assertFalse(body["preregistered"])
+        self.assertEqual([MCP_SCOPE_READ], body["scopes"])
+        self.assertEqual([{"id": self.publisher.id, "name": "Consent Publisher"}], body["publishers"])
+        self.assertEqual("claude.ai", body["redirect_host"])
+        self.fetch.assert_called_once_with(CLAUDE_AI_CIMD_URL)
+        self.assertFalse(McpConnection.objects.exists())
+        self.assertFalse(Grant.objects.exists())
+
+    def test_describe_authorization_where_client_preregistered_should_show_registered_name(self):
+        # Arrange
+        Application.objects.create(
+            name="Acme Assistant",
+            client_id="consent-prereg-client",
+            client_type=Application.CLIENT_PUBLIC,
+            authorization_grant_type=Application.GRANT_AUTHORIZATION_CODE,
+            redirect_uris=_PREREGISTERED_REDIRECT_URI,
+        )
+        self.authenticate_user(self.user)
+
+        # Act
+        response = self._summary(
+            self._query(client_id="consent-prereg-client", redirect_uri=_PREREGISTERED_REDIRECT_URI)
+        )
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        body = response.json()
+        self.assertIsNone(body["client_host"])
+        self.assertEqual("Acme Assistant", body["client_name"])
+        self.assertTrue(body["preregistered"])
+        self.assertEqual("client.example", body["redirect_host"])
+
+    def test_describe_authorization_where_write_requested_should_return_requested_scopes(self):
+        # Arrange
+        self.authenticate_user(self.user)
+        query = self._query(
+            client_id=CLAUDE_CODE_CIMD_URL,
+            redirect_uri=CLAUDE_CODE_REDIRECT_URI,
+            scope=f"{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}",
+        )
+
+        # Act
+        response = self._summary(query)
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        body = response.json()
+        self.assertEqual([MCP_SCOPE_READ, MCP_SCOPE_WRITE], body["scopes"])
+        self.assertEqual("claude.ai", body["client_host"])
+        self.assertEqual("localhost", body["redirect_host"])
+
+    def test_describe_authorization_where_no_scope_should_default_to_mcp_read(self):
+        # Arrange: DOT's DEFAULT_SCOPES is "read", which must never land on an MCP token.
+        self.authenticate_user(self.user)
+
+        # Act
+        response = self._summary(self._query(scope=None))
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual([MCP_SCOPE_READ], response.json()["scopes"])
+
+    def test_describe_authorization_where_staff_should_list_every_publisher(self):
+        # Arrange
+        staff = User.objects.create_user(email="mcp-staff@example.com", password="pass123", name="Staff")
+        staff.is_staff = True
+        staff.save(update_fields=["is_staff"])
+        self.authenticate_user(staff)
+
+        # Act
+        response = self._summary(self._query())
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        ids = [publisher["id"] for publisher in response.json()["publishers"]]
+        self.assertEqual(sorted([self.publisher.id, self.other_publisher.id]), sorted(ids))
+
+    def test_describe_authorization_where_resource_missing_or_other_should_return_invalid_target(self):
+        # Arrange
+        self.authenticate_user(self.user)
+        host_root = settings.MCP_RESOURCE_URI.rsplit("/mcp", 1)[0]
+        queries = [
+            self._query(resource=None),
+            self._query(resource=f"{settings.MCP_RESOURCE_URI}/"),
+            self._query(resource=host_root),
+            self._query(resource="https://other.example/mcp"),
+            f"{self._query()}&{urlencode({'resource': 'https://other.example/api'})}",  # two resources
+        ]
+
+        # Act
+        responses = [self._summary(query) for query in queries]
+
+        # Assert
+        for query, response in zip(queries, responses, strict=True):
+            self.assertEqual(400, response.status_code, query)
+            body = response.json()
+            self.assertEqual("invalid_target", body["error_name"], query)
+            redirect_to = body["extra"]["redirect_to"]
+            self.assertTrue(redirect_to.startswith(CLAUDE_AI_REDIRECT_URI), redirect_to)
+            self.assertEqual(["invalid_target"], url_query(redirect_to)["error"])
+            self.assertEqual(["state-123"], url_query(redirect_to)["state"])
+            self.assertEqual([self._issuer()], url_query(redirect_to)["iss"])
+
+    def test_describe_authorization_where_non_mcp_scope_should_return_invalid_scope(self):
+        # Arrange
+        self.authenticate_user(self.user)
+        queries = [
+            self._query(scope="read"),
+            self._query(scope=f"read {MCP_SCOPE_READ}"),
+            self._query(scope=f"openid {MCP_SCOPE_READ}"),
+            self._query(scope="mcp:admin"),  # unknown scope, rejected by DOT
+        ]
+
+        # Act
+        responses = [self._summary(query) for query in queries]
+
+        # Assert
+        for query, response in zip(queries, responses, strict=True):
+            self.assertEqual(400, response.status_code, query)
+            body = response.json()
+            self.assertEqual("invalid_scope", body["error_name"], query)
+            self.assertEqual(["invalid_scope"], url_query(body["extra"]["redirect_to"])["error"])
+
+    def test_describe_authorization_where_response_type_not_code_should_be_rejected(self):
+        # Arrange
+        self.authenticate_user(self.user)
+
+        # Act
+        response = self._summary(self._query(response_type="token"))
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertIn(response.json()["error_name"], {"unsupported_response_type", "unauthorized_client"})
+
+    def test_describe_authorization_where_pkce_missing_should_return_invalid_request(self):
+        # Arrange
+        self.authenticate_user(self.user)
+
+        # Act
+        response = self._summary(self._query(code_challenge=None, code_challenge_method=None))
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        body = response.json()
+        self.assertEqual("invalid_request", body["error_name"])
+        self.assertEqual(["invalid_request"], url_query(body["extra"]["redirect_to"])["error"])
+
+    def test_describe_authorization_where_redirect_uri_not_registered_should_not_offer_redirect(self):
+        # Arrange
+        self.authenticate_user(self.user)
+
+        # Act
+        response = self._summary(self._query(redirect_uri="https://evil.example/callback"))
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        body = response.json()
+        self.assertEqual("invalid_client", body["error_name"])
+        self.assertIsNone(body["extra"])
+
+    def test_describe_authorization_where_client_host_not_allowlisted_should_return_invalid_client(self):
+        # Arrange
+        self.authenticate_user(self.user)
+
+        # Act
+        response = self._summary(
+            self._query(client_id="https://evil.example/client.json", redirect_uri="https://evil.example/cb")
+        )
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("invalid_client", response.json()["error_name"])
+        self.fetch.assert_not_called()
+
+    def test_cimd_fetch_timeout_returns_error_no_connection(self):
+        # Arrange: the fetcher gives up (DOT bounds it at CIMD_FETCH_TIMEOUT_SECONDS = 5).
+        self.fetch.side_effect = TimeoutError("timed out")
+        self.authenticate_user(self.user)
+        query = self._query()
+
+        # Act
+        summary = self._summary(query)
+        decision = self._decide(query, self.publisher.id, [MCP_SCOPE_READ])
+
+        # Assert
+        self.assertEqual(400, summary.status_code, summary.content)
+        self.assertEqual("invalid_client", summary.json()["error_name"])
+        self.assertEqual(400, decision.status_code, decision.content)
+        self.assertEqual("invalid_client", decision.json()["error_name"])
+        self.assertFalse(Application.objects.filter(client_id=CLAUDE_AI_CIMD_URL).exists())
+        self.assertFalse(McpConnection.objects.exists())
+        self.assertFalse(Grant.objects.exists())
+
+    def test_describe_authorization_where_signed_out_should_return_401(self):
+        # Arrange / Act
+        response = self._summary(self._query())
+
+        # Assert
+        self.assertEqual(401, response.status_code, response.content)
+        self.fetch.assert_not_called()
+
+    def test_describe_authorization_where_client_known_should_cost_fixed_queries(self):
+        # Arrange: the first call registers the CIMD client; later calls only read it.
+        self.authenticate_user(self.user)
+        for index in range(5):
+            extra = Publisher.objects.create(name=f"Extra {index}")
+            PublisherMember.objects.create(
+                user=self.user, publisher=extra, group=member_group(), status=PublisherMember.StatusChoice.ACTIVE
+            )
+        self.assertEqual(200, self._summary(self._query()).status_code)
+
+        # Act
+        with CaptureQueriesContext(connection) as queries:
+            response = self._summary(self._query())
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(6, len(response.json()["publishers"]))
+        # 3 for the session sign-in, then the client, the user's memberships and the publishers: the same
+        # with 1 publisher or 100.
+        self.assertEqual(6, len(queries), "\n".join(q["sql"] for q in queries.captured_queries))
+
+
+class AuthorizationDecisionTests(_ConsentTestCase):
+    def test_decide_creates_connection_and_code_with_resource_and_iss(self):
+        # Arrange
+        self.authenticate_user(self.user)
+        query = self._query()
+
+        # Act
+        response = self._decide(query, self.publisher.id, [MCP_SCOPE_READ])
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        redirect_to = response.json()["redirect_to"]
+        self.assertTrue(redirect_to.startswith(f"{CLAUDE_AI_REDIRECT_URI}?"), redirect_to)
+        params = url_query(redirect_to)
+        self.assertEqual(["state-123"], params["state"])
+        self.assertEqual([self._issuer()], params["iss"])
+        grant = Grant.objects.get(code=params["code"][0])
+        self.assertEqual([settings.MCP_RESOURCE_URI], grant.resource)
+        self.assertEqual(MCP_SCOPE_READ, grant.scope)
+        self.assertEqual(self.user, grant.user)
+        connection_row = McpConnection.objects.get(user=self.user)
+        self.assertEqual(self.publisher, connection_row.publisher)
+        self.assertEqual(grant.application, connection_row.application)
+        self.assertEqual(MCP_SCOPE_READ, connection_row.scope)
+        self.assertIsNone(connection_row.revoked_at)
+
+        # Act: the client exchanges the code.
+        self.client.credentials()
+        token_response = self._exchange(params["code"][0], CLAUDE_AI_CIMD_URL, CLAUDE_AI_REDIRECT_URI)
+
+        # Assert
+        self.assertEqual(200, token_response.status_code, token_response.content)
+        self.assertEqual(MCP_SCOPE_READ, token_response.json()["scope"])
+        self.assertEqual(MCP_ACCESS_TOKEN_SECONDS, token_response.json()["expires_in"])
+        token = AccessToken.objects.get(application=grant.application)
+        self.assertEqual([settings.MCP_RESOURCE_URI], token.resource)
+        self.assertEqual(self.user, token.user)
+
+    def test_decide_authorization_where_no_scope_requested_should_issue_mcp_read_only(self):
+        # Arrange
+        self.authenticate_user(self.user)
+
+        # Act
+        response = self._decide(self._query(scope=None), self.publisher.id, [MCP_SCOPE_READ])
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        grant = Grant.objects.get()
+        self.assertEqual(MCP_SCOPE_READ, grant.scope)
+        self.assertEqual([settings.MCP_RESOURCE_URI], grant.resource)
+
+    def test_decide_read_only_when_write_requested(self):
+        # Arrange: Claude Code always asks for everything in scopes_supported.
+        self.authenticate_user(self.user)
+        query = self._query(
+            client_id=CLAUDE_CODE_CIMD_URL,
+            redirect_uri=CLAUDE_CODE_REDIRECT_URI,
+            scope=f"{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}",
+        )
+
+        # Act
+        response = self._decide(query, self.publisher.id, [MCP_SCOPE_READ])
+        self.client.credentials()
+        code = url_query(response.json()["redirect_to"])["code"][0]
+        token_response = self._exchange(code, CLAUDE_CODE_CIMD_URL, CLAUDE_CODE_REDIRECT_URI)
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertTrue(response.json()["redirect_to"].startswith(f"{CLAUDE_CODE_REDIRECT_URI}?"))
+        self.assertEqual(200, token_response.status_code, token_response.content)
+        self.assertEqual(MCP_SCOPE_READ, token_response.json()["scope"])
+        self.assertEqual(MCP_SCOPE_READ, AccessToken.objects.get().scope)
+        self.assertEqual(MCP_SCOPE_READ, McpConnection.objects.get().scope)
+
+    def test_decide_authorization_where_write_granted_should_issue_both_scopes(self):
+        # Arrange
+        self.authenticate_user(self.user)
+        query = self._query(scope=f"{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}")
+
+        # Act
+        response = self._decide(query, self.publisher.id, [MCP_SCOPE_WRITE, MCP_SCOPE_READ])
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(f"{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}", Grant.objects.get().scope)
+        self.assertEqual(f"{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}", McpConnection.objects.get().scope)
+
+    def test_decide_rejects_foreign_publisher(self):
+        # Arrange
+        self.authenticate_user(self.user)
+
+        # Act
+        response = self._decide(self._query(), self.other_publisher.id, [MCP_SCOPE_READ])
+
+        # Assert
+        self.assertEqual(403, response.status_code, response.content)
+        self.assertEqual("permission_denied", response.json()["error_name"])
+        self.assertFalse(McpConnection.objects.exists())
+        self.assertFalse(Grant.objects.exists())
+
+    def test_decide_authorization_where_membership_pending_should_return_403(self):
+        # Arrange
+        PublisherMember.objects.filter(user=self.user).update(status=PublisherMember.StatusChoice.PENDING)
+        self.authenticate_user(self.user)
+
+        # Act
+        response = self._decide(self._query(), self.publisher.id, [MCP_SCOPE_READ])
+
+        # Assert
+        self.assertEqual(403, response.status_code, response.content)
+        self.assertEqual("permission_denied", response.json()["error_name"])
+        self.assertFalse(Grant.objects.exists())
+
+    def test_decide_authorization_where_staff_picks_any_publisher_should_connect(self):
+        # Arrange
+        staff = User.objects.create_user(email="mcp-staff@example.com", password="pass123", name="Staff")
+        staff.is_staff = True
+        staff.save(update_fields=["is_staff"])
+        self.authenticate_user(staff)
+
+        # Act
+        response = self._decide(self._query(), self.other_publisher.id, [MCP_SCOPE_READ])
+        missing = self._decide(self._query(), 999_999, [MCP_SCOPE_READ])
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(self.other_publisher, McpConnection.objects.get(user=staff).publisher)
+        self.assertEqual(404, missing.status_code, missing.content)
+        self.assertEqual("publisher_not_found", missing.json()["error_name"])
+
+    def test_decide_rejects_scope_escalation(self):
+        # Arrange: only read was requested.
+        self.authenticate_user(self.user)
+        query = self._query()
+
+        # Act
+        write = self._decide(query, self.publisher.id, [MCP_SCOPE_READ, MCP_SCOPE_WRITE])
+        other = self._decide(query, self.publisher.id, [MCP_SCOPE_READ, "read"])
+
+        # Assert
+        for response in (write, other):
+            self.assertEqual(400, response.status_code, response.content)
+            self.assertEqual("scope_not_requested", response.json()["error_name"])
+        self.assertFalse(McpConnection.objects.exists())
+        self.assertFalse(Grant.objects.exists())
+
+    def test_decide_authorization_where_read_not_granted_should_return_400(self):
+        # Arrange: /mcp/ needs mcp:read, so a write-only or empty grant would be a dead connection.
+        self.authenticate_user(self.user)
+        query = self._query(scope=f"{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}")
+
+        # Act
+        responses = [self._decide(query, self.publisher.id, scopes) for scopes in ([MCP_SCOPE_WRITE], [])]
+
+        # Assert
+        for response in responses:
+            self.assertEqual(400, response.status_code, response.content)
+            self.assertEqual("read_scope_required", response.json()["error_name"])
+        self.assertFalse(Grant.objects.exists())
+
+    def test_decide_authorization_where_request_invalid_should_not_create_anything(self):
+        # Arrange
+        self.authenticate_user(self.user)
+
+        # Act
+        response = self._decide(self._query(resource=None), self.publisher.id, [MCP_SCOPE_READ])
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("invalid_target", response.json()["error_name"])
+        self.assertFalse(McpConnection.objects.exists())
+        self.assertFalse(Grant.objects.exists())
+
+    def test_deny_returns_access_denied_redirect(self):
+        # Arrange
+        self.authenticate_user(self.user)
+
+        # Act
+        response = self._decide(self._query(), self.publisher.id, [MCP_SCOPE_READ], allow=False)
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        redirect_to = response.json()["redirect_to"]
+        self.assertTrue(redirect_to.startswith(f"{CLAUDE_AI_REDIRECT_URI}?"), redirect_to)
+        params = url_query(redirect_to)
+        self.assertEqual(["access_denied"], params["error"])
+        self.assertEqual(["state-123"], params["state"])
+        self.assertEqual([self._issuer()], params["iss"])
+        self.assertNotIn("code", params)
+        self.assertFalse(McpConnection.objects.exists())
+        self.assertFalse(Grant.objects.exists())
+
+    def test_decide_authorization_where_connection_exists_should_revoke_and_replace_it(self):
+        # Arrange: an earlier connection with live tokens and an unused code.
+        self.authenticate_user(self.user)
+        first = self._decide(self._query(), self.publisher.id, [MCP_SCOPE_READ])
+        self.assertEqual(200, first.status_code, first.content)
+        old = McpConnection.objects.get(user=self.user)
+        access = AccessToken.objects.create(
+            user=self.user,
+            application=old.application,
+            token=secrets.token_urlsafe(32),
+            expires=timezone.now() + datetime.timedelta(hours=1),
+            scope=MCP_SCOPE_READ,
+            resource=[settings.MCP_RESOURCE_URI],
+        )
+        RefreshToken.objects.create(
+            user=self.user, application=old.application, token=secrets.token_urlsafe(32), access_token=access
+        )
+        second_publisher = Publisher.objects.create(name="Second Publisher")
+        PublisherMember.objects.create(
+            user=self.user, publisher=second_publisher, group=member_group(), status=PublisherMember.StatusChoice.ACTIVE
+        )
+
+        # Act
+        response = self._decide(
+            self._query(scope=f"{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}"),
+            second_publisher.id,
+            [
+                MCP_SCOPE_READ,
+                MCP_SCOPE_WRITE,
+            ],
+        )
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        old.refresh_from_db()
+        self.assertIsNotNone(old.revoked_at)
+        self.assertFalse(AccessToken.objects.filter(pk=access.pk).exists())
+        self.assertFalse(RefreshToken.objects.filter(user=self.user).exists())
+        active = McpConnection.objects.get(user=self.user, revoked_at__isnull=True)
+        self.assertEqual(second_publisher, active.publisher)
+        self.assertEqual(f"{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}", active.scope)
+        # Only the new code is left: the earlier, unused one can no longer mint a token.
+        code = url_query(response.json()["redirect_to"])["code"][0]
+        self.assertEqual([code], list(Grant.objects.values_list("code", flat=True)))
+
+    def test_decide_authorization_where_client_known_should_cost_fixed_queries(self):
+        # Arrange
+        self.authenticate_user(self.user)
+        self.assertEqual(200, self._summary(self._query()).status_code)
+
+        # Act
+        with CaptureQueriesContext(connection) as queries:
+            response = self._decide(self._query(), self.publisher.id, [MCP_SCOPE_READ])
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        # 3 for the session sign-in, the client, the membership check, the publisher, then in one savepoint:
+        # lock the active connection, clear unused codes, insert the connection and the code.
+        self.assertEqual(12, len(queries), "\n".join(q["sql"] for q in queries.captured_queries))
+
+
+class McpConnectionEndpointTests(_ConsentTestCase):
+    def _connection(self, user: User, revoked: bool = False) -> McpConnection:
+        app, _ = Application.objects.get_or_create(
+            client_id=CLAUDE_AI_CIMD_URL,
+            defaults={
+                "name": "Claude",
+                "client_type": Application.CLIENT_PUBLIC,
+                "authorization_grant_type": Application.GRANT_AUTHORIZATION_CODE,
+                "redirect_uris": CLAUDE_AI_REDIRECT_URI,
+                "registration_source": Application.RegistrationSource.CIMD,
+            },
+        )
+        return McpConnection.objects.create(
+            user=user,
+            application=app,
+            publisher=self.publisher,
+            scope=f"{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}",
+            revoked_at=timezone.now() if revoked else None,
+        )
+
+    def test_list_connections_where_user_has_some_should_return_only_own_active(self):
+        # Arrange
+        own = self._connection(self.user)
+        self._connection(self.user, revoked=True)
+        other = User.objects.create_user(email="mcp-other@example.com", password="pass123", name="Other")
+        self._connection(other)
+        self.authenticate_user(self.user)
+
+        # Act
+        response = self.client.get(_CONNECTIONS_URL)
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        body = response.json()
+        self.assertEqual(1, len(body))
+        self.assertEqual(own.id, body[0]["id"])
+        self.assertEqual("claude.ai", body[0]["client_host"])
+        self.assertEqual("Claude", body[0]["client_name"])
+        self.assertEqual("Consent Publisher", body[0]["publisher_name"])
+        self.assertEqual([MCP_SCOPE_READ, MCP_SCOPE_WRITE], body[0]["scopes"])
+        self.assertIsNone(body[0]["last_used_at"])
+        self.assertIn("created_at", body[0])
+
+    def test_revoke_connection_endpoint_only_own(self):
+        # Arrange
+        other = User.objects.create_user(email="mcp-other@example.com", password="pass123", name="Other")
+        theirs = self._connection(other)
+        mine = self._connection(self.user)
+        token = AccessToken.objects.create(
+            user=self.user,
+            application=mine.application,
+            token=secrets.token_urlsafe(32),
+            expires=timezone.now() + datetime.timedelta(hours=1),
+            scope=MCP_SCOPE_READ,
+        )
+        self.authenticate_user(self.user)
+
+        # Act
+        foreign = self.client.delete(f"{_CONNECTIONS_URL}{theirs.id}/")
+        own = self.client.delete(f"{_CONNECTIONS_URL}{mine.id}/")
+        again = self.client.delete(f"{_CONNECTIONS_URL}{mine.id}/")
+
+        # Assert
+        self.assertEqual(404, foreign.status_code, foreign.content)
+        self.assertEqual("connection_not_found", foreign.json()["error_name"])
+        theirs.refresh_from_db()
+        self.assertIsNone(theirs.revoked_at)
+        self.assertEqual(204, own.status_code, own.content)
+        mine.refresh_from_db()
+        self.assertIsNotNone(mine.revoked_at)
+        self.assertFalse(AccessToken.objects.filter(pk=token.pk).exists())
+        self.assertEqual(404, again.status_code, again.content)
+        self.assertEqual("connection_not_found", again.json()["error_name"])
+
+
+class OAuthMetadataTests(_ConsentTestCase):
+    def test_protected_resource_metadata_lists_resource_and_as(self):
+        # Arrange
+        urls = ["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"]
+
+        # Act
+        responses = [self.client.get(url) for url in urls]
+
+        # Assert
+        for response in responses:
+            self.assertEqual(200, response.status_code, response.content)
+            body = response.json()
+            self.assertEqual(settings.MCP_RESOURCE_URI, body["resource"])
+            self.assertEqual([self._issuer()], body["authorization_servers"])
+            self.assertIn(MCP_SCOPE_READ, body["scopes_supported"])
+            self.assertIn(MCP_SCOPE_WRITE, body["scopes_supported"])
+
+    def test_as_metadata_at_rfc8414_path_insertion(self):
+        # Arrange
+        resource = urlsplit(settings.MCP_RESOURCE_URI)
+        api_base = f"{resource.scheme}://{resource.netloc}"
+
+        # Act
+        response = self.client.get("/.well-known/oauth-authorization-server/o")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        body = response.json()
+        self.assertEqual(f"{api_base}/o", body["issuer"])
+        self.assertEqual(["S256"], body["code_challenge_methods_supported"])
+        self.assertEqual(f"{api_base}/o/authorize/", body["authorization_endpoint"])
+        self.assertEqual(f"{api_base}/o/token/", body["token_endpoint"])
+        self.assertTrue(body["client_id_metadata_document_supported"])
+        self.assertTrue(body["authorization_response_iss_parameter_supported"])
+
+    def test_issuer_where_request_host_differs_should_match_protected_resource_authorization_server(self):
+        # Arrange: the portal may be reached through the web app's proxy, so the host of the request
+        # that mints the code is not the API host. The issuer must not depend on it.
+        hosts = ["testserver", "staging.cms.itqan.dev"]
+        self.authenticate_user(self.user)
+
+        # Act
+        results = []
+        for host in hosts:
+            with self.settings(ALLOWED_HOSTS=["*"]):
+                resource_metadata = self.client.get("/.well-known/oauth-protected-resource/mcp", headers={"host": host})
+                as_metadata = self.client.get("/.well-known/oauth-authorization-server/o", headers={"host": host})
+                decision = self._decide_on_host(host)
+            results.append((resource_metadata.json(), as_metadata.json(), decision))
+
+        # Assert
+        for host, (resource_metadata, as_metadata, decision) in zip(hosts, results, strict=True):
+            authorization_server = resource_metadata["authorization_servers"][0]
+            self.assertEqual(authorization_server, as_metadata["issuer"], host)
+            self.assertEqual([authorization_server], url_query(decision)["iss"], host)
+            resource = urlsplit(settings.MCP_RESOURCE_URI)
+            self.assertEqual(f"{resource.scheme}://{resource.netloc}/o", authorization_server, host)
+
+    def _decide_on_host(self, host: str) -> str:
+        body = {"query": self._query(), "publisher_id": self.publisher.id, "scopes": [MCP_SCOPE_READ], "allow": True}
+        response = self.client.post(_AUTHORIZE_URL, data=body, format="json", headers={"host": host})
+        self.assertEqual(200, response.status_code, response.content)
+        return response.json()["redirect_to"]

@@ -1380,6 +1380,39 @@ msgstr "غير مشترك"
 msgid "Suspended"
 msgstr "موقوف"
 
+msgid "The app sent an invalid sign-in request. Go back to the app and try again."
+msgstr "أرسل التطبيق طلب دخول غير صالح. ارجع إلى التطبيق وحاول مرة أخرى."
+
+msgid "The app asked for permissions Fanar does not offer."
+msgstr "طلب التطبيق صلاحيات لا يوفّرها فنار."
+
+msgid "The app asked for access to something other than Fanar's MCP server."
+msgstr "طلب التطبيق الوصول إلى شيء غير خادم MCP الخاص بفنار."
+
+msgid "This app is not allowed to use this kind of sign-in."
+msgstr "لا يُسمح لهذا التطبيق باستخدام هذا النوع من الدخول."
+
+msgid "The app asked for a sign-in response Fanar does not support."
+msgstr "طلب التطبيق نوع استجابة دخول لا يدعمه فنار."
+
+msgid "Publisher not found."
+msgstr "الناشر غير موجود."
+
+msgid "This app was just connected in another tab. Try again."
+msgstr "تم ربط هذا التطبيق للتو من نافذة أخرى. حاول مرة أخرى."
+
+msgid "Connection not found."
+msgstr "الربط غير موجود."
+
+msgid "You can only grant permissions the app asked for."
+msgstr "يمكنك منح الصلاحيات التي طلبها التطبيق فقط."
+
+msgid "Read access is required to connect an app."
+msgstr "صلاحية القراءة مطلوبة لربط أي تطبيق."
+
+msgid "Fanar could not verify the app that is asking to connect. Go back to the app and try again."
+msgstr "تعذّر على فنار التحقق من التطبيق الذي يطلب الربط. ارجع إلى التطبيق وحاول مرة أخرى."
+
 #, python-brace-format
 msgid "Filename must end with surah number as 3 digits .mp3: {filename}"
 msgstr "يجب أن ينتهي اسم الملف برقم السورة من 3 أرقام .mp3: {filename}"

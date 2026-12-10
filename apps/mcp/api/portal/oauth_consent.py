@@ -1,0 +1,87 @@
+"""Consent and connected apps for MCP clients, called by the Fanar web app's /oauth/authorize page.
+
+No portal permission is needed beyond being signed in: the publisher choice is limited to the user's own
+active memberships (staff: any publisher), and every MCP tool call is checked again by the portal's own
+permissions.
+"""
+
+from typing import Literal
+
+from apps.core.ninja_utils.errors import NinjaErrorResponse
+from apps.core.ninja_utils.request import Request
+from apps.core.ninja_utils.router import ItqanRouter
+from apps.core.ninja_utils.tags import NinjaTag
+from apps.mcp.models import McpConnection
+from apps.mcp.schemas import (
+    AuthorizationDecisionIn,
+    AuthorizationDecisionOut,
+    AuthorizationSummaryOut,
+    McpConnectionOut,
+)
+from apps.mcp.services.consent import decide_authorization, describe_authorization, revoke_connection
+
+router = ItqanRouter(tags=[NinjaTag.MCP])
+
+_OAuthRequestError = (
+    NinjaErrorResponse[Literal["invalid_client"]]
+    | NinjaErrorResponse[Literal["invalid_request"], dict]
+    | NinjaErrorResponse[Literal["invalid_scope"], dict]
+    | NinjaErrorResponse[Literal["invalid_target"], dict]
+    | NinjaErrorResponse[Literal["unauthorized_client"], dict]
+    | NinjaErrorResponse[Literal["unsupported_response_type"], dict]
+)
+
+
+@router.get(
+    "mcp/authorize/",
+    response={200: AuthorizationSummaryOut, 400: _OAuthRequestError},
+)
+def describe_mcp_authorization(request: Request):
+    """Validate the MCP authorization request in this endpoint's query string (the client's `/o/authorize/`
+    query, unchanged) and return what the consent page shows.
+
+    `invalid_client` means the client could not be verified (unknown, not allowlisted, its metadata document
+    could not be fetched within 5 s, or the redirect URI is not one it registered): show the message only.
+    Other errors carry `extra.redirect_to`, which returns the user to the client with the OAuth error.
+    """
+    return describe_authorization(request.user, request.META.get("QUERY_STRING", ""))
+
+
+@router.post(
+    "mcp/authorize/",
+    response={
+        200: AuthorizationDecisionOut,
+        400: _OAuthRequestError
+        | NinjaErrorResponse[Literal["scope_not_requested"]]
+        | NinjaErrorResponse[Literal["read_scope_required"]],
+        403: NinjaErrorResponse[Literal["permission_denied"]],
+        404: NinjaErrorResponse[Literal["publisher_not_found"]],
+        409: NinjaErrorResponse[Literal["connection_conflict"]],
+    },
+)
+def decide_mcp_authorization(request: Request, data: AuthorizationDecisionIn):
+    """Allow or deny the request. On allow, connects the client to one publisher with the granted scopes
+    (replacing the user's earlier connection to the same client and revoking its tokens). Either way the
+    response says where to send the browser."""
+    redirect_to = decide_authorization(request.user, data.query, data.publisher_id, data.scopes, data.allow)
+    return {"redirect_to": redirect_to}
+
+
+@router.get("mcp/connections/", response=list[McpConnectionOut])
+def list_mcp_connections(request: Request):
+    """The signed-in user's active MCP connections, newest first."""
+    return list(
+        McpConnection.objects.filter(user=request.user, revoked_at=None)
+        .select_related("application", "publisher")
+        .order_by("-created_at")
+    )
+
+
+@router.delete(
+    "mcp/connections/{connection_id}/",
+    response={204: None, 404: NinjaErrorResponse[Literal["connection_not_found"]]},
+)
+def revoke_mcp_connection(request: Request, connection_id: int):
+    """Disconnect one of the user's own apps. Its access and refresh tokens stop working at once."""
+    revoke_connection(request.user, connection_id)
+    return 204, None
