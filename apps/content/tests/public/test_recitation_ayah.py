@@ -13,9 +13,9 @@ from apps.content.models import (
     CategoryChoice,
     RecitationAyahTiming,
     RecitationQuality,
-    RecitationSurahTrack,
     StatusChoice,
 )
+from apps.content.tests.served_tracks import baker_served_track
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
 from apps.users.models import APIKey, User
@@ -40,8 +40,7 @@ class RecitationAyahAudioPublicApiTest(BaseTestCase):
             riwayah=baker.make("content.Riwayah", name="Test Riwayah"),
         )
         self.default_quality = self.asset.recitation_qualities.get(is_default=True)
-        self.track = baker.make(
-            RecitationSurahTrack,
+        self.track = baker_served_track(
             asset=self.asset,
             quality=self.default_quality,
             surah_number=2,
@@ -120,8 +119,7 @@ class RecitationAyahAudioPublicApiTest(BaseTestCase):
             is_default=False,
             is_visible=True,
         )
-        echo_track = baker.make(
-            RecitationSurahTrack,
+        echo_track = baker_served_track(
             asset=self.asset,
             quality=echo_quality,
             surah_number=2,
@@ -169,8 +167,7 @@ class RecitationAyahAudioPublicApiTest(BaseTestCase):
             is_default=False,
             is_visible=False,
         )
-        hidden_track = baker.make(
-            RecitationSurahTrack,
+        hidden_track = baker_served_track(
             asset=self.asset,
             quality=hidden_quality,
             surah_number=2,

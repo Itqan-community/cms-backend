@@ -64,11 +64,14 @@ def with_track_timing_coverage(tracks):
 
 def timing_coverage_subqueries(track_filter: Q) -> dict[str, Coalesce]:
     """
-    `ayahs_count` / `timed_ayahs_count` annotations summing the tracks matched by
+    `ayahs_count` / `timed_ayahs_count` annotations summing the draft tracks matched by
     `track_filter`, which must correlate to the outer row with `OuterRef`
     (e.g. ``Q(asset=OuterRef("pk"))``).
     """
-    tracks = with_track_timing_coverage(RecitationSurahTrack.objects.filter(track_filter)).order_by()
+    # Portal coverage: the drafts staff edit (B40).
+    tracks = with_track_timing_coverage(
+        RecitationSurahTrack.objects.filter(track_filter, is_published=False)
+    ).order_by()
 
     def total(field: str) -> Coalesce:
         summed = tracks.annotate(group=Value(1)).values("group").annotate(total=Sum(field)).values("total")

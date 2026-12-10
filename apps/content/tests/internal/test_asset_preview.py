@@ -19,6 +19,7 @@ from apps.content.models import (
 from apps.content.services.asset_preview import AssetPreviewService
 from apps.content.tests.publishing import publish
 from apps.content.tests.quran_data import QuranDataMixin
+from apps.content.tests.served_tracks import baker_served_track
 from apps.core.tests.base import BaseTestCase
 
 CDN = "https://storage.example.com"
@@ -44,8 +45,7 @@ class RecitationPreviewTests(BaseTestCase):
         )
 
     def _track(self, asset: Asset, surah: int, quality: RecitationQuality | None = None) -> RecitationSurahTrack:
-        return baker.make(
-            RecitationSurahTrack,
+        return baker_served_track(
             asset=asset,
             quality=quality or asset.recitation_qualities.get(is_default=True),
             surah_number=surah,

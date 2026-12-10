@@ -23,6 +23,7 @@ from apps.content.models import (
     StatusChoice,
 )
 from apps.content.tasks import delete_storage_files_task
+from apps.content.tests.served_tracks import served_track
 from apps.core.permissions import PermissionChoice
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher, PublisherMember
@@ -142,21 +143,28 @@ class TimingDeleteSuccessTest(TimingDeleteBaseTest):
         self.assertFalse(RecitationAyahTiming.objects.filter(track__quality=self.default_quality).exists())
         self.assertEqual(2, RecitationAyahTiming.objects.filter(track=self.echo_track).count())
 
-    def test_delete_timing_where_deleted_should_resync_json_without_timings(self):
-        # Arrange
+    def test_delete_timing_where_deleted_should_delete_draft_timings_and_keep_the_published_export(self):
+        # Arrange - the published version of surah 1 has its own timing rows (B40)
         self.authenticate_user(self.staff_user)
         self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPLOAD_TIMING)
+        published = served_track(asset=self.asset, quality=self.default_quality, surah_number=1, audio_file="p/1.mp3")
+        RecitationAyahTiming.objects.create(track=published, ayah_key="1:1", start_ms=0, end_ms=900)
 
         # Act
         response = self.client.delete(f"{URL}?asset_id={self.asset.id}&quality_id={self.default_quality.id}")
 
-        # Assert
+        # Assert - the drafts lost their timings; apps still get the published ones
         self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(4, response.json()["deleted_total"])
+        self.assertFalse(
+            RecitationAyahTiming.objects.filter(track__in=[self.default_track, self.default_track_2]).exists()
+        )
+        self.assertTrue(RecitationAyahTiming.objects.filter(track=published).exists())
         version = AssetVersion.objects.get(asset=self.asset, name=self.default_quality.slug)
         with version.file_url.open("rb") as f:
             payload = json.loads(f.read().decode("utf-8"))
-        self.assertEqual([1, 2], [t["surah_number"] for t in payload])
-        self.assertTrue(all(t["ayahs_timings"] == [] for t in payload))
+        self.assertEqual([1], [t["surah_number"] for t in payload])
+        self.assertEqual([900], [a["end_ms"] for a in payload[0]["ayahs_timings"]])
 
     def test_delete_timing_where_no_timings_should_return_zero_deleted(self):
         # Arrange

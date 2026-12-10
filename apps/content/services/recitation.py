@@ -13,7 +13,7 @@ from apps.content.repositories.recitation import RecitationRepository
 from apps.content.repositories.recitation_track import RecitationTrackRepository
 from apps.content.services.asset_access import guard_channel_changes
 from apps.content.services.asset_slug import AssetSlugService
-from apps.content.services.recitation_quality_resolution import find_quality_by_token
+from apps.content.services.recitation_quality_resolution import find_quality_by_token, is_served_quality
 from apps.core.ninja_utils.errors import ItqanError
 from apps.publishers.models import Publisher
 from config.settings.base import CLOUDFLARE_R2_PUBLIC_BASE_URL
@@ -441,7 +441,7 @@ class RecitationService:
 
         if matched_quality is None:
             matched_quality = track.quality
-            if require_visible_quality and not matched_quality.is_visible:
+            if require_visible_quality and not is_served_quality(matched_quality):
                 # The omitted-quality path resolves the default variant without
                 # consulting visibility (the repo lookup filters is_default
                 # only). A hidden default must 404 like an explicitly requested
@@ -563,7 +563,7 @@ class RecitationService:
             default_qs = asset.recitation_qualities.filter(is_default=True)
 
             if require_visible_quality:
-                default_qs = default_qs.filter(is_visible=True)
+                default_qs = default_qs.filter(is_visible=True, published_version__isnull=False)
 
             quality_obj = default_qs.first()
 
@@ -600,10 +600,14 @@ class RecitationService:
             CLOUDFLARE_R2_PUBLIC_BASE_URL,
         ).rstrip("/")
 
+        # The slicer stores each ayah's MP3 under a content-addressed name on the row, so
+        # read it from there. A row not sliced yet falls back to the old fixed key, as
+        # before slices were content-addressed (the URL answers once slicing has run).
         slice_key = (
-            f"uploads/assets/{asset_id}/recitations/{quality_obj.id}/{surah_number:03}/ayah_{ayah_number:03}.mp3"
+            timing.audio_file.name
+            if timing.audio_file
+            else f"uploads/assets/{asset_id}/recitations/{quality_obj.id}/{surah_number:03}/ayah_{ayah_number:03}.mp3"
         )
-
         audio_url = f"{base_url}/media/{slice_key}"
 
         # Prefer the exact size stored by the slicer on the timing row itself.

@@ -23,6 +23,7 @@ from apps.content.models import (
 )
 from apps.content.services import asset_verse_text
 from apps.content.tests.publishing import publish
+from apps.content.tests.served_tracks import baker_served_track, served_track
 from apps.content.tests.tagging import tagged
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
@@ -117,7 +118,7 @@ class ContentSamplesTest(BaseTestCase):
         quality = asset.recitation_qualities.get(is_default=True)
 
         # Create a track for surah 1 using ContentFile for the FileField
-        track = RecitationSurahTrack.objects.create(
+        track = served_track(
             asset=asset,
             quality=quality,
             surah_number=1,
@@ -501,8 +502,7 @@ class ContentSamplesTest(BaseTestCase):
         """?surah selects that surah's track (empty timings list when none uploaded)."""
         # Arrange
         recitation_asset = self._create_test_recitation_with_timing()
-        baker.make(
-            RecitationSurahTrack,
+        baker_served_track(
             asset=recitation_asset,
             quality=RecitationQuality.objects.get(asset=recitation_asset, is_default=True),
             surah_number=2,
@@ -599,8 +599,7 @@ class ContentSamplesTest(BaseTestCase):
         self._seed_versioned_asset("translation", "Translation nested", {"2": {"255": "Allah, there is no god but He"}})
         recitation_asset = self._create_test_recitation_with_timing()
         quality = recitation_asset.recitation_qualities.get(is_default=True)
-        baker.make(
-            RecitationSurahTrack,
+        baker_served_track(
             asset=recitation_asset,
             quality=quality,
             surah_number=2,
