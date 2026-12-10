@@ -1,9 +1,16 @@
-"""Version 1.0 for every recitation quality that has tracks (B40).
+"""Everything live becomes published version 1.0, so nothing disappears for apps (B40).
 
-Each one freezes the quality's current timings (as deduplicated snapshots) and points at its
-current audio files. The audio is not copied here (a migration must not do storage I/O): the
-entries stay unfrozen until ``manage.py freeze_recitation_versions`` runs after the deploy,
-and the track-file cleanup freezes any of them before it deletes a live file.
+For every recitation quality that has tracks:
+
+1. version 1.0 freezes its current timings (deduplicated snapshots) and points at its current
+   audio files (no storage I/O: no writer overwrites a track file any more, so the names are
+   stable), and becomes the quality's published version;
+2. the existing rows are marked published (``is_published``): they keep their ids, files and
+   sliced ayah MP3s, so every served id and URL stays the same;
+3. they are copied as the quality's draft (INSERT ... SELECT, no rows through Python) with
+   their ayah, word and sentence timings and timing source. The draft keeps the review state
+   and the waveform peaks (an editor-only file); the published rows drop the peaks, and draft
+   ayah rows have no sliced MP3.
 
 The SQL and the snapshot shape are frozen copies of ``RecitationVersionRepository`` as of this
 migration, so the fingerprints match what the service computes for the live tracks.
@@ -199,19 +206,59 @@ def create_initial_versions(apps, schema_editor):
                     version_id=version.id,
                     surah_number=t[1],
                     audio_name=t[2] or "",
-                    audio_frozen=False,
                     size_bytes=t[3] or 0,
                     duration_ms=t[4] or 0,
                     original_filename=t[5] or "",
-                    source_name=t[2] or "",
-                    source_size=t[3] or 0,
-                    source_uploaded_at=t[6],
                     timings_id=existing.get(fingerprints[t[0]]) if fingerprints[t[0]] else None,
                 )
                 for t in tracks
             ],
             batch_size=500,
         )
+        RecitationQuality.objects.filter(pk=quality.id).update(published_version_id=version.id)
+
+    _copy_published_rows_as_drafts(apps, connection)
+
+
+def _columns(model, skip):
+    return [f.column for f in model._meta.concrete_fields if f.column not in skip]
+
+
+def _copy_published_rows_as_drafts(apps, connection):
+    Track = apps.get_model("content", "RecitationSurahTrack")
+    track_table = Track._meta.db_table
+    if Track.objects.filter(is_published=True).exists():
+        return  # already split into published rows and drafts
+    with connection.cursor() as cursor:
+        cursor.execute(f"UPDATE {track_table} SET is_published = true")  # noqa: S608  # nosec B608 - table name
+        cols = _columns(Track, {"id", "is_published"})
+        col_sql = ", ".join(f'"{c}"' for c in cols)
+        cursor.execute(
+            f"INSERT INTO {track_table} ({col_sql}, is_published) "  # noqa: S608  # nosec B608 - model columns
+            f"SELECT {col_sql}, false FROM {track_table} WHERE is_published"
+        )
+        # Draft and published row of one surah, joined by (quality, surah).
+        pair_sql = (
+            f"JOIN {track_table} p ON t.track_id = p.id AND p.is_published "
+            f"JOIN {track_table} d ON d.quality_id = p.quality_id AND d.surah_number = p.surah_number "
+            "AND NOT d.is_published"
+        )
+        overrides = {
+            "RecitationAyahTiming": {"audio_file": "NULL", "size_bytes": "0"},
+            "RecitationWordTiming": {},
+            "RecitationSentenceTiming": {},
+            "RecitationTimingSource": {},
+        }
+        for model_name, override in overrides.items():
+            model = apps.get_model("content", model_name)
+            cols = _columns(model, {"id", "track_id"})
+            col_sql = ", ".join(f'"{c}"' for c in cols)
+            select_sql = ", ".join(override.get(c, f't."{c}"') for c in cols)
+            cursor.execute(
+                f"INSERT INTO {model._meta.db_table} ({col_sql}, track_id) "  # noqa: S608  # nosec B608 - model columns
+                f"SELECT {select_sql}, d.id FROM {model._meta.db_table} t {pair_sql}"
+            )
+        cursor.execute(f"UPDATE {track_table} SET waveform_peaks = '' WHERE is_published")  # noqa: S608  # nosec B608
 
 
 class Migration(migrations.Migration):
