@@ -181,7 +181,7 @@ Most recitations have only a default quality. Unless you specifically need an al
 
 ## Versions
 
-Each quality of a recitation has numbered versions (`1.0`, `1.1`, `2.0`, …). A version is a frozen copy of that quality's audio files and ayah timings at the moment the publisher published it. Publishers keep fixing timings and replacing files between versions; `GET /recitations/{id}/` always returns the current state, so pin a version when your app must not change until you decide to update.
+Each quality of a recitation has numbered versions (`1.0`, `1.1`, `2.0`, …). A version is a frozen copy of that quality's audio files and ayah timings. Publishers fix timings and replace files in a draft that apps never see. A version reaches apps only after it is reviewed and published. `GET /recitations/{id}/` returns the published version. Pin a version when your app must not change until you decide to update.
 
 ```bash
 # The versions of the default quality, newest first
@@ -194,12 +194,12 @@ curl "{{API_BASE}}/recitations/7/versions/?quality=with-echo"
 curl "{{API_BASE}}/recitations/7/?version=1.2"
 ```
 
-Each entry of `/versions/` has `name` (the number to pass as `?version=`), `label`, `summary` (what changed, in the request language), `tracks_count` and `created_at`. With `?version=` the response has the same shape as without it, and its `audio_url`s point at files that stay the same for that version.
+`/versions/` lists the versions that were published. Each entry has `name` (the number to pass as `?version=`), `label`, `summary` (what changed, in the request language), `tracks_count` and `created_at`. With `?version=` the response has the same shape as without it, and its `audio_url`s point at files that stay the same for that version.
 
 | Behaviour | Result |
 |---|---|
-| `version` omitted | The current tracks and timings, as before versions existed. |
-| `version` matches a version of the quality | That version's tracks and ayah timings. |
+| `version` omitted | The published version's tracks and timings. |
+| `version` matches a published version of the quality | That version's tracks and ayah timings. |
 | `version` matches nothing | `404` with `error_name: "version_not_found"`. |
 
 ## Worked Example: Ayah-Synchronized Player
