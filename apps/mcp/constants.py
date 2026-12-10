@@ -1,0 +1,18 @@
+"""Fixed values for the Fanar admin MCP server (C8). Deployment-specific values live in settings."""
+
+MCP_SCOPE_READ = "mcp:read"
+MCP_SCOPE_WRITE = "mcp:write"
+
+MCP_ACCESS_TOKEN_SECONDS = 3600
+
+MCP_RATE_PER_MIN = 120
+MCP_WRITE_RATE_PER_MIN = 20
+
+MCP_PAGE_SIZE_DEFAULT = 20
+MCP_PAGE_SIZE_MAX = 50
+MCP_TEXT_MAX_CHARS = 2000
+
+SUPPORTED_PROTOCOL_VERSIONS = ("2026-07-28", "2025-11-25", "2025-06-18")
+
+# WSGI environ key the in-process dispatcher uses to pass the user; HTTP headers only reach environ as HTTP_*.
+INPROCESS_USER_ENVIRON_KEY = "fanar.mcp.user"

@@ -177,7 +177,7 @@ sequenceDiagram
     alt Valid Credentials
         OAuth->>OAuth: Generate access_token
         OAuth->>API: Return access_token
-        API->>App: {<br/>  "access_token": "abc123...",<br/>  "token_type": "Bearer",<br/>  "expires_in": 3600<br/>}
+        API->>App: {<br/>  "access_token": "abc123...",<br/>  "token_type": "Bearer",<br/>  "expires_in": 86400<br/>}
     else Invalid Credentials
         OAuth->>API: Authentication failed
         API->>App: 401 Unauthorized
@@ -200,8 +200,8 @@ curl -X POST https://api.itqan.com/o/token/ \
 {
   "access_token": "AbCdEf123456...",
   "token_type": "Bearer",
-  "expires_in": 3600,
-  "scope": "read write"
+  "expires_in": 86400,
+  "scope": "read"
 }
 ```
 
@@ -351,9 +351,20 @@ We reserve the right to:
 
 ---
 
-## OAuth2 Scopes (Future)
+## OAuth2 Scopes
 
-Currently, all authenticated applications have full read/write access. Future versions will support granular scopes:
+| Scope | Description |
+|-------|-------------|
+| `read` | Default scope: a token requested without `scope` gets only this |
+| `write` | Writing scope |
+| `mcp:read` | Read a publisher's content through the Fanar MCP server (Claude) |
+| `mcp:write` | Change a publisher's content through the Fanar MCP server |
+
+The public API does not check `read`/`write` today, so every developer token has the same access. The MCP scopes are only granted through the MCP consent flow (see [OAuth for MCP clients](#oauth-for-mcp-clients)).
+
+### Granular scopes (future)
+
+Future versions will support granular scopes:
 
 | Scope | Description |
 |-------|-------------|
@@ -361,6 +372,20 @@ Currently, all authenticated applications have full read/write access. Future ve
 | `read:resources` | Read resource metadata |
 | `write:assets` | Upload and modify assets |
 | `admin` | Full administrative access |
+
+---
+
+## OAuth for MCP clients
+
+The admin MCP server (C8) lets Claude (claude.ai, Claude Desktop and mobile, Claude Code) act for a publisher admin. These clients use the authorization-code flow on the same django-oauth-toolkit server at `/o/`. The settings below apply to every OAuth client, not only MCP ones:
+
+- **PKCE is required and must use `S256`.** A request without `code_challenge`, or with `code_challenge_method=plain`, is redirected back with `error=invalid_request`.
+- **`iss` in the authorization response** (RFC 9207): the redirect carries `iss=<api host>/o` next to `code` and `state`.
+- **Refresh tokens rotate**, and replaying a used one revokes the whole token family (`invalid_grant`).
+- **No open client registration.** Dynamic Client Registration is off. A client may instead use the URL of its Client ID Metadata Document (CIMD) as its `client_id`, but only from a host in `CIMD_ALLOWED_HOSTS` (default `claude.ai`, which serves the documents for both claude.ai and Claude Code). Django-oauth-toolkit fetches the document and stores it as a public `Application`. Any other `client_id` URL gets `invalid_request` ("Invalid client_id parameter value") and no `Application` is created. Fanar narrows a document's `grant_types` to `authorization_code` and `refresh_token`, because claude.ai's document also lists `jwt-bearer`, which Fanar never issues.
+- **MCP tokens last 1 hour.** A token whose RFC 8707 `resource` is `MCP_RESOURCE_URI` (sent on the token request, or inherited from the authorization grant or the refresh token) expires after 3600 seconds. All other tokens keep 24 hours.
+
+The protected-resource metadata (RFC 9728) names `MCP_RESOURCE_URI` as the resource and `<api host>/o` as its authorization server. Locally, CIMD fetches with the python.org Python on macOS fail with `CERTIFICATE_VERIFY_FAILED` unless `SSL_CERT_FILE=$(python -m certifi)` is set; never turn TLS verification off.
 
 ---
 
@@ -457,7 +482,7 @@ acceptable specifically because the key does not grant privileged access.
 
 ### Access Token Expiration
 
-- **Lifetime**: 3600 seconds (1 hour)
+- **Lifetime**: 86400 seconds (24 hours). MCP tokens are the exception: 3600 seconds (see below).
 - **Refresh**: Request a new token when expired
 - **No Refresh Tokens**: Client credentials flow doesn't use refresh tokens
 

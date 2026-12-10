@@ -1,0 +1,462 @@
+"""OAuth hardening for MCP clients: PKCE S256, `iss`, CIMD allowlist and 1 h MCP tokens (spec S3, S6, S7)."""
+
+import base64
+import hashlib
+import secrets
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+
+from django.conf import settings
+from django.core.cache import cache
+from django.http import HttpResponse
+from oauth2_provider.cimd import SafeMetadataFetcher
+from oauth2_provider.models import AccessToken, Application
+from oauth2_provider.settings import oauth2_settings
+
+from apps.core.tests.base import BaseTestCase
+from apps.mcp.cimd import IssuedGrantsMetadataFetcher
+from apps.mcp.constants import MCP_ACCESS_TOKEN_SECONDS, MCP_SCOPE_READ, MCP_SCOPE_WRITE
+from apps.mcp.oauth import is_mcp_resource
+from apps.users.models import User
+
+_REDIRECT_URI = "https://client.example/callback"
+_CLAUDE_AI_CIMD_URL = "https://claude.ai/oauth/mcp-oauth-client-metadata"
+_CLAUDE_AI_REDIRECT_URI = "https://claude.ai/api/mcp/auth_callback"
+_ONE_DAY_SECONDS = 86400
+
+
+def _pkce_pair() -> tuple[str, str]:
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    return verifier, challenge
+
+
+def _basic_auth(client_id: str, client_secret: str) -> dict[str, str]:
+    encoded = base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
+    return {"HTTP_AUTHORIZATION": f"Basic {encoded}"}
+
+
+def _query(response: HttpResponse) -> dict[str, list[str]]:
+    return parse_qs(urlsplit(response["Location"]).query)
+
+
+def _claude_ai_document(client_id: str = _CLAUDE_AI_CIMD_URL, **overrides: object) -> dict:
+    # claude.ai's real CIMD document as fetched in the spike (spec §6).
+    return {
+        "client_id": client_id,
+        "client_name": "Claude",
+        "redirect_uris": [_CLAUDE_AI_REDIRECT_URI],
+        "grant_types": [
+            "authorization_code",
+            "refresh_token",
+            "urn:ietf:params:oauth:grant-type:jwt-bearer",
+        ],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": "none",
+        **overrides,
+    }
+
+
+class McpOAuthSettingsTests(BaseTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        # DOT keeps a CIMD failure backoff in the cache; never let one test's failure leak into the next.
+        cache.clear()
+        self.user = User.objects.create_user(email="mcp-oauth@example.com", password="pass123", name="MCP User")
+        self.public_app = Application.objects.create(
+            name="Public PKCE client",
+            client_id="mcp-test-public-client",
+            client_type=Application.CLIENT_PUBLIC,
+            authorization_grant_type=Application.GRANT_AUTHORIZATION_CODE,
+            redirect_uris=_REDIRECT_URI,
+            skip_authorization=True,
+        )
+
+    # --- helpers ---
+
+    def _authorize(self, **params: str) -> HttpResponse:
+        query = {
+            "client_id": self.public_app.client_id,
+            "response_type": "code",
+            "redirect_uri": _REDIRECT_URI,
+            "scope": MCP_SCOPE_READ,
+            "state": "xyz",
+            **params,
+        }
+        return self.client.get("/o/authorize/", query)
+
+    def _authorization_code(self, challenge: str, **params: str) -> str:
+        response = self._authorize(code_challenge=challenge, code_challenge_method="S256", **params)
+        self.assertEqual(302, response.status_code, response.content)
+        return _query(response)["code"][0]
+
+    def _exchange_code(self, code: str, verifier: str, **params: str) -> HttpResponse:
+        data = {
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": _REDIRECT_URI,
+            "client_id": self.public_app.client_id,
+            "code_verifier": verifier,
+            **params,
+        }
+        return self.client.post("/o/token/", data)
+
+    # --- token lifetime (S7) ---
+
+    def test_mcp_token_expires_in_one_hour(self):
+        # Arrange
+        self.client.force_login(self.user)
+        verifier, challenge = _pkce_pair()
+        code = self._authorization_code(challenge, resource=settings.MCP_RESOURCE_URI)
+
+        # Act
+        response = self._exchange_code(code, verifier, resource=settings.MCP_RESOURCE_URI)
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(MCP_ACCESS_TOKEN_SECONDS, response.json()["expires_in"])
+        token = AccessToken.objects.get(application=self.public_app)
+        self.assertEqual([settings.MCP_RESOURCE_URI], token.resource)
+        remaining = (token.expires - token.created).total_seconds()
+        self.assertAlmostEqual(MCP_ACCESS_TOKEN_SECONDS, remaining, delta=5)
+
+    def test_mcp_token_without_resource_on_token_request_also_one_hour(self):
+        # Arrange: resource only on the authorize request; DOT copies it from the grant onto the token.
+        self.client.force_login(self.user)
+        verifier, challenge = _pkce_pair()
+        code = self._authorization_code(challenge, resource=settings.MCP_RESOURCE_URI)
+
+        # Act
+        response = self._exchange_code(code, verifier)
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(MCP_ACCESS_TOKEN_SECONDS, response.json()["expires_in"])
+        token = AccessToken.objects.get(application=self.public_app)
+        self.assertEqual([settings.MCP_RESOURCE_URI], token.resource)
+
+    def test_refreshed_mcp_token_also_one_hour(self):
+        # Arrange
+        self.client.force_login(self.user)
+        verifier, challenge = _pkce_pair()
+        code = self._authorization_code(challenge, resource=settings.MCP_RESOURCE_URI)
+        first = self._exchange_code(code, verifier, resource=settings.MCP_RESOURCE_URI).json()
+        self.client.logout()
+
+        # Act: refresh without repeating `resource`
+        response = self.client.post(
+            "/o/token/",
+            {
+                "grant_type": "refresh_token",
+                "refresh_token": first["refresh_token"],
+                "client_id": self.public_app.client_id,
+            },
+        )
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        body = response.json()
+        self.assertEqual(MCP_ACCESS_TOKEN_SECONDS, body["expires_in"])
+        self.assertNotEqual(first["refresh_token"], body["refresh_token"])  # rotated
+        token = AccessToken.objects.get(application=self.public_app)
+        self.assertEqual([settings.MCP_RESOURCE_URI], token.resource)
+
+    def test_reused_refresh_token_rejected(self):
+        # Arrange
+        self.client.force_login(self.user)
+        verifier, challenge = _pkce_pair()
+        code = self._authorization_code(challenge, resource=settings.MCP_RESOURCE_URI)
+        first = self._exchange_code(code, verifier).json()
+        refresh = {
+            "grant_type": "refresh_token",
+            "refresh_token": first["refresh_token"],
+            "client_id": self.public_app.client_id,
+        }
+        self.assertEqual(200, self.client.post("/o/token/", refresh).status_code)
+
+        # Act: replay the already-rotated refresh token
+        response = self.client.post("/o/token/", refresh)
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("invalid_grant", response.json()["error"])
+        self.assertFalse(AccessToken.objects.filter(application=self.public_app).exists())  # family revoked
+
+    def test_non_mcp_authorization_code_token_keeps_24h(self):
+        # Arrange
+        self.client.force_login(self.user)
+        verifier, challenge = _pkce_pair()
+        code = self._authorization_code(challenge, scope="read")
+
+        # Act
+        response = self._exchange_code(code, verifier)
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(_ONE_DAY_SECONDS, response.json()["expires_in"])
+
+    def test_other_tokens_keep_24h(self):
+        # Arrange
+        app = Application.objects.create(
+            user=self.user,
+            name="Developer app",
+            client_id="mcp-test-developer-app",
+            client_secret="developer-secret",
+            client_type=Application.CLIENT_CONFIDENTIAL,
+            authorization_grant_type=Application.GRANT_CLIENT_CREDENTIALS,
+        )
+
+        # Act
+        response = self.client.post(
+            "/o/token/",
+            {"grant_type": "client_credentials"},
+            **_basic_auth(app.client_id, "developer-secret"),
+        )
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(_ONE_DAY_SECONDS, response.json()["expires_in"])
+
+    def test_existing_client_credentials_flow_unchanged(self):
+        # Arrange
+        app = Application.objects.create(
+            user=self.user,
+            name="Developer app",
+            client_id="mcp-test-developer-app",
+            client_secret="developer-secret",
+            client_type=Application.CLIENT_CONFIDENTIAL,
+            authorization_grant_type=Application.GRANT_CLIENT_CREDENTIALS,
+        )
+
+        # Act
+        response = self.client.post(
+            "/o/token/",
+            {"grant_type": "client_credentials"},
+            **_basic_auth(app.client_id, "developer-secret"),
+        )
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        body = response.json()
+        self.assertEqual("Bearer", body["token_type"])
+        self.assertNotIn("refresh_token", body)
+        # Default scope is "read": a developer token never picks up the MCP scopes.
+        self.assertEqual("read", body["scope"])
+        token = AccessToken.objects.get(application=app)
+        self.assertIsNone(token.user)
+        self.assertEqual([], token.resource)
+        self.assertFalse(is_mcp_resource(token.resource))
+
+    # --- PKCE and iss (S6) ---
+
+    def test_pkce_plain_rejected(self):
+        # Arrange
+        self.client.force_login(self.user)
+        verifier, _ = _pkce_pair()
+
+        # Act
+        response = self._authorize(code_challenge=verifier, code_challenge_method="plain")
+
+        # Assert
+        self.assertEqual(302, response.status_code, response.content)
+        self.assertTrue(response["Location"].startswith(_REDIRECT_URI))
+        query = _query(response)
+        self.assertEqual(["invalid_request"], query["error"])
+        self.assertNotIn("code", query)
+
+    def test_pkce_missing_rejected(self):
+        # Arrange
+        self.client.force_login(self.user)
+
+        # Act
+        response = self._authorize()
+
+        # Assert
+        self.assertEqual(302, response.status_code, response.content)
+        query = _query(response)
+        self.assertEqual(["invalid_request"], query["error"])
+        self.assertNotIn("code", query)
+
+    def test_authorize_response_has_iss(self):
+        # Arrange
+        self.client.force_login(self.user)
+        _, challenge = _pkce_pair()
+
+        # Act
+        response = self._authorize(code_challenge=challenge, code_challenge_method="S256")
+
+        # Assert
+        self.assertEqual(302, response.status_code, response.content)
+        query = _query(response)
+        self.assertIn("code", query)
+        self.assertEqual(["http://testserver/o"], query["iss"])
+
+    # --- client registration (S3) ---
+
+    def test_dcr_disabled_and_cimd_allowlisted(self):
+        # Arrange / Act
+        dcr_enabled = oauth2_settings.DCR_ENABLED
+        allowed_hosts = oauth2_settings.CIMD_ALLOWED_HOSTS
+
+        # Assert
+        self.assertFalse(dcr_enabled)
+        self.assertTrue(oauth2_settings.CIMD_ENABLED)
+        self.assertEqual(["claude.ai"], allowed_hosts)
+        self.assertIn(MCP_SCOPE_READ, oauth2_settings.SCOPES)
+        self.assertIn(MCP_SCOPE_WRITE, oauth2_settings.SCOPES)
+        self.assertEqual(["http://localhost:8000/o"], oauth2_settings.OAUTH2_PROTECTED_RESOURCE_AUTHORIZATION_SERVERS)
+        self.assertEqual(settings.MCP_RESOURCE_URI, oauth2_settings.OAUTH2_PROTECTED_RESOURCE_IDENTIFIER)
+
+    def test_cimd_host_not_allowlisted_rejected(self):
+        # Arrange
+        self.client.force_login(self.user)
+        client_id = "https://evil.example/client.json"
+        _, challenge = _pkce_pair()
+
+        # Act
+        with patch.object(SafeMetadataFetcher, SafeMetadataFetcher.fetch.__name__) as fetch:
+            response = self._authorize(
+                client_id=client_id,
+                redirect_uri="https://evil.example/callback",
+                code_challenge=challenge,
+                code_challenge_method="S256",
+            )
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        # oauthlib reports an unknown client as invalid_request "Invalid client_id parameter value".
+        self.assertEqual("invalid_request", response.context["error"].error)
+        self.assertIn("client_id", response.context["error"].description)
+        fetch.assert_not_called()
+        self.assertFalse(Application.objects.filter(client_id=client_id).exists())
+
+    def test_claude_ai_cimd_document_accepted(self):
+        # Arrange
+        self.client.force_login(self.user)
+        verifier, challenge = _pkce_pair()
+        params = {
+            "client_id": _CLAUDE_AI_CIMD_URL,
+            "redirect_uri": _CLAUDE_AI_REDIRECT_URI,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "resource": settings.MCP_RESOURCE_URI,
+        }
+
+        # Act
+        with patch.object(
+            SafeMetadataFetcher, SafeMetadataFetcher.fetch.__name__, return_value=(_claude_ai_document(), 3600)
+        ):
+            consent_page = self._authorize(**params)
+            approval = self.client.post(
+                "/o/authorize/",
+                {**params, "response_type": "code", "scope": MCP_SCOPE_READ, "state": "xyz", "allow": True},
+            )
+
+        # Assert
+        self.assertEqual(200, consent_page.status_code, consent_page.content)
+        app = Application.objects.get(client_id=_CLAUDE_AI_CIMD_URL)
+        self.assertEqual(Application.GRANT_AUTHORIZATION_CODE, app.authorization_grant_type)
+        self.assertEqual(Application.CLIENT_PUBLIC, app.client_type)
+        self.assertEqual(_CLAUDE_AI_REDIRECT_URI, app.redirect_uris)
+        self.assertEqual(302, approval.status_code, approval.content)
+        self.assertTrue(approval["Location"].startswith(_CLAUDE_AI_REDIRECT_URI))
+        query = _query(approval)
+        self.assertIn("code", query)
+        self.assertEqual(["http://testserver/o"], query["iss"])
+
+    def test_cimd_document_without_authorization_code_rejected(self):
+        # Arrange
+        self.client.force_login(self.user)
+        client_id = "https://claude.ai/oauth/implicit-client-metadata"
+        document = _claude_ai_document(
+            client_id=client_id, grant_types=["implicit", "urn:ietf:params:oauth:grant-type:jwt-bearer"]
+        )
+        _, challenge = _pkce_pair()
+
+        # Act
+        with patch.object(SafeMetadataFetcher, SafeMetadataFetcher.fetch.__name__, return_value=(document, 3600)):
+            response = self._authorize(
+                client_id=client_id,
+                redirect_uri=_CLAUDE_AI_REDIRECT_URI,
+                code_challenge=challenge,
+                code_challenge_method="S256",
+            )
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        # oauthlib reports an unknown client as invalid_request "Invalid client_id parameter value".
+        self.assertEqual("invalid_request", response.context["error"].error)
+        self.assertIn("client_id", response.context["error"].description)
+        self.assertFalse(Application.objects.filter(client_id=client_id).exists())
+
+
+class IssuedGrantsMetadataFetcherTests(BaseTestCase):
+    def test_fetch_where_authorization_code_listed_should_keep_only_issued_grants(self):
+        # Arrange
+        document = _claude_ai_document()
+
+        # Act
+        with patch.object(SafeMetadataFetcher, SafeMetadataFetcher.fetch.__name__, return_value=(document, 600)):
+            metadata, max_age = IssuedGrantsMetadataFetcher().fetch(_CLAUDE_AI_CIMD_URL)
+
+        # Assert
+        self.assertEqual(["authorization_code", "refresh_token"], metadata["grant_types"])
+        self.assertEqual(600, max_age)
+        self.assertEqual(_CLAUDE_AI_REDIRECT_URI, metadata["redirect_uris"][0])
+        # The fetched document itself is not mutated.
+        self.assertIn("urn:ietf:params:oauth:grant-type:jwt-bearer", document["grant_types"])
+
+    def test_fetch_where_authorization_code_missing_should_return_document_unchanged(self):
+        # Arrange
+        document = _claude_ai_document(grant_types=["implicit", "urn:ietf:params:oauth:grant-type:jwt-bearer"])
+
+        # Act
+        with patch.object(SafeMetadataFetcher, SafeMetadataFetcher.fetch.__name__, return_value=(document, 600)):
+            metadata, _ = IssuedGrantsMetadataFetcher().fetch(_CLAUDE_AI_CIMD_URL)
+
+        # Assert
+        self.assertEqual(["implicit", "urn:ietf:params:oauth:grant-type:jwt-bearer"], metadata["grant_types"])
+
+    def test_fetch_where_grant_types_absent_should_return_document_unchanged(self):
+        # Arrange
+        document = _claude_ai_document()
+        del document["grant_types"]
+
+        # Act
+        with patch.object(SafeMetadataFetcher, SafeMetadataFetcher.fetch.__name__, return_value=(document, 600)):
+            metadata, _ = IssuedGrantsMetadataFetcher().fetch(_CLAUDE_AI_CIMD_URL)
+
+        # Assert
+        self.assertNotIn("grant_types", metadata)
+
+
+class IsMcpResourceTests(BaseTestCase):
+    def test_is_mcp_resource_where_list_contains_mcp_uri_should_return_true(self):
+        # Arrange
+        resource = ["https://other.example/api", settings.MCP_RESOURCE_URI]
+
+        # Act
+        result = is_mcp_resource(resource)
+
+        # Assert
+        self.assertTrue(result)
+
+    def test_is_mcp_resource_where_string_with_trailing_slash_should_return_true(self):
+        # Arrange
+        resource = settings.MCP_RESOURCE_URI + "/"
+
+        # Act
+        result = is_mcp_resource(resource)
+
+        # Assert
+        self.assertTrue(result)
+
+    def test_is_mcp_resource_where_empty_or_other_should_return_false(self):
+        # Arrange
+        cases = [None, "", [], ["https://other.example/mcp"], [settings.MCP_RESOURCE_URI + "-other"]]
+
+        # Act
+        results = [is_mcp_resource(case) for case in cases]
+
+        # Assert
+        self.assertEqual([False] * len(cases), results)
