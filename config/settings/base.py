@@ -1,10 +1,13 @@
 from pathlib import Path
 import sys
 from typing import Any
+from urllib.parse import urlsplit
 
-from decouple import config
+from decouple import Csv, config
 
 from apps.core.permissions import PermissionChoice
+from apps.mcp.constants import MCP_SCOPE_READ, MCP_SCOPE_WRITE
+from apps.mcp.oauth import token_expires_in
 from config.helpers.env import renamed_bool
 from config.helpers.sentry import enable_sentry
 
@@ -72,6 +75,7 @@ LOCAL_APPS = [
     "apps.quran",
     "apps.package_manager",
     "apps.dependabot",
+    "apps.mcp",
 ]
 
 
@@ -457,10 +461,53 @@ SOCIALACCOUNT_PROVIDERS = {
     },
 }
 
+# ========================
+# Fanar admin MCP server (C8)
+# ========================
+MCP_ENABLED = config("MCP_ENABLED", cast=bool, default=False)
+# RFC 8707 resource identifier of the MCP endpoint, exactly as clients send it (no trailing slash).
+MCP_RESOURCE_URI = config("MCP_RESOURCE_URI", default="http://localhost:8000/mcp")
+# Browser origins allowed to call /mcp/. Claude's servers send no Origin header, so empty is the default.
+MCP_ALLOWED_ORIGINS = config("MCP_ALLOWED_ORIGINS", cast=Csv(), default="")
+MCP_CONSENT_URL = config("MCP_CONSENT_URL", default=f"{FRONTEND_BASE_URL}/oauth/authorize")
+# Hosts whose Client ID Metadata Document URLs may register as OAuth clients (ALLOWED_HOSTS syntax).
+# claude.ai serves the documents for both claude.ai and Claude Code.
+CIMD_ALLOWED_HOSTS = config("CIMD_ALLOWED_HOSTS", cast=Csv(), default="claude.ai")
+_MCP_RESOURCE = urlsplit(MCP_RESOURCE_URI)
+# The OAuth server lives on the same API host as /mcp, mounted at /o.
+_MCP_AUTHORIZATION_SERVER = f"{_MCP_RESOURCE.scheme}://{_MCP_RESOURCE.netloc}/o"
+
 # Django Oauth2 Toolkit: OAuth2 Provider Configuration
 OAUTH2_PROVIDER: dict[str, Any] = {
-    "ACCESS_TOKEN_EXPIRE_SECONDS": 86400,  # 24 hours
+    # oauthlib calls this per token: 1 h for MCP tokens (resource = MCP_RESOURCE_URI), 24 h otherwise.
+    "ACCESS_TOKEN_EXPIRE_SECONDS": token_expires_in,
     "OIDC_ENABLED": True,
+    "SCOPES": {
+        "read": "Reading scope",
+        "write": "Writing scope",
+        MCP_SCOPE_READ: "Read your publisher's content through Claude (Fanar MCP)",
+        MCP_SCOPE_WRITE: "Change your publisher's content through Claude (Fanar MCP)",
+    },
+    # Tokens requested without a scope get "read" only, never the MCP scopes.
+    "DEFAULT_SCOPES": ["read"],
+    # RFC 9700: PKCE with S256 only, and `iss` in the authorization response (RFC 9207).
+    "PKCE_REQUIRED": True,
+    "COMPLIANT_BCP_RFC9700_PKCE_METHOD": True,
+    "COMPLIANT_BCP_RFC9700_AUTHZ_RESPONSE_ISS": True,
+    # Refresh tokens rotate; replaying a used one revokes its whole family.
+    "ROTATE_REFRESH_TOKEN": True,
+    "REFRESH_TOKEN_REUSE_PROTECTION": True,
+    # No open client registration. Claude clients register through their Client ID Metadata
+    # Document, from allowlisted hosts only; other clients are created by staff.
+    "DCR_ENABLED": False,
+    "CIMD_ENABLED": True,
+    "CIMD_REGISTRATION_PERMISSION_CLASSES": ("oauth2_provider.cimd.HostAllowlistCIMDPermission",),
+    "CIMD_ALLOWED_HOSTS": CIMD_ALLOWED_HOSTS,
+    "CIMD_METADATA_FETCHER": "apps.mcp.cimd.IssuedGrantsMetadataFetcher",
+    # RFC 9728 protected-resource metadata for /mcp.
+    "OAUTH2_PROTECTED_RESOURCE_IDENTIFIER": MCP_RESOURCE_URI,
+    "OAUTH2_PROTECTED_RESOURCE_AUTHORIZATION_SERVERS": [_MCP_AUTHORIZATION_SERVER],
+    "OAUTH2_PROTECTED_RESOURCE_NAME": "Fanar",
 }
 OAUTH2_PROVIDER["OIDC_RSA_PRIVATE_KEY"] = HEADLESS_JWT_PRIVATE_KEY
 
