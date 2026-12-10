@@ -943,16 +943,20 @@ msgstr "لم يُعثر على الإصدار {name} في هذه الجودة."
 msgid "Nothing changed since the latest version of this quality."
 msgstr "لم يتغير شيء منذ آخر إصدار لهذه الجودة."
 
+msgid "This change was not found."
+msgstr "لم يُعثر على هذا التغيير."
+
+msgid "Write a comment to explain what needs fixing."
+msgstr "اكتب تعليقًا يوضح ما يحتاج إلى إصلاح."
+
+msgid "This version was already published; its review can't change."
+msgstr "نُشر هذا الإصدار من قبل، فلا يمكن تغيير مراجعته."
+
+msgid "A version that was published can't be deleted."
+msgstr "لا يمكن حذف إصدار سبق نشره."
+
 msgid "Only the newest version of a quality can be deleted."
 msgstr "لا يمكن حذف إلا أحدث إصدار للجودة."
-
-#, python-brace-format
-msgid "The audio of Surah {surah} in this version is no longer stored, so it can't be restored."
-msgstr "لم يعد صوت سورة {surah} في هذا الإصدار محفوظًا، فلا يمكن استعادته."
-
-#, python-brace-format
-msgid "Restored from version {name}"
-msgstr "استُعيد من الإصدار {name}"
 
 #, python-brace-format
 msgid "Changes saved before restoring version {name}"
@@ -2152,6 +2156,8 @@ msgstr[2] "مدخلان"
 msgstr[3] "مدخلات"
 msgstr[4] "مدخلاً"
 msgstr[5] "مدخل"
+
+
 
 #~ msgid "API key has expired."
 #~ msgstr "انتهت صلاحية مفتاح API."
