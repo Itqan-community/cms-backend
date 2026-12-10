@@ -4,10 +4,15 @@
 models or settings at import time.
 """
 
+from typing import TYPE_CHECKING
+
 from django.conf import settings
 from oauthlib.common import Request
 
-from apps.mcp.constants import MCP_ACCESS_TOKEN_SECONDS
+from apps.mcp.constants import MCP_ACCESS_TOKEN_SECONDS, MCP_SCOPE_PREFIX
+
+if TYPE_CHECKING:
+    from django.http import QueryDict
 
 # Lifetime of every non-MCP access token (developer apps, OIDC).
 DEFAULT_ACCESS_TOKEN_SECONDS = 86400
@@ -30,6 +35,19 @@ def is_mcp_resource(resource: list[str] | str | None) -> bool:
     validator = oauth2_settings.RESOURCE_SERVER_TOKEN_RESOURCE_VALIDATOR
     # allows_audience() accepts any restricted token when no validator is configured; fail closed the same way.
     return validator is None or bool(validator(settings.MCP_RESOURCE_URI, values))
+
+
+def is_mcp_authorization_request(params: "QueryDict") -> bool:
+    """True when an authorize request asks for an MCP scope or for the MCP resource (spec S2).
+
+    Such a request must go through Fanar's consent step, never DOT's approval page. ``resource`` values are
+    split on whitespace because DOT's approval form posts several resources as one space-separated field.
+    """
+    scopes = " ".join(params.getlist("scope")).split()
+    if any(scope.startswith(MCP_SCOPE_PREFIX) for scope in scopes):
+        return True
+    resources = " ".join(params.getlist("resource")).split()
+    return is_mcp_resource(resources)
 
 
 def token_expires_in(request: Request) -> int:

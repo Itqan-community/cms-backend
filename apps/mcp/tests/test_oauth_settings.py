@@ -1,10 +1,8 @@
 """OAuth hardening for MCP clients: PKCE S256, `iss`, CIMD allowlist and 1 h MCP tokens (spec S3, S6, S7)."""
 
 import base64
-import hashlib
-import secrets
 from unittest.mock import patch
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from django.conf import settings
 from django.core.cache import cache
@@ -18,18 +16,20 @@ from apps.core.tests.base import BaseTestCase
 from apps.mcp.cimd import IssuedGrantsMetadataFetcher
 from apps.mcp.constants import MCP_ACCESS_TOKEN_SECONDS, MCP_SCOPE_READ, MCP_SCOPE_WRITE
 from apps.mcp.oauth import is_mcp_resource
+from apps.mcp.services.consent import decide_authorization
+from apps.mcp.tests.oauth_helpers import (
+    CLAUDE_AI_CIMD_URL as _CLAUDE_AI_CIMD_URL,
+    CLAUDE_AI_REDIRECT_URI as _CLAUDE_AI_REDIRECT_URI,
+    claude_ai_document as _claude_ai_document,
+    pkce_pair as _pkce_pair,
+    url_query,
+)
+from apps.publishers.models import Publisher, PublisherMember
+from apps.publishers.tests.group_helpers import member_group
 from apps.users.models import User
 
 _REDIRECT_URI = "https://client.example/callback"
-_CLAUDE_AI_CIMD_URL = "https://claude.ai/oauth/mcp-oauth-client-metadata"
-_CLAUDE_AI_REDIRECT_URI = "https://claude.ai/api/mcp/auth_callback"
 _ONE_DAY_SECONDS = 86400
-
-
-def _pkce_pair() -> tuple[str, str]:
-    verifier = secrets.token_urlsafe(48)
-    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-    return verifier, challenge
 
 
 def _basic_auth(client_id: str, client_secret: str) -> dict[str, str]:
@@ -38,24 +38,7 @@ def _basic_auth(client_id: str, client_secret: str) -> dict[str, str]:
 
 
 def _query(response: HttpResponse) -> dict[str, list[str]]:
-    return parse_qs(urlsplit(response["Location"]).query)
-
-
-def _claude_ai_document(client_id: str = _CLAUDE_AI_CIMD_URL, **overrides: object) -> dict:
-    # claude.ai's real CIMD document as fetched in the spike (spec §6).
-    return {
-        "client_id": client_id,
-        "client_name": "Claude",
-        "redirect_uris": [_CLAUDE_AI_REDIRECT_URI],
-        "grant_types": [
-            "authorization_code",
-            "refresh_token",
-            "urn:ietf:params:oauth:grant-type:jwt-bearer",
-        ],
-        "response_types": ["code"],
-        "token_endpoint_auth_method": "none",
-        **overrides,
-    }
+    return url_query(response["Location"])
 
 
 def _issuer() -> str:
@@ -78,15 +61,20 @@ class McpOAuthSettingsTests(BaseTestCase):
             redirect_uris=_REDIRECT_URI,
             skip_authorization=True,
         )
+        self.publisher = Publisher.objects.create(name="OAuth Publisher")
+        PublisherMember.objects.create(
+            user=self.user, publisher=self.publisher, group=member_group(), status=PublisherMember.StatusChoice.ACTIVE
+        )
 
     # --- helpers ---
 
     def _authorize(self, **params: str) -> HttpResponse:
+        # A developer (non-MCP) request: DOT's own authorize view handles it.
         query = {
             "client_id": self.public_app.client_id,
             "response_type": "code",
             "redirect_uri": _REDIRECT_URI,
-            "scope": MCP_SCOPE_READ,
+            "scope": "read",
             "state": "xyz",
             **params,
         }
@@ -96,6 +84,23 @@ class McpOAuthSettingsTests(BaseTestCase):
         response = self._authorize(code_challenge=challenge, code_challenge_method="S256", **params)
         self.assertEqual(302, response.status_code, response.content)
         return _query(response)["code"][0]
+
+    def _mcp_authorization_code(self, challenge: str) -> str:
+        # MCP codes only come from Fanar's consent step (apps.mcp.services.consent).
+        query = urlencode(
+            {
+                "client_id": self.public_app.client_id,
+                "response_type": "code",
+                "redirect_uri": _REDIRECT_URI,
+                "scope": MCP_SCOPE_READ,
+                "state": "xyz",
+                "code_challenge": challenge,
+                "code_challenge_method": "S256",
+                "resource": settings.MCP_RESOURCE_URI,
+            }
+        )
+        redirect_to = decide_authorization(self.user, query, self.publisher.id, [MCP_SCOPE_READ], allow=True)
+        return url_query(redirect_to)["code"][0]
 
     def _exchange_code(self, code: str, verifier: str, **params: str) -> HttpResponse:
         data = {
@@ -112,9 +117,8 @@ class McpOAuthSettingsTests(BaseTestCase):
 
     def test_mcp_token_expires_in_one_hour(self):
         # Arrange
-        self.client.force_login(self.user)
         verifier, challenge = _pkce_pair()
-        code = self._authorization_code(challenge, resource=settings.MCP_RESOURCE_URI)
+        code = self._mcp_authorization_code(challenge)
 
         # Act
         response = self._exchange_code(code, verifier, resource=settings.MCP_RESOURCE_URI)
@@ -129,10 +133,12 @@ class McpOAuthSettingsTests(BaseTestCase):
 
     def test_host_root_resource_token_expires_in_one_hour(self):
         # Arrange: DOT matches audiences by URL prefix, so a host-root resource is accepted for /mcp too.
+        # The consent step only issues MCP_RESOURCE_URI codes, but DOT lets a token request narrow an
+        # unrestricted developer code to any resource.
         host_root = settings.MCP_RESOURCE_URI.rsplit("/mcp", 1)[0]
         self.client.force_login(self.user)
         verifier, challenge = _pkce_pair()
-        code = self._authorization_code(challenge, resource=host_root)
+        code = self._authorization_code(challenge)
 
         # Act
         response = self._exchange_code(code, verifier, resource=host_root)
@@ -146,9 +152,8 @@ class McpOAuthSettingsTests(BaseTestCase):
 
     def test_mcp_token_without_resource_on_token_request_also_one_hour(self):
         # Arrange: resource only on the authorize request; DOT copies it from the grant onto the token.
-        self.client.force_login(self.user)
         verifier, challenge = _pkce_pair()
-        code = self._authorization_code(challenge, resource=settings.MCP_RESOURCE_URI)
+        code = self._mcp_authorization_code(challenge)
 
         # Act
         response = self._exchange_code(code, verifier)
@@ -161,9 +166,8 @@ class McpOAuthSettingsTests(BaseTestCase):
 
     def test_refreshed_mcp_token_also_one_hour(self):
         # Arrange
-        self.client.force_login(self.user)
         verifier, challenge = _pkce_pair()
-        code = self._authorization_code(challenge, resource=settings.MCP_RESOURCE_URI)
+        code = self._mcp_authorization_code(challenge)
         first = self._exchange_code(code, verifier, resource=settings.MCP_RESOURCE_URI).json()
         self.client.logout()
 
@@ -187,9 +191,8 @@ class McpOAuthSettingsTests(BaseTestCase):
 
     def test_reused_refresh_token_rejected(self):
         # Arrange
-        self.client.force_login(self.user)
         verifier, challenge = _pkce_pair()
-        code = self._authorization_code(challenge, resource=settings.MCP_RESOURCE_URI)
+        code = self._mcp_authorization_code(challenge)
         first = self._exchange_code(code, verifier).json()
         refresh = {
             "grant_type": "refresh_token",
@@ -379,36 +382,38 @@ class McpOAuthSettingsTests(BaseTestCase):
     def test_claude_ai_cimd_document_accepted(self):
         # Arrange
         self.client.force_login(self.user)
-        verifier, challenge = _pkce_pair()
-        params = {
-            "client_id": _CLAUDE_AI_CIMD_URL,
-            "redirect_uri": _CLAUDE_AI_REDIRECT_URI,
-            "code_challenge": challenge,
-            "code_challenge_method": "S256",
-            "resource": settings.MCP_RESOURCE_URI,
-        }
+        _, challenge = _pkce_pair()
+        query = urlencode(
+            {
+                "client_id": _CLAUDE_AI_CIMD_URL,
+                "response_type": "code",
+                "redirect_uri": _CLAUDE_AI_REDIRECT_URI,
+                "scope": MCP_SCOPE_READ,
+                "state": "xyz",
+                "code_challenge": challenge,
+                "code_challenge_method": "S256",
+                "resource": settings.MCP_RESOURCE_URI,
+            }
+        )
 
-        # Act
+        # Act: DOT's view hands the request to the consent page, which approves it.
         with patch.object(
             SafeMetadataFetcher, SafeMetadataFetcher.fetch.__name__, return_value=(_claude_ai_document(), 3600)
         ):
-            consent_page = self._authorize(**params)
-            approval = self.client.post(
-                "/o/authorize/",
-                {**params, "response_type": "code", "scope": MCP_SCOPE_READ, "state": "xyz", "allow": True},
-            )
+            authorize = self.client.get(f"/o/authorize/?{query}")
+            redirect_to = decide_authorization(self.user, query, self.publisher.id, [MCP_SCOPE_READ], allow=True)
 
         # Assert
-        self.assertEqual(200, consent_page.status_code, consent_page.content)
+        self.assertEqual(302, authorize.status_code, authorize.content)
+        self.assertEqual(f"{settings.MCP_CONSENT_URL}?{query}", authorize["Location"])
         app = Application.objects.get(client_id=_CLAUDE_AI_CIMD_URL)
         self.assertEqual(Application.GRANT_AUTHORIZATION_CODE, app.authorization_grant_type)
         self.assertEqual(Application.CLIENT_PUBLIC, app.client_type)
         self.assertEqual(_CLAUDE_AI_REDIRECT_URI, app.redirect_uris)
-        self.assertEqual(302, approval.status_code, approval.content)
-        self.assertTrue(approval["Location"].startswith(_CLAUDE_AI_REDIRECT_URI))
-        query = _query(approval)
-        self.assertIn("code", query)
-        self.assertEqual([_issuer()], query["iss"])
+        self.assertTrue(redirect_to.startswith(_CLAUDE_AI_REDIRECT_URI))
+        params = url_query(redirect_to)
+        self.assertIn("code", params)
+        self.assertEqual([_issuer()], params["iss"])
 
     def test_cimd_document_without_authorization_code_rejected(self):
         # Arrange
