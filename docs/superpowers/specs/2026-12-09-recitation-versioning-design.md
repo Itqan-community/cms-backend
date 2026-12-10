@@ -29,8 +29,7 @@ recitation's audio and timings only after a version is **approved and published*
 - **Review**: the text-asset review models and permissions. A reviewer with "Review content"
   (`portal_review_content`) approves or comments on each surah change (`AssetVersionChangeReview`,
   `ReviewStateChoice`), or approves them all. The B32 per-ayah timing review stays a separate editor
-  tool on the draft. The setting `RECITATION_VERSION_REQUIRES_REVIEWED_TIMINGS` (default off;
-  question B40-240) refuses "Create version" while any draft ayah timing is not approved.
+  tool on the draft. Submitting a version does not require every ayah to be reviewed (user, 2026-12-10).
 - **Published version**: `RecitationQuality.published_version`. Someone with "Publish content"
   (`portal_publish_content`) publishes a version, as for mushafs, fonts and text assets. Every change
   in it must be approved first (`version_not_approved`). Publishing an older version is a rollback
@@ -97,7 +96,8 @@ Steps, in one transaction with the quality row locked:
      (track row, then ayah, word and sentence timings and the timing source, all bulk-created from the
      snapshot)
    - gone from the version: the published row is deleted
-3. Set `published_version` and `first_published_at`. Versions rolled back past get the
+3. Set `published_version` and `first_published_at`, and email the asset's subscribers about the
+   new version (user, B40-207), as mushafs, fonts and text assets do. Versions rolled back past get the
    `withdrawal_reason`.
 4. On commit:
    - slice the new rows
@@ -154,6 +154,6 @@ Tested on the scratch DBs with existing tracks and timings.
 
 ## Out of scope (follow-ups)
 
-- quran-pm pinning and Dependabot release notes (recitations are not installable yet).
-- New-version emails to subscribers for recitations (question B40-207 stays open).
+- quran-pm / Dependabot pinning is not on the roadmap (user, B40-208). No storage cap or pruning
+  of old audio (user, B40-204).
 - Deduplicating identical re-uploads by sha256 (each upload is one object).

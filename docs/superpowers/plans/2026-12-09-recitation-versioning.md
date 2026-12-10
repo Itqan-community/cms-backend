@@ -37,11 +37,10 @@ Spec: `docs/superpowers/specs/2026-12-09-recitation-versioning-design.md`, revis
 6. **Slices**: content-addressed slice keys; the public ayah endpoint reads the row's
    `audio_file`, not a rebuilt key.
 7. **Version service**:
-   - create version (draft → version, surah changes as `AssetVersionChange`, optional
-     reviewed-timings setting)
+   - create version (draft → version, surah changes as `AssetVersionChange`)
    - review (approve / comment / approve all with `portal_review_content`)
    - publish (`portal_publish_content`, all approved, rollback reason, materialize published rows,
-     on-commit slice, JSON, cache and CDN purge)
+     on-commit slice, JSON, cache and CDN purge, subscriber email)
    - restore to draft; delete rules
 8. **CDN purge helper**: `apps/core/cdn.py` `purge_cdn_urls`, settings `CLOUDFLARE_ZONE_ID` /
    `CLOUDFLARE_CACHE_PURGE_TOKEN` (no-op when unset). Called after the JSON export rebuild.
