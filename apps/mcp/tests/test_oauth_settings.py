@@ -58,6 +58,12 @@ def _claude_ai_document(client_id: str = _CLAUDE_AI_CIMD_URL, **overrides: objec
     }
 
 
+def _issuer() -> str:
+    # DOT's fixed issuer: the API host of MCP_RESOURCE_URI, mounted at /o.
+    resource = urlsplit(settings.MCP_RESOURCE_URI)
+    return f"{resource.scheme}://{resource.netloc}/o"
+
+
 class McpOAuthSettingsTests(BaseTestCase):
     def setUp(self) -> None:
         super().setUp()
@@ -328,7 +334,7 @@ class McpOAuthSettingsTests(BaseTestCase):
         self.assertEqual(302, response.status_code, response.content)
         query = _query(response)
         self.assertIn("code", query)
-        self.assertEqual(["http://testserver/o"], query["iss"])
+        self.assertEqual([_issuer()], query["iss"])
 
     # --- client registration (S3) ---
 
@@ -344,6 +350,7 @@ class McpOAuthSettingsTests(BaseTestCase):
         self.assertIn(MCP_SCOPE_READ, oauth2_settings.SCOPES)
         self.assertIn(MCP_SCOPE_WRITE, oauth2_settings.SCOPES)
         self.assertEqual(["http://localhost:8000/o"], oauth2_settings.OAUTH2_PROTECTED_RESOURCE_AUTHORIZATION_SERVERS)
+        self.assertEqual("http://localhost:8000/o", oauth2_settings.OIDC_ISS_ENDPOINT)
         self.assertEqual(settings.MCP_RESOURCE_URI, oauth2_settings.OAUTH2_PROTECTED_RESOURCE_IDENTIFIER)
 
     def test_cimd_host_not_allowlisted_rejected(self):
@@ -401,7 +408,7 @@ class McpOAuthSettingsTests(BaseTestCase):
         self.assertTrue(approval["Location"].startswith(_CLAUDE_AI_REDIRECT_URI))
         query = _query(approval)
         self.assertIn("code", query)
-        self.assertEqual(["http://testserver/o"], query["iss"])
+        self.assertEqual([_issuer()], query["iss"])
 
     def test_cimd_document_without_authorization_code_rejected(self):
         # Arrange
