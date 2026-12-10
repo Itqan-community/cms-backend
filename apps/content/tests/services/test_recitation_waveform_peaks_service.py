@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from array import array
+import hashlib
 from io import BytesIO, StringIO
+import json
 from pathlib import Path
 import subprocess
 from unittest.mock import patch
@@ -23,6 +25,10 @@ from apps.content.tasks import compute_track_waveform_peaks_task
 from apps.content.tests.ffmpeg import ffmpeg_failing_with_non_utf8_stderr
 from apps.core.ninja_utils.errors import ItqanError
 from apps.core.tests.base import BaseTestCase
+
+_PROBE_JSON = json.dumps(
+    {"streams": [{"bit_rate": "128000", "sample_rate": "44100", "channels": 2, "duration": "5.0"}], "format": {}}
+)
 
 
 def _pcm(samples: list[int]) -> bytes:
@@ -96,12 +102,52 @@ class TestRecitationWaveformPeaksService(BaseTestCase):
         self.service = RecitationWaveformPeaksService()
 
     @staticmethod
-    def _fake_ffmpeg(samples: list[int]):
+    def _fake_ffmpeg(samples: list[int], probe_ok: bool = True):
         def run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess:
+            if cmd[0] == "ffprobe":
+                if not probe_ok:
+                    return subprocess.CompletedProcess(args=cmd, returncode=1, stdout="", stderr="bad")
+                return subprocess.CompletedProcess(args=cmd, returncode=0, stdout=_PROBE_JSON, stderr="")
             Path(cmd[-1]).write_bytes(_pcm(samples))
             return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
 
         return run
+
+    def test_compute_for_track_should_store_the_audio_fields_of_the_upload(self):
+        # Act
+        with self._patch_ffmpeg(side_effect=self._fake_ffmpeg([256] * 80)):
+            self.service.compute_for_track(self.track.id)
+
+        # Assert
+        self.track.refresh_from_db()
+        self.assertEqual(128, self.track.bitrate_kbps)
+        self.assertEqual(44_100, self.track.sample_rate_hz)
+        self.assertEqual(2, self.track.channels)
+        self.assertEqual(hashlib.sha256(b"source-mp3").hexdigest(), self.track.sha256)
+        self.assertTrue(self.track.waveform_peaks.name)
+
+    def test_compute_for_track_where_ffprobe_fails_should_still_store_the_peaks(self):
+        # Act
+        with self._patch_ffmpeg(side_effect=self._fake_ffmpeg([256] * 80, probe_ok=False)):
+            result = self.service.compute_for_track(self.track.id)
+
+        # Assert
+        self.track.refresh_from_db()
+        self.assertEqual(1, result["peaks_bytes"] // 2)
+        self.assertIsNone(self.track.bitrate_kbps)
+        self.assertEqual("", self.track.sha256)
+
+    def test_compute_for_track_where_audio_fields_only_should_skip_the_waveform(self):
+        # Act
+        with self._patch_ffmpeg(side_effect=self._fake_ffmpeg([256] * 80)) as mock_run:
+            result = self.service.compute_for_track(self.track.id, audio_fields_only=True)
+
+        # Assert
+        self.track.refresh_from_db()
+        self.assertEqual(["ffprobe"], [c.args[0][0] for c in mock_run.call_args_list])
+        self.assertFalse(self.track.waveform_peaks)
+        self.assertEqual(128, self.track.bitrate_kbps)
+        self.assertEqual({"track_id": self.track.id, "asset_id": self.asset.id, "peaks_bytes": 0}, result)
 
     def _patch_ffmpeg(self, **kwargs):
         return patch.object(recitation_waveform_peaks_service.subprocess, subprocess.run.__name__, **kwargs)
@@ -311,7 +357,7 @@ class TestComputeTrackWaveformPeaksTask(BaseTestCase):
                 # Assert
                 self.assertTrue(result.successful())
                 self.assertIsNone(result.result)
-                mock_compute.assert_called_once_with(1)
+                mock_compute.assert_called_once_with(1, audio_fields_only=False)
 
 
 class TestComputeWaveformPeaksCommand(BaseTestCase):
@@ -375,3 +421,14 @@ class TestComputeWaveformPeaksCommand(BaseTestCase):
 
         # Assert
         mock_delay.assert_called_once_with(self.with_peaks.id)
+
+    def test_compute_waveform_peaks_where_audio_fields_should_queue_tracks_missing_them_without_waveforms(self):
+        # Arrange
+        RecitationSurahTrack.objects.filter(pk=self.with_peaks.pk).update(sha256="ab" * 32)
+
+        # Act
+        with self._patch_delay() as mock_delay:
+            call_command("compute_waveform_peaks", "--audio-fields", stdout=StringIO())
+
+        # Assert
+        mock_delay.assert_called_once_with(self.without_peaks.id, audio_fields_only=True)
