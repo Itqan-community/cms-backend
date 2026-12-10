@@ -86,7 +86,7 @@ class RecitationRepository(BaseRecitationRepository):
             qs = qs.annotate(
                 surahs_count=Count(
                     "recitation_tracks",
-                    filter=Q(recitation_tracks__quality__is_default=True),
+                    filter=Q(recitation_tracks__quality__is_default=True, recitation_tracks__is_published=True),
                     distinct=True,
                 )
             )
@@ -231,7 +231,7 @@ class RecitationRepository(BaseRecitationRepository):
 
     def delete_ayah_timings(self, asset_id: int, quality_id: int) -> tuple[int, list[str]]:
         """
-        Delete every ayah timing of one quality of a recitation, with its word and sentence
+        Delete every ayah timing of one quality's draft, with its word and sentence
         timings (they only make sense against the ayah timings).
 
         Returns how many rows were removed and the storage names of their sliced ayah MP3s,
@@ -241,10 +241,14 @@ class RecitationRepository(BaseRecitationRepository):
         """
         for finer in (RecitationWordTiming, RecitationSentenceTiming, RecitationTimingSource):
             # No files and no history on these: a raw delete skips the per-row signals.
-            finer.objects.filter(track__asset_id=asset_id, track__quality_id=quality_id)._raw_delete(finer.objects.db)
+            finer.objects.filter(
+                track__asset_id=asset_id, track__quality_id=quality_id, track__is_published=False
+            )._raw_delete(finer.objects.db)
 
         timings = list(
-            RecitationAyahTiming.objects.filter(track__asset_id=asset_id, track__quality_id=quality_id).order_by("id")
+            RecitationAyahTiming.objects.filter(
+                track__asset_id=asset_id, track__quality_id=quality_id, track__is_published=False
+            ).order_by("id")
         )
         if not timings:
             return 0, []
@@ -315,7 +319,7 @@ class RecitationRepository(BaseRecitationRepository):
         return (
             self.track_model.objects.select_related("quality")
             .prefetch_related(Prefetch("ayah_timings", queryset=RecitationAyahTiming.objects.order_by("start_ms")))
-            .filter(asset_id=asset_id, quality__is_default=True, surah_number=surah_number)
+            .filter(asset_id=asset_id, quality__is_default=True, surah_number=surah_number, is_published=True)
             .first()
         )
 
@@ -326,7 +330,7 @@ class RecitationRepository(BaseRecitationRepository):
         # in playback order. quality_id None serves the default variant (same
         # convention as list_recitation_tracks_for_asset) so callers that omit
         # ?quality keep working without resolving the quality first.
-        query = Q(asset_id=asset_id, surah_number=surah_number)
+        query = Q(asset_id=asset_id, surah_number=surah_number, is_published=True)
         if quality_id is None:
             query &= Q(quality__is_default=True)
         else:
@@ -346,10 +350,10 @@ class RecitationRepository(BaseRecitationRepository):
         quality_id: int | None = None,
     ) -> QuerySet[RecitationSurahTrack]:
         """
-        Tracks for one asset ordered by surah, optionally scoped to a quality and
-        with ayah timings prefetched in playback order.
+        Served tracks (the published version's rows) for one asset ordered by surah,
+        optionally scoped to a quality and with ayah timings prefetched in playback order.
         """
-        query = Q(asset_id=asset_id)
+        query = Q(asset_id=asset_id, is_published=True)
         if publisher_q is not None:
             query &= publisher_q
 
@@ -500,6 +504,7 @@ class RecitationRepository(BaseRecitationRepository):
                 track__asset_id=asset_id,
                 track__quality_id=quality_id,
                 track__surah_number=surah_number,
+                track__is_published=True,
                 ayah_key=ayah_key,
             )
             .first()

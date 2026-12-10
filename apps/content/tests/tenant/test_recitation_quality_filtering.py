@@ -1,7 +1,8 @@
 from django.core.files.uploadedfile import SimpleUploadedFile
 from model_bakery import baker
 
-from apps.content.models import Asset, CategoryChoice, RecitationQuality, RecitationSurahTrack, StatusChoice
+from apps.content.models import Asset, CategoryChoice, RecitationQuality, StatusChoice
+from apps.content.tests.served_tracks import served_track
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
 from apps.users.models import User
@@ -29,7 +30,7 @@ class TenantRecitationQualityFilteringTest(BaseTestCase):
         self.echo_quality = RecitationQuality.objects.create(asset=self.asset, name="With echo", name_en="With echo")
 
         for surah_number in (1, 2):
-            RecitationSurahTrack.objects.create(
+            served_track(
                 asset=self.asset,
                 quality=self.default_quality,
                 surah_number=surah_number,
@@ -37,7 +38,7 @@ class TenantRecitationQualityFilteringTest(BaseTestCase):
                 size_bytes=512,
                 audio_file=SimpleUploadedFile(f"{surah_number:03}.mp3", b"dummy"),
             )
-        RecitationSurahTrack.objects.create(
+        served_track(
             asset=self.asset,
             quality=self.echo_quality,
             surah_number=1,

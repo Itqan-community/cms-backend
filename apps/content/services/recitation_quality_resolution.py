@@ -24,6 +24,15 @@ def reject_renamed_folder_param(request: HttpRequest) -> None:
         )
 
 
+def is_served_quality(quality: RecitationQuality) -> bool:
+    """Whether consumers may get this quality: visible, and with a published version (B40).
+
+    A quality with no published version has no served tracks, so public and tenant
+    surfaces treat it exactly like a hidden one.
+    """
+    return quality.is_visible and quality.published_version_id is not None
+
+
 def sorted_asset_qualities(asset: Asset) -> list[RecitationQuality]:
     """
     An asset's qualities, default first then alphabetically.
@@ -36,9 +45,10 @@ def sorted_asset_qualities(asset: Asset) -> list[RecitationQuality]:
 
 
 def visible_asset_qualities(asset: Asset) -> list[RecitationQuality]:
-    """Public/tenant list shape: visible qualities only, same sort as ``sorted_asset_qualities``."""
+    """Public/tenant list shape: served qualities only (visible and published), same sort as
+    ``sorted_asset_qualities``."""
     return sorted(
-        (f for f in asset.recitation_qualities.all() if f.is_visible),
+        (f for f in asset.recitation_qualities.all() if is_served_quality(f)),
         key=lambda f: (not f.is_default, f.name or ""),
     )
 
@@ -57,14 +67,14 @@ def find_quality_by_token(asset_id: int, token: str, *, require_visible: bool = 
     default one when present and otherwise the oldest. That is deterministic rather
     than arbitrary; callers wanting an exact target should pass the slug.
 
-    When ``require_visible`` is True (public/tenant reads), hidden qualities resolve as
-    not found so callers can raise ``quality_not_found``.
+    When ``require_visible`` is True (public/tenant reads), hidden qualities and qualities
+    with no published version resolve as not found so callers can raise ``quality_not_found``.
 
     Returns None when nothing matches, so the caller can raise ``quality_not_found``.
     """
     by_slug = RecitationQuality.objects.filter(asset_id=asset_id, slug=token).first()
     if by_slug is not None:
-        if require_visible and not by_slug.is_visible:
+        if require_visible and not is_served_quality(by_slug):
             return None
         return by_slug
 
@@ -74,7 +84,7 @@ def find_quality_by_token(asset_id: int, token: str, *, require_visible: bool = 
         .order_by("-is_default", "id")
         .first()
     )
-    if matched is not None and require_visible and not matched.is_visible:
+    if matched is not None and require_visible and not is_served_quality(matched):
         return None
     return matched
 

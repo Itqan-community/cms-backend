@@ -18,6 +18,7 @@ from apps.content.models import (
     Reciter,
     Riwayah,
 )
+from apps.content.tests.served_tracks import served_track
 from apps.core.permissions import PermissionChoice
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher, PublisherMember
@@ -81,7 +82,7 @@ def _recitation(publisher: Publisher, name: str, reciter: Reciter, riwayah: Riwa
 
 
 def _track(asset: Asset, surah: int, *, size: int = 1000, duration_ms: int = 10_000) -> RecitationSurahTrack:
-    return RecitationSurahTrack.objects.create(
+    return served_track(
         asset=asset,
         surah_number=surah,
         audio_file=f"uploads/assets/{asset.id}/recitations/{surah:03}.mp3",

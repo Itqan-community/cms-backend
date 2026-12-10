@@ -6,6 +6,7 @@ from apps.content.repositories.recitation import RecitationRepository
 from apps.content.services.recitation import RecitationService
 from apps.content.services.recitation_quality import RecitationQualityService
 from apps.content.services.recitation_quality_resolution import find_quality_by_token
+from apps.content.tests.served_tracks import served_track
 from apps.core.ninja_utils.errors import ItqanError
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
@@ -307,13 +308,13 @@ class RecitationServiceQualityScopingTest(BaseTestCase):
         self.service = RecitationService(RecitationRepository())
 
         for surah_number in (1, 2):
-            RecitationSurahTrack.objects.create(
+            served_track(
                 asset=self.asset,
                 quality=self.default_quality,
                 surah_number=surah_number,
                 audio_file=SimpleUploadedFile(f"{surah_number:03}.mp3", b"x"),
             )
-        RecitationSurahTrack.objects.create(
+        served_track(
             asset=self.asset,
             quality=self.echo_quality,
             surah_number=1,

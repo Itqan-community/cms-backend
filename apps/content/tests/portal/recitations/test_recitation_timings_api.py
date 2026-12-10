@@ -705,7 +705,7 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
         after = {t.pk: t.updated_at for t in RecitationAyahTiming.objects.filter(track=self.track)}
         self.assertEqual(before, after)
 
-    def test_put_track_timings_where_saved_should_sync_json_invalidate_cache_and_slice_changed(self):
+    def test_put_track_timings_where_saved_should_sync_json_invalidate_cache_and_not_slice_the_draft(self):
         # Arrange
         self.authenticate_user(self.staff_user)
         rows = self._rows(a_2=(10_100, 19_400))
@@ -724,7 +724,7 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
         sync.assert_called_once_with(asset_id=self.asset.id, quality_id=self.quality.id)
         invalidate.assert_called_once()
         self.assertEqual(self.asset.id, invalidate.call_args.args[0])
-        slice_delay.assert_called_once_with(self.track.id, ayah_keys=["2:2"])
+        slice_delay.assert_not_called()  # drafts are never sliced (B40)
 
     def test_put_track_timings_where_nothing_changed_should_not_sync_or_slice(self):
         # Arrange
@@ -790,7 +790,7 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
         self.assertEqual(200, response.status_code, response.content)
         sync.assert_called_once_with(asset_id=self.asset.id, quality_id=self.quality.id)
 
-    def test_put_track_timings_where_json_sync_fails_should_still_clear_cache_and_slice(self):
+    def test_put_track_timings_where_json_sync_fails_should_still_clear_cache(self):
         # Arrange (the timings are committed before the after-commit work runs)
         self.authenticate_user(self.staff_user)
 
@@ -811,7 +811,7 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
         # Assert
         self.assertEqual(200, response.status_code, response.content)
         invalidate.assert_called_once()
-        slice_delay.assert_called_once_with(self.track.id, ayah_keys=["2:2"])
+        slice_delay.assert_not_called()  # drafts are never sliced (B40)
 
     def test_put_track_timings_where_reader_without_upload_permission_should_403(self):
         # Arrange
