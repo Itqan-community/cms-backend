@@ -274,7 +274,7 @@ class RecitationRepository(BaseRecitationRepository):
         # copying these timings (it locks its source track) then either finishes before this
         # delete selects the copies to re-sync, or waits and copies the emptied timings.
         list(
-            RecitationSurahTrack.objects.filter(asset_id=asset_id, quality_id=quality_id)
+            RecitationSurahTrack.objects.filter(asset_id=asset_id, quality_id=quality_id, is_published=False)
             .order_by("id")
             .select_for_update(of=("self",))
             .values_list("id", flat=True)
