@@ -54,6 +54,21 @@ def _shift(value: int, offset_ms: int, limit: int | None) -> int:
     return min(shifted, limit) if limit else shifted
 
 
+def _shift_ayah(start_ms: int, end_ms: int, offset_ms: int, limit: int | None) -> tuple[int, int]:
+    """Shift an ayah like ``_shift``, without letting it collapse to nothing at either end of the copy.
+
+    An ayah shorter than the shift at the very start or end would be clamped to zero length,
+    and the slicer refuses a track with one. Such an ayah keeps its length against that end instead.
+    """
+    start, end = _shift(start_ms, offset_ms, limit), _shift(end_ms, offset_ms, limit)
+    length = end_ms - start_ms
+    if end > start or length <= 0:
+        return start, end
+    if limit and start >= limit:
+        return max(0, limit - length), limit
+    return 0, min(length, limit) if limit else length
+
+
 class RecitationGeneratedTrackRepository:
     def __init__(self) -> None:
         self.model = RecitationSurahTrack
@@ -201,7 +216,7 @@ class RecitationGeneratedTrackRepository:
         ayahs = []
         slice_audio = False
         for t in RecitationAyahTiming.objects.filter(track_id=source.id).order_by("id"):
-            start, end = _shift(t.start_ms, offset, limit), _shift(t.end_ms, offset, limit)
+            start, end = _shift_ayah(t.start_ms, t.end_ms, offset, limit)
             slice_audio = slice_audio or bool(t.audio_file)
             ayahs.append(
                 RecitationAyahTiming(
