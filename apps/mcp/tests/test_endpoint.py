@@ -613,7 +613,7 @@ class McpEndpointTests(BaseTestCase):
         self.assertEqual(-32601, discover.json()["error"]["code"])
         self.assertEqual("2025-11-25", initialize.json()["result"]["protocolVersion"])
 
-    def test_tools_list_empty_registry(self) -> None:
+    def test_tools_list_lists_the_registry_tools_for_the_scope(self) -> None:
         # Arrange
         token = self._token()
 
@@ -621,7 +621,9 @@ class McpEndpointTests(BaseTestCase):
         response = self._post(self._request("tools/list"), token)
 
         # Assert
-        self.assertEqual({"jsonrpc": "2.0", "id": 1, "result": {"tools": []}}, response.json())
+        listed = [tool["name"] for tool in response.json()["result"]["tools"]]
+        self.assertEqual([tool.name for tool in get_tools(frozenset({MCP_SCOPE_READ}))], listed)
+        self.assertIn("get_publisher_overview", listed)
 
     def test_tools_call_unknown_tool_is_error_result(self) -> None:
         # Arrange

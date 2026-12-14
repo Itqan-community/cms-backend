@@ -53,7 +53,7 @@ def handle_jsonrpc(ctx: McpContext, message: dict, protocol_version: str) -> dic
     if method == "tools/list":
         return result_response(request_id, {"tools": [_tool_definition(tool) for tool in get_tools(ctx.scopes)]})
     if method == "tools/call":
-        return _tools_call(ctx, request_id, params)
+        return handle_tool_call(ctx, message)[0]
     return error_response(request_id, METHOD_NOT_FOUND, f"Method not found: {method}")
 
 
@@ -119,16 +119,25 @@ def _initialize(params: dict) -> dict:
     }
 
 
-def _tools_call(ctx: McpContext, request_id: Any, params: dict) -> dict:
+def handle_tool_call(ctx: McpContext, message: dict) -> tuple[dict, ToolResult | None]:
+    """Answer a ``tools/call`` request; also return the tool's result (None when the params were malformed and
+    no tool ran), which the endpoint records in the audit table."""
+    request_id = message["id"]
+    params = message.get("params")
+    if params is None:
+        params = {}
+    if not isinstance(params, dict):
+        return error_response(request_id, INVALID_PARAMS, "params must be an object"), None
     name = params.get("name")
     if not isinstance(name, str) or not name:
-        return error_response(request_id, INVALID_PARAMS, "params.name must be a tool name")
+        return error_response(request_id, INVALID_PARAMS, "params.name must be a tool name"), None
     arguments = params.get("arguments")
     if arguments is None:
         arguments = {}
     if not isinstance(arguments, dict):
-        return error_response(request_id, INVALID_PARAMS, "params.arguments must be an object")
-    return result_response(request_id, _tool_result(call_tool(ctx, name, arguments)))
+        return error_response(request_id, INVALID_PARAMS, "params.arguments must be an object"), None
+    result = call_tool(ctx, name, arguments)
+    return result_response(request_id, _tool_result(result)), result
 
 
 def _tool_result(result: ToolResult) -> dict:
