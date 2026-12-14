@@ -1,8 +1,12 @@
 """Write MCP tools (spec §5, scope ``mcp:write``). Each changes one object through its portal endpoint.
 
 Rules every tool follows, on top of the read tools' (``apps/mcp/tools/read.py``):
-- Nothing destructive or bulk (S9): no deletes, publishing or uploads. Every change can be undone in the portal,
-  is attributed to the connection's user in the model's history, and leaves an audit row (S13).
+- One object per call, no bulk (S9): no deletes, publishing or uploads. Every call leaves an audit row (S13), and
+  the change is attributed to the connection's user: a report's status change and an access decision in the
+  model's history (and the decision's ``approved_by``/``rejected_by``), a reply as the comment's ``author``.
+- Not everything can be undone. Staff can set a report's status again, but the portal cannot edit or delete a
+  comment, and an access decision is final (user decision 2026-12-14): ``decide_access_request`` is annotated
+  ``destructiveHint`` and asks the client to confirm with the user first.
 - The publisher is the connection's (``X-Tenant``; S8). Where a portal endpoint ignores ``X-Tenant`` the tool
   checks the object's publisher itself before calling it.
 - The result is the changed object shaped like the read tools' output, not the raw portal payload.
@@ -108,7 +112,15 @@ def decide_access_request(ctx: McpContext, args: DecideAccessRequestIn) -> dict[
 # ---- registry entries --------------------------------------------------------------------------------------
 
 
-def _write_tool(name: str, description: str, input_model: type[ToolInput], handler: Any, idempotent: bool) -> Tool:
+def _write_tool(
+    name: str,
+    description: str,
+    input_model: type[ToolInput],
+    handler: Any,
+    *,
+    idempotent: bool,
+    destructive: bool = False,
+) -> Tool:
     return Tool(
         name=name,
         description=description,
@@ -116,7 +128,7 @@ def _write_tool(name: str, description: str, input_model: type[ToolInput], handl
         scope=MCP_SCOPE_WRITE,
         annotations={
             "readOnlyHint": False,
-            "destructiveHint": False,
+            "destructiveHint": destructive,
             "idempotentHint": idempotent,
             "openWorldHint": False,
         },
@@ -138,10 +150,12 @@ WRITE_TOOLS: tuple[Tool, ...] = (
     ),
     _write_tool(
         "decide_access_request",
-        "Accept or reject a developer's pending request for access to a restricted asset; the developer is "
-        "emailed." + _UNTRUSTED,
+        "Accept or reject a developer's pending request for access to a restricted asset. This decision is final "
+        "and cannot be undone in Fanar. Accepting gives the developer access and emails them. Confirm with the "
+        "user before calling." + _UNTRUSTED,
         DecideAccessRequestIn,
         decide_access_request,
         idempotent=True,
+        destructive=True,
     ),
 )

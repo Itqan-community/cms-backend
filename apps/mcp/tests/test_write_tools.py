@@ -185,8 +185,14 @@ class WriteToolsTests(BaseTestCase):
             listed["update_issue_report"]["annotations"],
         )
         self.assertEqual(
-            {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+            {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": False},
             listed["decide_access_request"]["annotations"],
+        )
+        # A decision is final (user decision 2026-12-14), so the client must ask first.
+        self.assertIn(
+            "This decision is final and cannot be undone in Fanar. Accepting gives the developer access and emails "
+            "them. Confirm with the user before calling.",
+            listed["decide_access_request"]["description"],
         )
         # So a publisher's model replies instead of retrying a status change the portal refuses.
         self.assertIn(
