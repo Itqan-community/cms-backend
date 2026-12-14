@@ -32,8 +32,10 @@ _REFRESH_CONNECTION_ID = "mcp_refresh_connection_id"
 class McpOAuth2Validator(OAuth2Validator):
     def save_authorization_code(self, client_id: str, code: dict, request: Request, *args: Any, **kwargs: Any) -> None:
         grant = self._create_authorization_code(request, code)
-        on_grant = getattr(request, MCP_GRANT_CALLBACK, None)
-        if on_grant is not None:
+        # Only an attribute set on the request itself (consent's credentials): getattr() would also find a query
+        # parameter of that name, which oauthlib serves from the request's ``_params``.
+        on_grant = vars(request).get(MCP_GRANT_CALLBACK)
+        if callable(on_grant):
             on_grant(grant)
 
     def _save_bearer_token(self, token: dict, request: Request, *args: Any, **kwargs: Any) -> None:
