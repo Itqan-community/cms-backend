@@ -34,7 +34,7 @@ from oauthlib.oauth2.rfc6749 import errors as oauth_errors
 
 from apps.core.ninja_utils.errors import ItqanError
 from apps.mcp.constants import MCP_MAX_ACTIVE_CONNECTIONS, MCP_SCOPE_PREFIX, MCP_SCOPE_READ
-from apps.mcp.models import McpConnection
+from apps.mcp.models import McpConnection, abandoned_approval_cutoff
 from apps.mcp.oauth_validator import MCP_GRANT_CALLBACK
 from apps.mcp.repositories.connection import McpConnectionRepository
 from apps.publishers.middlewares.publisher_middleware import portal_publisher_q
@@ -170,7 +170,7 @@ def decide_authorization(
     with transaction.atomic():
         # Locking the user serializes their approvals, so two tabs cannot both take the last free slot.
         repository.lock_user(user=user)
-        if repository.count_active(user=user) >= MCP_MAX_ACTIVE_CONNECTIONS:
+        if _connections_in_use(repository, user) >= MCP_MAX_ACTIVE_CONNECTIONS:
             raise ItqanError(
                 "connection_limit_reached",
                 _("You have %(count)d connected apps. Revoke one in your profile to connect another.")
@@ -190,6 +190,20 @@ def decide_authorization(
         if not connected:
             raise AssertionError("DOT issued a code without saving it")  # pragma: no cover
     return redirect_to
+
+
+def _connections_in_use(repository: McpConnectionRepository, user: User) -> int:
+    """How many of the user's active connections hold a slot, revoking their abandoned approvals on the way.
+
+    An approval holds a slot while its code can still be exchanged (DOT's code lifetime) and once a token is
+    linked to it. One whose code expired unexchanged never gets a token, so it is revoked here.
+    """
+    cutoff = abandoned_approval_cutoff()
+    active = repository.list_active_with_has_tokens(user=user)
+    abandoned = [connection for connection in active if not connection.has_tokens and connection.created_at < cutoff]
+    for connection in abandoned:
+        connection.revoke()
+    return len(active) - len(abandoned)
 
 
 def revoke_connection(user: User, connection_id: int) -> McpConnection:

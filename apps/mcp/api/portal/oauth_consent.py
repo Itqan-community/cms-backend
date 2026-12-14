@@ -72,9 +72,11 @@ def decide_mcp_authorization(request: Request, data: AuthorizationDecisionIn):
 
 @router.get("mcp/connections/", response=list[McpConnectionOut])
 def list_mcp_connections(request: Request):
-    """The signed-in user's active MCP connections, newest first."""
+    """The signed-in user's active MCP connections, newest first. An approval whose code expired before the app
+    exchanged it is left out: it never gets a token (the next approval revokes it)."""
     return list(
-        McpConnection.objects.filter(user=request.user, revoked_at=None)
+        McpConnection.objects.in_use()
+        .filter(user=request.user)
         .select_related("application", "publisher")
         .order_by("-created_at")
     )

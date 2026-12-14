@@ -13,8 +13,9 @@ class McpConnectionRepository:
         """Lock the user's row for the rest of the transaction."""
         list(User.objects.select_for_update().filter(pk=user.pk).values_list("pk", flat=True))
 
-    def count_active(self, *, user: User) -> int:
-        return self.model.objects.filter(user=user, revoked_at=None).count()
+    def list_active_with_has_tokens(self, *, user: User) -> list[McpConnection]:
+        """The user's active connections, each annotated with ``has_tokens``, in one query."""
+        return list(self.model.objects.with_has_tokens().filter(user=user, revoked_at=None))
 
     def get_active_for_user(self, *, user: User, connection_id: int) -> McpConnection | None:
         return self.model.objects.filter(pk=connection_id, user=user, revoked_at=None).first()
