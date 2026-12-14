@@ -13,7 +13,13 @@ from oauth2_provider.models import AccessToken, Application
 
 from apps.core.tests.base import BaseTestCase
 from apps.mcp import protocol, throttle, views
-from apps.mcp.constants import MCP_MAX_BODY_BYTES, MCP_SCOPE_READ, MCP_SCOPE_WRITE, SUPPORTED_PROTOCOL_VERSIONS
+from apps.mcp.constants import (
+    LEGACY_PROTOCOL_VERSIONS,
+    MCP_MAX_BODY_BYTES,
+    MCP_SCOPE_READ,
+    MCP_SCOPE_WRITE,
+    SUPPORTED_PROTOCOL_VERSIONS,
+)
 from apps.mcp.models import McpConnection
 from apps.mcp.tools import get_tools
 from apps.publishers.models import Publisher
@@ -511,7 +517,7 @@ class McpEndpointTests(BaseTestCase):
         self.assertEqual(400, response.status_code, response.content)
         error = response.json()["error"]
         self.assertEqual(-32022, error["code"])
-        self.assertEqual({"supported": list(SUPPORTED_PROTOCOL_VERSIONS), "requested": "1900-01-01"}, error["data"])
+        self.assertEqual({"supported": ["2025-11-25", "2025-06-18"], "requested": "1900-01-01"}, error["data"])
         self.assertEqual(1, response.json()["id"])
 
     def test_missing_protocol_version_header_allowed(self) -> None:
@@ -550,6 +556,11 @@ class McpEndpointTests(BaseTestCase):
     # ---- methods -------------------------------------------------------------------------------------------
 
     def test_initialize_negotiates_each_supported_version(self) -> None:
+        # 2026-07-28 has no initialize handshake and we don't speak it (server/discover is -32601), so a request
+        # for it is answered with the newest handshake version.
+        expected = {"2026-07-28": "2025-11-25", "2025-11-25": "2025-11-25", "2025-06-18": "2025-06-18"}
+        self.assertEqual(set(SUPPORTED_PROTOCOL_VERSIONS), set(expected))
+        self.assertEqual(("2025-11-25", "2025-06-18"), LEGACY_PROTOCOL_VERSIONS)
         token = self._token()
         for version in SUPPORTED_PROTOCOL_VERSIONS:
             with self.subTest(version=version):
@@ -562,7 +573,7 @@ class McpEndpointTests(BaseTestCase):
                 # Assert
                 self.assertEqual(200, response.status_code, response.content)
                 result = response.json()["result"]
-                self.assertEqual(version, result["protocolVersion"])
+                self.assertEqual(expected[version], result["protocolVersion"])
                 self.assertEqual({"tools": {}}, result["capabilities"])
                 self.assertEqual("fanar", result["serverInfo"]["name"])
                 self.assertTrue(result["serverInfo"]["version"])
@@ -578,6 +589,16 @@ class McpEndpointTests(BaseTestCase):
 
         # Assert
         self.assertEqual("2025-11-25", response.json()["result"]["protocolVersion"])
+
+    def test_modern_version_header_accepted_on_requests(self) -> None:
+        # Arrange: the 2026-07-28 header must not be refused with -32022 (a modern error that stops the fallback).
+        token = self._token()
+
+        # Act
+        response = self._post(self._request("tools/list"), token, version="2026-07-28")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
 
     def test_server_discover_falls_back(self) -> None:
         # Arrange: both Claude clients probe with server/discover at 2026-07-28 (spike, spec §6).
