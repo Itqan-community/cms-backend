@@ -7,8 +7,11 @@ MCP_SCOPE_PREFIX = "mcp:"
 
 MCP_ACCESS_TOKEN_SECONDS = 3600
 
+# Per connection: tool calls, write-tool calls (which also count as tool calls), and every other request
+# (initialize, ping, tools/list, notifications...; claude.ai sends several of these per tool call).
 MCP_RATE_PER_MIN = 120
 MCP_WRITE_RATE_PER_MIN = 20
+MCP_PROTOCOL_RATE_PER_MIN = 600
 
 MCP_PAGE_SIZE_DEFAULT = 20
 MCP_PAGE_SIZE_MAX = 50
