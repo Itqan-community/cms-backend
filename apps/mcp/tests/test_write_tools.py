@@ -185,6 +185,11 @@ class WriteToolsTests(BaseTestCase):
             {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
             listed["decide_access_request"]["annotations"],
         )
+        # So a publisher's model replies instead of retrying a status change the portal refuses.
+        self.assertIn(
+            "Only Fanar staff can change a report's status; publishers can only reply.",
+            listed["update_issue_report"]["description"],
+        )
 
     def test_write_tool_where_args_name_a_publisher_should_be_error(self) -> None:
         # Act
@@ -237,15 +242,21 @@ class WriteToolsTests(BaseTestCase):
         self.assertIsNone(result["structuredContent"]["report"])
 
     def test_update_issue_report_where_user_is_not_staff_should_return_portal_error(self) -> None:
+        # Arrange
+        history_before = self.report.history.count()
+
         # Act
         result = self._call("update_issue_report", {"report_id": self.report.id, "status": "resolved"})
 
-        # Assert
+        # Assert: the portal's own message, and nothing changed.
         self.assertTrue(result["isError"])
+        self.assertNotIn("structuredContent", result)
         self.assertIn("You can only update your own issue reports.", result["content"][0]["text"])
         self.assertIn("403", result["content"][0]["text"])
         self.report.refresh_from_db()
         self.assertEqual("pending", self.report.status)
+        self.assertEqual(history_before, self.report.history.count())
+        self.assertFalse(ContentIssueReportComment.objects.exists())
 
     def test_update_issue_report_where_portal_ignores_status_should_be_error_and_not_reply(self) -> None:
         # Arrange: a reporter may edit their own pending report, but the portal silently keeps its status.
