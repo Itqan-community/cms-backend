@@ -439,6 +439,26 @@ Tools do not re-implement portal logic. Each one calls a `/portal/` endpoint in-
 - **Paths.** Only paths under `/portal/` are allowed, checked after percent-decoding and dot-segment normalisation; encoded `?`, `#`, `%` and backslashes are refused.
 - **Usage.** `PublicListCacheMiddleware` and `AppTaggingMiddleware` skip in-process requests, so they never count as public traffic.
 
+### Tools
+
+`tools/list` shows the tools the connection's scopes allow (`apps/mcp/tools/`). The read tools (`mcp:read`, annotated `readOnlyHint: true`, `openWorldHint: false`) each wrap portal GET endpoints:
+
+| Tool | Portal endpoint |
+|---|---|
+| `get_publisher_overview` | `GET /portal/asset-counts/` |
+| `list_text_assets` / `get_text_asset` | `GET /portal/text-assets/`, `GET /portal/text-assets/{slug}/` |
+| `list_text_asset_versions` | `GET /portal/text-assets/{slug}/versions/` |
+| `list_recitations` / `get_recitation` | `GET /portal/recitations/`, `GET /portal/recitations/{slug}/` (its `qualities` list) |
+| `list_issue_reports` / `get_issue_report` | `GET /portal/issue-reports/`, `GET /portal/issue-reports/{id}/` + `.../comments/` (newest 50) |
+| `list_access_requests` | `GET /portal/access-requests/`, always filtered to the connection's publisher (that list ignores `X-Tenant`) |
+| `get_usage_summary` / `get_usage_timeseries` | `GET /portal/usage/summary/`, `GET /portal/usage/timeseries/` |
+
+- **Arguments** are the endpoint's own filters plus `page` / `page_size` (default 20; above 50 is capped at 50), never a publisher. Unknown arguments are refused. Slugs must be Django slugs, so a slug cannot route the call to another endpoint.
+- **Results** come as `structuredContent` and the same JSON in a text block. They keep ids, slugs, names, status, dates and counts; file and thumbnail URLs, e-mail addresses and the publisher block are dropped. Text written by others (report descriptions and comments, reporter, developer and app names, access-request reasons, asset descriptions, version summaries) is wrapped as `{"untrusted_text": ..., "truncated": bool}` and cut at 2,000 characters.
+- **Errors** never become JSON-RPC errors: an unknown tool, invalid arguments (with each field's message), a portal answer outside 2xx (its own message, status and `error_name`, plus field errors for a validation error) or a crash come back as a result with `isError: true`.
+- **Audit.** Each tool call writes one `McpToolCall` row after it runs: tool, `ok`, status (the portal's; 404 for an unknown tool, 422 for invalid arguments, 500 for a crash), duration and the SHA-256 of the validated arguments' canonical JSON. The arguments themselves are never stored or logged. A failed audit write is logged and does not fail the call. In Sentry the `/mcp/` transaction is named `mcp:<method>`, or `mcp:tools/call:<tool>`.
+- **Cost.** A tool call runs its portal endpoint's queries plus 3: the token and connection lookups and the audit insert.
+
 ---
 
 ## Application Self-Identification (API Keys)
