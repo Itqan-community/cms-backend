@@ -83,6 +83,48 @@ class TestRecitationAudioSlicingTasks(BaseTestCase):
         self.assertEqual("SUCCESS", result.state)
         mock_service.return_value.slice_track.assert_called_once_with(self.track.id, ayah_keys=["1:2"])
 
+    def test_slice_recitation_track_task_where_source_has_copies_should_slice_them_too(self):
+        # Arrange: the copy's timings were synced before the source had slices, so nothing sliced it.
+        generated_quality = RecitationQuality.objects.create(
+            asset=self.asset, name="64 kbps", generated_from=self.quality, generated_bitrate_kbps=64
+        )
+        copy = RecitationSurahTrack.objects.create(
+            asset=self.asset,
+            quality=generated_quality,
+            surah_number=1,
+            audio_file=SimpleUploadedFile("001.mp3", b"y"),
+            duration_ms=5000,
+            generated_from=self.track,
+        )
+        payload = self._slicing_payload()
+
+        # Act
+        with (
+            patch(SERVICE_PATH) as mock_service,
+            patch.object(slice_recitation_track_task, "delay") as slice_copy,
+        ):
+            mock_service.return_value.slice_track.return_value = payload
+            result = slice_recitation_track_task.apply(args=[self.track.id], kwargs={"ayah_keys": ["1:2"]}, throw=False)
+
+        # Assert
+        self.assertEqual("SUCCESS", result.state)
+        slice_copy.assert_called_once_with(copy.id, ["1:2"])
+
+    def test_slice_recitation_track_task_where_nothing_sliced_should_not_slice_copies(self):
+        # Arrange
+        payload = {**self._slicing_payload(), "sliced": 0, "keys": []}
+
+        # Act
+        with (
+            patch(SERVICE_PATH) as mock_service,
+            patch.object(slice_recitation_track_task, "delay") as slice_copy,
+        ):
+            mock_service.return_value.slice_track.return_value = payload
+            slice_recitation_track_task.apply(args=[self.track.id], throw=False)
+
+        # Assert
+        slice_copy.assert_not_called()
+
     def test_slice_recitation_track_task_where_service_fails_should_not_invalidate_cache(self):
         # Arrange
         self._seed_recitation_cache()
