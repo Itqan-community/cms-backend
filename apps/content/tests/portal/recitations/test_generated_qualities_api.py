@@ -86,7 +86,7 @@ class GeneratedQualitiesFixtures(BaseTestCase):
             generated_from=self.source,
             bitrate_kbps=64,
         )
-        self.upload_key = f"uploads/assets/{self.asset.id}/recitations/{self.quality.id}/002.mp3"
+        self.upload_key = f"uploads/assets/{self.asset.id}/recitations/{self.quality.id}/002-0123456789ab.mp3"
 
 
 class GeneratedQualitiesAPITest(GeneratedQualitiesFixtures):
