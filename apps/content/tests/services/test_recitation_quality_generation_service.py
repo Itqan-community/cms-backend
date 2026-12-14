@@ -281,6 +281,21 @@ class TestRecitationQualityGenerationService(BaseTestCase):
         self.assertEqual(_SOURCE_KBPS, self.track.bitrate_kbps)
         self.assertEqual(requested, self.track.generation_bitrates_kbps)
 
+    def test_generate_for_track_where_source_filename_at_max_length_should_shorten_the_copy_stem(self):
+        # Arrange
+        limit = RecitationSurahTrack._meta.get_field("original_filename").max_length
+        long_name = "a" * (limit - len("_112.mp3")) + "_112.mp3"
+        RecitationSurahTrack.objects.filter(pk=self.track.pk).update(original_filename=long_name)
+
+        # Act
+        result = self._generate()
+
+        # Assert
+        self.assertEqual([64], [g["bitrate_kbps"] for g in result["generated"]])
+        copy = RecitationSurahTrack.objects.get(generated_from=self.track)
+        self.assertEqual(limit, len(copy.original_filename))
+        self.assertTrue(copy.original_filename.endswith("a_64kbps.mp3"))
+
     def test_generate_for_track_where_offset_measured_should_shift_and_clamp_copied_timings(self):
         # Arrange
         offset_ms = 30
