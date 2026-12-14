@@ -80,9 +80,16 @@ class RecitationGeneratedTrackRepository:
     def get_or_create_generated_quality(
         self, source: RecitationQuality, bitrate_kbps: int, names: tuple[str, str]
     ) -> RecitationQuality:
+        """The quality generated from ``source`` at ``bitrate_kbps``, created with the source's state if missing.
+
+        Call inside a transaction: the source quality stays locked until commit, the lock a
+        visibility change of the source takes too, so a copy is never created from a stale
+        visibility nor missed by the change's propagation.
+        """
         existing = RecitationQuality.objects.filter(generated_from=source, generated_bitrate_kbps=bitrate_kbps).first()
         if existing is not None:
             return existing
+        source = RecitationQuality.objects.select_for_update().get(pk=source.pk)
         name_ar, name_en = names
         try:
             with transaction.atomic():

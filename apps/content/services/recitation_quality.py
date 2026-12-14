@@ -155,15 +155,24 @@ class RecitationQualityService:
                     status_code=400,
                 )
 
-            ordered_fields: dict[str, str | None] = {"name": final_name_ar or final_name_en}
-            ordered_fields.update(name_fields)
-            quality = self.repo.update_quality(quality, fields=ordered_fields)
-        elif visibility_changed:
-            quality.save(update_fields=["is_visible", "updated_at"])
+        changed_copies: list[RecitationQuality] = []
+        with transaction.atomic():
+            if visibility_changed:
+                # The lock a generation job takes before creating a copy of this quality:
+                # the job either sees the new visibility or finishes before the copies are updated.
+                self.repo.lock_quality(quality.pk)
+            if name_fields:
+                ordered_fields: dict[str, str | None] = {"name": final_name_ar or final_name_en}
+                ordered_fields.update(name_fields)
+                quality = self.repo.update_quality(quality, fields=ordered_fields)
+            elif visibility_changed:
+                quality.save(update_fields=["is_visible", "updated_at"])
+            if visibility_changed:
+                changed_copies = self.repo.copy_state_to_generated(quality)
 
         if visibility_changed:
             invalidate_recitation_quality_cache(asset_id, quality)
-            for generated in self.repo.copy_state_to_generated(quality):
+            for generated in changed_copies:
                 invalidate_recitation_quality_cache(asset_id, generated)
 
         if name_fields or visibility_changed:
