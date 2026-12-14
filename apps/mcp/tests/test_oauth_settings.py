@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 from django.conf import settings
 from django.core.cache import cache
 from django.http import HttpResponse
-from django.test import RequestFactory, override_settings
+from django.test import Client, RequestFactory, override_settings
 from oauth2_provider.cimd import SafeMetadataFetcher
 from oauth2_provider.models import AccessToken, Application
 from oauth2_provider.settings import oauth2_settings
@@ -16,8 +16,9 @@ from oauth2_provider.settings import oauth2_settings
 from apps.core.tests.base import BaseTestCase
 from apps.mcp.cimd import IssuedGrantsMetadataFetcher
 from apps.mcp.constants import MCP_ACCESS_TOKEN_SECONDS, MCP_SCOPE_READ, MCP_SCOPE_WRITE
-from apps.mcp.models import McpTokenLink
+from apps.mcp.models import McpConnection, McpTokenLink
 from apps.mcp.oauth import is_mcp_resource, oauth_issuer_settings
+from apps.mcp.oauth_validator import MCP_GRANT_CALLBACK
 from apps.mcp.services.consent import decide_authorization
 from apps.mcp.tests.oauth_helpers import (
     CLAUDE_AI_CIMD_URL as _CLAUDE_AI_CIMD_URL,
@@ -225,6 +226,30 @@ class McpOAuthSettingsTests(BaseTestCase):
         self.assertEqual(200, response.status_code, response.content)
         self.assertEqual(_ONE_DAY_SECONDS, response.json()["expires_in"])
         self.assertFalse(McpTokenLink.objects.exists())  # developer tokens never join an MCP connection
+
+    def test_authorize_where_query_names_the_grant_callback_should_issue_code(self):
+        # Arrange: oauthlib serves unknown request attributes from the query, so this must not reach the validator.
+        client = Client(raise_request_exception=False)
+        client.force_login(self.user)
+        _, challenge = _pkce_pair()
+        query = {
+            "client_id": self.public_app.client_id,
+            "response_type": "code",
+            "redirect_uri": _REDIRECT_URI,
+            "scope": "read",
+            "state": "xyz",
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            MCP_GRANT_CALLBACK: "x",
+        }
+
+        # Act
+        response = client.get("/o/authorize/", query)
+
+        # Assert
+        self.assertEqual(302, response.status_code, response.content)
+        self.assertIn("code", _query(response))
+        self.assertFalse(McpConnection.objects.exists())
 
     def test_other_tokens_keep_24h(self):
         # Arrange
