@@ -73,7 +73,9 @@ def mcp_endpoint(request: HttpRequest) -> HttpResponse:
     except McpAuthError as error:
         return _challenge(error)
 
-    retry_after = allow_call(ctx.connection.pk, is_write=scope == MCP_SCOPE_WRITE)
+    retry_after = allow_call(
+        ctx.connection.pk, is_write=scope == MCP_SCOPE_WRITE, is_tool_call=protocol.is_tool_call(message)
+    )
     if retry_after is not None:
         limited = protocol.error_response(request_id, protocol.RATE_LIMITED, "Rate limit exceeded; retry later")
         response = _json(limited, 429)

@@ -644,13 +644,16 @@ class McpEndpointTests(BaseTestCase):
 
     # ---- rate limit ----------------------------------------------------------------------------------------
 
+    def _tool_call(self, request_id: int = 1, name: str = "nope") -> dict:
+        return self._request("tools/call", {"name": name, "arguments": {}}, request_id)
+
     def test_rate_limit_429_retry_after(self) -> None:
         # Arrange
         token = self._token()
 
         # Act
         with patch.object(throttle, "MCP_RATE_PER_MIN", 2):
-            responses = [self._post(self._request("ping", request_id=n), token) for n in range(3)]
+            responses = [self._post(self._tool_call(n), token) for n in range(3)]
 
         # Assert
         self.assertEqual([200, 200, 429], [r.status_code for r in responses])
@@ -658,6 +661,41 @@ class McpEndpointTests(BaseTestCase):
         self.assertTrue(1 <= int(limited["Retry-After"]) <= 60)
         self.assertEqual(2, limited.json()["id"])
         self.assertEqual("no-store", limited["Cache-Control"])
+
+    def test_protocol_calls_do_not_spend_tool_call_limit(self) -> None:
+        # Arrange: claude.ai sends several protocol requests (discover, initialize, tools/list...) per tool call.
+        token = self._token()
+        protocol_messages = [
+            self._request("server/discover", request_id=1),
+            self._request("initialize", {"protocolVersion": "2025-11-25"}, 2),
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            self._request("tools/list", request_id=3),
+            self._request("ping", request_id=4),
+        ]
+
+        # Act
+        with patch.object(throttle, "MCP_RATE_PER_MIN", 1):
+            protocol_statuses = [self._post(message, token).status_code for message in protocol_messages]
+            tool_call = self._post(self._tool_call(5), token)
+            second_tool_call = self._post(self._tool_call(6), token)
+
+        # Assert
+        self.assertEqual([200, 200, 202, 200, 200], protocol_statuses)
+        self.assertEqual([200, 429], [tool_call.status_code, second_tool_call.status_code])
+
+    def test_protocol_rate_limit_429(self) -> None:
+        # Arrange
+        token = self._token()
+
+        # Act
+        with patch.object(throttle, "MCP_PROTOCOL_RATE_PER_MIN", 2):
+            responses = [self._post(self._request("tools/list", request_id=n), token) for n in range(3)]
+            tool_call = self._post(self._tool_call(9), token)
+
+        # Assert
+        self.assertEqual([200, 200, 429], [r.status_code for r in responses])
+        self.assertTrue(1 <= int(responses[2]["Retry-After"]) <= 60)
+        self.assertEqual(200, tool_call.status_code, "tool calls have their own counter")
 
     def test_rate_limit_is_per_connection(self) -> None:
         # Arrange
@@ -668,8 +706,8 @@ class McpEndpointTests(BaseTestCase):
 
         # Act
         with patch.object(throttle, "MCP_RATE_PER_MIN", 1):
-            first = self._post(self._request("ping"), token)
-            other_first = self._post(self._request("ping"), other_token)
+            first = self._post(self._tool_call(), token)
+            other_first = self._post(self._tool_call(), other_token)
 
         # Assert
         self.assertEqual([200, 200], [first.status_code, other_first.status_code])
@@ -680,17 +718,17 @@ class McpEndpointTests(BaseTestCase):
         self.connection.save(update_fields=["scope"])
         token = self._token(scope=f"{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}")
         write_tool = SimpleNamespace(name="update_issue_report", scope=MCP_SCOPE_WRITE)
-        write_call = self._request("tools/call", {"name": "update_issue_report", "arguments": {}})
+        write_call = self._tool_call(name="update_issue_report")
 
         # Act
         with (
             patch.object(protocol, get_tools.__name__, return_value=[write_tool]),
             patch.object(throttle, "MCP_WRITE_RATE_PER_MIN", 1),
         ):
-            read = self._post(self._request("ping"), token)
+            read = self._post(self._tool_call(), token)
             first_write = self._post(write_call, token)
             second_write = self._post(write_call, token)
-            read_after = self._post(self._request("ping"), token)
+            read_after = self._post(self._tool_call(), token)
 
         # Assert
         self.assertEqual(
@@ -698,14 +736,32 @@ class McpEndpointTests(BaseTestCase):
             [r.status_code for r in (read, first_write, second_write, read_after)],
         )
 
+    def test_write_calls_also_count_toward_tool_call_limit(self) -> None:
+        # Arrange
+        self.connection.scope = f"{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}"
+        self.connection.save(update_fields=["scope"])
+        token = self._token(scope=f"{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}")
+        write_tool = SimpleNamespace(name="update_issue_report", scope=MCP_SCOPE_WRITE)
+
+        # Act
+        with (
+            patch.object(protocol, get_tools.__name__, return_value=[write_tool]),
+            patch.object(throttle, "MCP_RATE_PER_MIN", 1),
+        ):
+            write = self._post(self._tool_call(name="update_issue_report"), token)
+            read = self._post(self._tool_call(), token)
+
+        # Assert
+        self.assertEqual([200, 429], [write.status_code, read.status_code])
+
     def test_rate_limit_not_spent_by_unauthenticated_calls(self) -> None:
         # Arrange
         token = self._token()
 
         # Act
         with patch.object(throttle, "MCP_RATE_PER_MIN", 1):
-            self._post(self._request("ping"), "bogus")
-            response = self._post(self._request("ping"), token)
+            self._post(self._tool_call(), "bogus")
+            response = self._post(self._tool_call(), token)
 
         # Assert
         self.assertEqual(200, response.status_code)
