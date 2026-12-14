@@ -31,7 +31,10 @@ from apps.content.models import Asset, RecitationQuality, RecitationSurahTrack
 from apps.content.repositories.generation_state import INTERRUPTED_ERROR, generation_in_progress
 from apps.content.repositories.recitation_generated_track import RecitationGeneratedTrackRepository, TimingsCopy
 from apps.content.services.admin.audio_probe import _run, file_sha256, probe_audio
-from apps.content.services.admin.recitation_waveform_peaks_service import RecitationWaveformPeaksService
+from apps.content.services.admin.recitation_waveform_peaks_service import (
+    RecitationWaveformPeaksService,
+    schedule_export_rebuild,
+)
 from apps.content.services.recitation_quality_resolution import refuse_generated_quality
 from apps.core.mixins.constants import QURAN_SURAHS
 from apps.core.ninja_utils.errors import ItqanError
@@ -284,7 +287,8 @@ class RecitationQualityGenerationService:
             source_path = temp_dir / "source.mp3"
             RecitationWaveformPeaksService._download_audio(track, source_path)
             source_probe = probe_audio(source_path)
-            self.repository.save_audio_fields(track.id, source_probe, file_sha256(source_path))
+            if self.repository.save_audio_fields(track.id, source_probe, file_sha256(source_path)):
+                schedule_export_rebuild(track)
 
             for bitrate in bitrates:
                 if not source_probe.bitrate_kbps or bitrate >= source_probe.bitrate_kbps:

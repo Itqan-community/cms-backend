@@ -174,13 +174,15 @@ class RecitationTrackRepository:
             self.model.objects.exclude(audio_file="").filter(sha256="").order_by("id").values_list("id", flat=True)
         )
 
-    def save_audio_fields(self, track_id: int, probe: AudioProbe, sha256: str) -> None:
-        self.model.objects.filter(pk=track_id).update(
-            bitrate_kbps=probe.bitrate_kbps,
-            sample_rate_hz=probe.sample_rate_hz,
-            channels=probe.channels,
-            sha256=sha256,
-        )
+    def save_audio_fields(self, track_id: int, probe: AudioProbe, sha256: str) -> bool:
+        """Store the measured audio fields; return whether any of them changed."""
+        values = {
+            "bitrate_kbps": probe.bitrate_kbps,
+            "sample_rate_hz": probe.sample_rate_hz,
+            "channels": probe.channels,
+            "sha256": sha256,
+        }
+        return bool(self.model.objects.filter(pk=track_id).exclude(**values).update(**values))
 
     def get_track_ids_for_waveform_peaks(self, only_missing: bool = True) -> list[int]:
         """Draft track ids with an audio file (peaks are for the editor, which edits drafts),
