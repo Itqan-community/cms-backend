@@ -532,7 +532,9 @@ class RecitationVersionService:
         """Draft changes not in any version would be lost by a restore: save them as a version first."""
         latest = self.repo.latest_version(quality.id)
         if latest is None or not _diff(
-            self.repo.quality_tracks(quality.id, published=False), self.repo.entries(latest.id)
+            # Locked: an editor save can't slip in between this check and the restore's writes.
+            self.repo.quality_tracks(quality.id, published=False, lock=True),
+            self.repo.entries(latest.id),
         ):
             return
         with override("en"):
