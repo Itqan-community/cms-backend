@@ -274,7 +274,8 @@ class RecitationQualityGenerationService:
             ) from exc
 
         result: dict[str, Any] = {"track_id": track.id, "asset_id": track.asset_id, "generated": [], "skipped": []}
-        if track.generated_from_id or track.quality.generated_from_id or not track.audio_file:
+        # Copies are made from the draft upload (B40) and published with the source's version.
+        if track.is_published or track.generated_from_id or track.quality.generated_from_id or not track.audio_file:
             return result
         bitrates = list(track.generation_bitrates_kbps or [])
         if not bitrates:
@@ -359,7 +360,7 @@ class RecitationQualityGenerationService:
         unique_ids = list(dict.fromkeys(track_ids))
         with transaction.atomic():
             tracks = list(
-                RecitationSurahTrack.objects.filter(publisher_q, id__in=unique_ids)
+                RecitationSurahTrack.objects.filter(publisher_q, id__in=unique_ids, is_published=False)
                 .filter(generated_from__isnull=True, quality__generated_from__isnull=True)
                 .select_related("asset")
                 .select_for_update(of=("self",))
@@ -409,9 +410,9 @@ class RecitationQualityGenerationService:
 
         counts = {"queued": 0, "skipped_in_progress": 0, "skipped_existing": 0, "skipped_upscale": 0}
         with transaction.atomic():
-            sources = RecitationSurahTrack.objects.filter(quality=quality, generated_from__isnull=True).exclude(
-                audio_file=""
-            )
+            sources = RecitationSurahTrack.objects.filter(
+                quality=quality, is_published=False, generated_from__isnull=True
+            ).exclude(audio_file="")
             if not dry_run:
                 sources = sources.select_for_update()
             rows = list(
@@ -454,7 +455,11 @@ class RecitationQualityGenerationService:
         updated = 0
         for source_id in source_track_ids:
             with transaction.atomic():
-                source = RecitationSurahTrack.objects.select_for_update(of=("self",)).filter(pk=source_id).first()
+                source = (
+                    RecitationSurahTrack.objects.select_for_update(of=("self",))
+                    .filter(pk=source_id, is_published=False)
+                    .first()
+                )
                 if source is None:
                     continue
                 for generated in self.repository.generated_tracks_of([source_id], lock=True):
@@ -464,32 +469,17 @@ class RecitationQualityGenerationService:
 
 
 def schedule_after_timings_copy(copy: TimingsCopy, *, peaks: bool) -> None:
-    """After commit: rebuild the generated quality's JSON, clear its caches, drop stale files, re-slice.
+    """After commit: hand replaced files to the reference-checked cleanup, compute the copy's waveform.
 
-    Call inside the transaction that copied the timings.
+    Call inside the transaction that copied the timings. The copy is a draft (B40): nothing
+    served changes, so there is no export to rebuild and no cache to clear until a publish.
     """
-    from apps.content.cache import invalidate_recitation_quality_cache
-    from apps.content.tasks import (
-        compute_track_waveform_peaks_task,
-        delete_recitation_track_files_task,
-        slice_recitation_track_task,
-        sync_recitations_json_task,
-    )
+    from apps.content.tasks import compute_track_waveform_peaks_task, queue_recitation_track_files_cleanup
 
-    track = copy.track
-    asset_id, quality_id, track_id = track.asset_id, track.quality_id, track.id
-    quality = track.quality
-    transaction.on_commit(
-        lambda: sync_recitations_json_task.delay(asset_id=asset_id, quality_id=quality_id), robust=True
-    )
-    transaction.on_commit(lambda: invalidate_recitation_quality_cache(asset_id, quality), robust=True)
-    if copy.stale_files:
-        stale = list(copy.stale_files)
-        transaction.on_commit(lambda: delete_recitation_track_files_task.delay(stale), robust=True)
+    track_id = copy.track.id
+    queue_recitation_track_files_cleanup(copy.stale_files)
     if peaks:
         transaction.on_commit(lambda: compute_track_waveform_peaks_task.delay(track_id), robust=True)
-    if copy.slice_audio:
-        transaction.on_commit(lambda: slice_recitation_track_task.delay(track_id), robust=True)
 
 
 def schedule_generated_timings_sync(*, track_ids: list[int] | None = None, quality_id: int | None = None) -> None:

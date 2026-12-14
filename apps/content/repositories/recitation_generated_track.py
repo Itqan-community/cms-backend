@@ -22,6 +22,7 @@ from apps.content.repositories.bulk_history import bulk_create_deletion_history
 from apps.content.repositories.recitation_quality import GENERATED_QUALITY_STATE_FIELDS
 from apps.content.repositories.recitation_track import RecitationTrackRepository
 from apps.content.repositories.storage_key_locks import lock_storage_keys
+from apps.core.uploads import recitation_draft_audio_key
 
 if TYPE_CHECKING:
     from apps.content.services.admin.audio_probe import AudioProbe
@@ -33,12 +34,6 @@ class TimingsCopy:
 
     track: RecitationSurahTrack
     stale_files: list[str]
-    slice_audio: bool
-
-
-def generated_track_key(asset_id: int, quality_id: int, surah_number: int) -> str:
-    """Same layout as uploaded tracks (``_build_key``), under the generated quality."""
-    return f"uploads/assets/{asset_id}/recitations/{quality_id}/{surah_number:03}.mp3"
 
 
 def generated_filename(source: RecitationSurahTrack, bitrate_kbps: int) -> str:
@@ -140,26 +135,39 @@ class RecitationGeneratedTrackRepository:
         offset_ms: int,
         quality_names: tuple[str, str],
     ) -> TimingsCopy | None:
-        """Store one transcoded copy as (or over) the generated track of ``source_id`` at ``bitrate_kbps``.
+        """Store one transcoded copy as (or over) the draft generated track of ``source_id`` at ``bitrate_kbps``.
 
-        Call inside ``transaction.atomic()``. Returns None when the source was deleted
-        meanwhile (nothing is stored). The file key is fixed per quality and surah, so its
-        lock is held until the row points at it, as for uploads.
+        Call inside ``transaction.atomic()``. ``source_id`` is a draft (B40) track: the copy is
+        a draft too, published with its source quality's version. Returns None when the source
+        was deleted meanwhile (nothing is stored). Like an upload, the copy gets a new storage
+        key, so a file a published row or a version still serves is never overwritten; the
+        key's lock is held until the row points at it.
         """
+        # The source quality first, then the track: creating a version locks them in that order.
+        quality_id = (
+            RecitationSurahTrack.objects.filter(pk=source_id, is_published=False)
+            .values_list("quality_id", flat=True)
+            .first()
+        )
+        if quality_id is None:
+            return None
+        list(RecitationQuality.objects.select_for_update().filter(pk=quality_id).values_list("pk", flat=True))
         source = (
             RecitationSurahTrack.objects.select_for_update(of=("self",))
             .select_related("quality")
-            .filter(pk=source_id)
+            .filter(pk=source_id, is_published=False)
             .first()
         )
         if source is None:
             return None
         quality = self.get_or_create_generated_quality(source.quality, bitrate_kbps, quality_names)
-        key = generated_track_key(source.asset_id, quality.id, source.surah_number)
+        key = recitation_draft_audio_key(source.asset_id, quality.id, source.surah_number)
         lock_storage_keys([key])
 
         existing = (
-            RecitationSurahTrack.objects.select_for_update().filter(quality=quality, surah_number=source.surah_number)
+            RecitationSurahTrack.objects.select_for_update().filter(
+                quality=quality, surah_number=source.surah_number, is_published=False
+            )
         ).first()
         storage = RecitationSurahTrack._meta.get_field("audio_file").storage
         with open(file_path, "rb") as fh:
@@ -199,8 +207,8 @@ class RecitationGeneratedTrackRepository:
     def copy_timings(self, source: RecitationSurahTrack, generated: RecitationSurahTrack) -> TimingsCopy:
         """Replace ``generated``'s ayah, word and sentence timings with the source's, shifted by its offset.
 
-        Times are clamped to [0, duration]. The old ayah timings' sliced files are returned
-        for removal after commit; the new ones are sliced again when the source has slices.
+        Both are draft rows (B40), which are never sliced. Times are clamped to [0, duration].
+        Sliced files of the old ayah timings, if any, are returned for removal after commit.
         """
         offset = generated.timing_offset_ms
         limit = generated.duration_ms or None
@@ -214,10 +222,8 @@ class RecitationGeneratedTrackRepository:
         stale_files = [t.audio_file.name for t in old_ayahs if t.audio_file]
 
         ayahs = []
-        slice_audio = False
         for t in RecitationAyahTiming.objects.filter(track_id=source.id).order_by("id"):
             start, end = _shift_ayah(t.start_ms, t.end_ms, offset, limit)
-            slice_audio = slice_audio or bool(t.audio_file)
             ayahs.append(
                 RecitationAyahTiming(
                     track_id=generated.id,
@@ -269,7 +275,7 @@ class RecitationGeneratedTrackRepository:
             timing_source._state.adding = True
             timing_source.save()
 
-        return TimingsCopy(track=generated, stale_files=stale_files, slice_audio=slice_audio)
+        return TimingsCopy(track=generated, stale_files=stale_files)
 
     def generated_tracks_of(self, source_ids: list[int], lock: bool = False) -> list[RecitationSurahTrack]:
         qs = RecitationSurahTrack.objects.filter(generated_from_id__in=source_ids).select_related("quality")

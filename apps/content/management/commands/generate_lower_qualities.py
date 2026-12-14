@@ -63,8 +63,9 @@ class Command(BaseCommand):
             except (ValueError, ItqanError) as exc:
                 raise CommandError(f"Invalid --bitrates: {options['bitrates']}") from exc
 
+        # Draft tracks (B40): the copies are drafts, published with their source quality's version.
         qs = RecitationSurahTrack.objects.filter(
-            generated_from__isnull=True, quality__generated_from__isnull=True
+            is_published=False, generated_from__isnull=True, quality__generated_from__isnull=True
         ).exclude(audio_file="")
         if options["track_ids"]:
             qs = qs.filter(id__in=options["track_ids"])
