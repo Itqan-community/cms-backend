@@ -169,9 +169,17 @@ class RecitationTrackRepository:
         ).exists()
 
     def get_track_ids_missing_audio_fields(self) -> list[int]:
-        """Track ids with an audio file whose Marqoom audio fields (sha256, bitrate...) are not filled yet."""
-        return list(
-            self.model.objects.exclude(audio_file="").filter(sha256="").order_by("id").values_list("id", flat=True)
+        """One track id per audio file whose Marqoom audio fields (sha256, bitrate...) are not filled yet.
+
+        Draft and published rows share files (B40) and measuring one row fills every row of its
+        file, so each file is read once.
+        """
+        return sorted(
+            self.model.objects.exclude(audio_file="")
+            .filter(sha256="")
+            .order_by("audio_file", "id")
+            .distinct("audio_file")
+            .values_list("id", flat=True)
         )
 
     def save_audio_fields(self, track_id: int, probe: AudioProbe, sha256: str) -> bool:
