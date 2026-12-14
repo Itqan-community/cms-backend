@@ -43,6 +43,13 @@ _LEVEL_SQL = {
     ),
 }
 _SOURCE_SKIP = {"id", "track", "created_at", "updated_at"}
+_LOCKED_TABLES = (
+    "content_recitationsurahtrack",
+    "content_recitationayahtiming",
+    "content_recitationwordtiming",
+    "content_recitationsentencetiming",
+    "content_recitationtimingsource",
+)
 
 
 def _canonical(value):
@@ -76,6 +83,12 @@ def create_initial_versions(apps, schema_editor):
     AssetVersion = apps.get_model("content", "AssetVersion")
     AssetLanguage = apps.get_model("content", "AssetLanguage")
     connection = schema_editor.connection if schema_editor is not None else default_connection
+    if connection.vendor == "postgresql":
+        # The previous release keeps serving (and saving timings) while this runs: hold its
+        # writers off until the migration commits, so each fingerprint and the snapshot stored
+        # under it are read from the same state.
+        with connection.cursor() as cursor:
+            cursor.execute(f"LOCK TABLE {', '.join(_LOCKED_TABLES)} IN SHARE MODE")  # nosec B608 - constant names
 
     source_fields = [
         f.attname
