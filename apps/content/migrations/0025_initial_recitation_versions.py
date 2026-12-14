@@ -56,6 +56,14 @@ def _fingerprint(ayahs, words, sentences, source):
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
+def _ayah_sort_key(ayah_key: str) -> tuple:
+    """Numeric order for "surah:ayah" keys; any other stored key sorts after them, by text."""
+    try:
+        return (0, *(int(part) for part in ayah_key.split(":")))
+    except ValueError:
+        return (1, ayah_key)
+
+
 def create_initial_versions(apps, schema_editor):
     RecitationQuality = apps.get_model("content", "RecitationQuality")
     RecitationSurahTrack = apps.get_model("content", "RecitationSurahTrack")
@@ -161,7 +169,7 @@ def create_initial_versions(apps, schema_editor):
                 if tid in sources:
                     bucket(tid)["source"] = sources[tid]
             for item in data.values():
-                item["ayahs"].sort(key=lambda r: tuple(int(p) for p in r[0].split(":")))
+                item["ayahs"].sort(key=lambda r: _ayah_sort_key(r[0]))
             RecitationTimingSnapshot.objects.bulk_create(
                 [
                     RecitationTimingSnapshot(
