@@ -429,6 +429,16 @@ The protected-resource metadata (RFC 9728) is served at `/.well-known/oauth-prot
 
 Every response carries `Cache-Control: no-store`. Methods: `initialize` (negotiates `2025-11-25` or `2025-06-18`; a request for `2026-07-28`, which has no handshake, or any other version gets `2025-11-25`), `ping`, `tools/list`, `tools/call`; notifications get 202. `server/discover` and any other method get `-32601`, which makes the Claude clients fall back to `initialize` at `2025-11-25`. A connection's `last_used_at` is updated at most once a minute.
 
+### How tools reach the portal
+
+Tools do not re-implement portal logic. Each one calls a `/portal/` endpoint in-process (`apps.mcp.dispatch.call_portal`), through Django's full middleware stack, as the connection's user on the connection's publisher. The portal's own permission checks, `PublisherMiddleware`, history attribution and error messages therefore apply unchanged, and removing a user from the publisher takes effect on their next call.
+
+- **Identity.** The user is passed in the WSGI environ key `fanar.mcp.user`. HTTP headers only reach environ as `HTTP_*`, so no client can set it. `InProcessAuth`, first in the portal's `internal_auth`, reads only that key and accepts only an active `User`; any other value is a 401, never a fall back to other credentials. It is not in the OpenAPI schema.
+- **Publisher.** `X-Tenant` is always the connection's publisher id. Tool arguments cannot choose it.
+- **Nothing is carried over** from the `/mcp/` request: no cookies, session, `Authorization` or other headers. The inner request has only `Host` (the API host of `MCP_RESOURCE_URI`), the proxy HTTPS header when that host is HTTPS, `X-Tenant`, `Accept-Language` (the active language) and, with a body, `Content-Type: application/json`.
+- **Paths.** Only paths under `/portal/` are allowed, checked after percent-decoding and dot-segment normalisation; encoded `?`, `#`, `%` and backslashes are refused.
+- **Usage.** `PublicListCacheMiddleware` and `AppTaggingMiddleware` skip in-process requests, so they never count as public traffic.
+
 ---
 
 ## Application Self-Identification (API Keys)
