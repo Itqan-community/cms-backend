@@ -374,7 +374,10 @@ class RecitationVersionService:
                 to_create.append(entry)
             stale += [row.id for surah, row in published.items() if surah not in wanted]
             track_repo = RecitationTrackRepository()
-            cleanup = track_repo.delete_recitation_tracks(self.repo.tracks_by_ids(stale)) if stale else []
+            # Replaced rows' ayah slices stay downloadable for a while: apps may hold their URLs.
+            cleanup = (
+                track_repo.delete_recitation_tracks(self.repo.tracks_by_ids(stale), defer_slices=True) if stale else []
+            )
             new_track_ids = self.repo.create_published_tracks(quality, to_create)
             self.repo.set_published_version(quality, version, reason=reason)
 
@@ -441,7 +444,7 @@ class RecitationVersionService:
                 )
             published = self.repo.quality_tracks(quality.id, published=True, lock=True)
             cleanup = RecitationTrackRepository().delete_recitation_tracks(
-                self.repo.tracks_by_ids([t.id for t in published])
+                self.repo.tracks_by_ids([t.id for t in published]), defer_slices=True
             )
             self.repo.unpublish(quality, previous, reason=reason)
             self._after_unpublish_commit(quality, cleanup)

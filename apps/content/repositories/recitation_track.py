@@ -16,6 +16,7 @@ from apps.content.models import (
     RecitationWordTiming,
 )
 from apps.content.repositories.bulk_history import bulk_create_deletion_history
+from apps.content.repositories.storage_deletion import StorageDeletionRepository
 from apps.content.repositories.storage_key_locks import lock_storage_keys
 
 
@@ -75,9 +76,12 @@ class RecitationTrackRepository:
             upload_finished_at=upload_finished_at,
         )
 
-    def delete_recitation_tracks(self, tracks: list[RecitationSurahTrack]) -> list[str]:
+    def delete_recitation_tracks(self, tracks: list[RecitationSurahTrack], *, defer_slices: bool = False) -> list[str]:
         """
         Delete ``tracks`` with their ayah, word and sentence timings; return their storage names.
+
+        ``defer_slices`` (published rows replaced or withdrawn): their ayah slices are not
+        returned but kept for ``REPLACED_SLICE_RETENTION``, since apps may still hold their URLs.
 
         A full quality is 114 tracks and ~6,200 ayah timings. Deleting them through the ORM
         fires the per-row ``post_delete`` signals (one audit insert and one storage call each),
@@ -98,7 +102,11 @@ class RecitationTrackRepository:
         RecitationAyahTiming.objects.filter(track_id__in=track_ids)._raw_delete(RecitationAyahTiming.objects.db)
         self.model.objects.filter(id__in=track_ids)._raw_delete(self.model.objects.db)
 
-        file_names = [timing.audio_file.name for timing in timings if timing.audio_file]
+        slice_names = [timing.audio_file.name for timing in timings if timing.audio_file]
+        if defer_slices:
+            StorageDeletionRepository().defer(slice_names)
+            slice_names = []
+        file_names = slice_names
         for track in tracks:
             file_names.extend(f.name for f in (track.audio_file, track.waveform_peaks) if f)
         return file_names

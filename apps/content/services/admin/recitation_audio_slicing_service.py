@@ -15,6 +15,7 @@ from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 
 from apps.content.models import RecitationAyahTiming, RecitationSurahTrack
+from apps.content.repositories.storage_deletion import StorageDeletionRepository
 from apps.content.repositories.storage_key_locks import lock_storage_keys
 from apps.core.ninja_utils.errors import ItqanError
 from apps.core.uploads import recitation_ayah_slice_key
@@ -226,14 +227,12 @@ class RecitationAudioSlicingService:
 
                     # Persist the sliced file reference on the timing row. The key is
                     # content-addressed, so re-slicing unchanged content writes the same object;
-                    # a slice under an older name (the fixed pre-B40 key) is removed after
-                    # commit. size_bytes comes from the actual on-disk file, not an approximation.
+                    # a slice under an older name (the fixed pre-B40 key) is
+                    # kept for a while (apps may hold its URL), then deleted if unused (B40-245).
+                    # size_bytes comes from the actual on-disk file, not an approximation.
                     old_name = timing.audio_file.name if timing.audio_file else ""
                     if old_name and old_name != key:
-                        transaction.on_commit(
-                            lambda name=old_name: _delete_storage_files([name]),
-                            robust=True,
-                        )
+                        StorageDeletionRepository().defer([old_name])
                     timing.audio_file = key
                     timing.size_bytes = file_size
                     timing.save(update_fields=["audio_file", "size_bytes"])
@@ -382,9 +381,3 @@ class RecitationAudioSlicingService:
                 message=_("Failed to slice ayah audio with ffmpeg."),
                 status_code=503,
             )
-
-
-def _delete_storage_files(file_names: list[str]) -> None:
-    from apps.content.tasks import delete_storage_files_task
-
-    delete_storage_files_task.delay(file_names)
