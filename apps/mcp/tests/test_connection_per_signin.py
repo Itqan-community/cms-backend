@@ -17,6 +17,7 @@ from oauth2_provider.settings import oauth2_settings
 from apps.mcp.auth import McpAuthError, authenticate_mcp_request
 from apps.mcp.constants import MCP_MAX_ACTIVE_CONNECTIONS, MCP_SCOPE_READ, MCP_SCOPE_WRITE
 from apps.mcp.models import McpConnection, McpTokenLink
+from apps.mcp.oauth_validator import McpOAuth2Validator
 from apps.mcp.tests.oauth_helpers import CLAUDE_CODE_CIMD_URL, CLAUDE_CODE_REDIRECT_URI, url_query
 from apps.mcp.tests.test_consent import _ConsentTestCase
 from apps.publishers.models import Publisher, PublisherMember
@@ -443,6 +444,46 @@ class ConnectionPerSignInTests(_ConsentTestCase):
         self.assertEqual(400, response.status_code, response.content)
         self.assertEqual("invalid_grant", response.json()["error"])
         self.assertFalse(AccessToken.objects.exists())
+
+    def test_refresh_where_connection_revoked_but_token_still_live_should_mint_nothing(self):
+        # Arrange: the connection is revoked while its refresh token is still live (a refresh that raced the
+        # revoke, or a token that escaped it).
+        first = self._sign_in(self.publisher)
+        connection = McpConnection.objects.get(user=self.user)
+        McpConnection.objects.filter(pk=connection.pk).update(revoked_at=timezone.now())
+
+        # Act
+        response = self._refresh(first["refresh_token"])
+
+        # Assert: refused, and the rotation rolled back: no new token, the old pair untouched.
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("invalid_grant", response.json()["error"])
+        self.assertEqual(
+            [self._stored(first["access_token"]).pk], list(AccessToken.objects.values_list("pk", flat=True))
+        )
+        self.assertEqual(1, RefreshToken.objects.count())
+        self.assertIsNone(RefreshToken.objects.get().revoked)
+
+    def test_refresh_where_connection_revoked_after_token_validated_should_mint_nothing(self):
+        # Arrange: the revoke commits between DOT validating the refresh token and saving the new pair.
+        first = self._sign_in(self.publisher)
+        connection = McpConnection.objects.get(user=self.user)
+        validate = McpOAuth2Validator.validate_refresh_token
+
+        def validate_then_revoke(validator, *args, **kwargs):
+            valid = validate(validator, *args, **kwargs)
+            McpConnection.objects.get(pk=connection.pk).revoke()
+            return valid
+
+        # Act
+        with patch.object(McpOAuth2Validator, validate.__name__, validate_then_revoke):
+            response = self._refresh(first["refresh_token"])
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("invalid_grant", response.json()["error"])
+        self.assertFalse(AccessToken.objects.exists())
+        self.assertFalse(RefreshToken.objects.filter(revoked__isnull=True).exists())
 
     def test_authenticate_where_connection_revoked_after_a_racing_refresh_should_reject(self):
         # Arrange: a token linked to a connection that is already revoked (a refresh that raced the revoke).
