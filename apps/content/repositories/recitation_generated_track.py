@@ -65,6 +65,14 @@ class RecitationGeneratedTrackRepository:
             generation_status=status, generation_error=error, updated_at=timezone.now()
         )
 
+    def fail_pending_generation(self, track_id: int, error: str) -> None:
+        """Mark the track failed with ``error`` if it is still waiting for its job (a job that started wins)."""
+        self.model.objects.filter(pk=track_id, generation_status=RecitationSurahTrack.GenerationStatus.PENDING).update(
+            generation_status=RecitationSurahTrack.GenerationStatus.FAILED,
+            generation_error=error,
+            updated_at=timezone.now(),
+        )
+
     def request_generation(self, track_ids: list[int], bitrates_kbps: list[int]) -> int:
         """Mark source tracks as waiting for the generation job with these bitrates."""
         return self.model.objects.filter(pk__in=track_ids, generated_from__isnull=True).update(

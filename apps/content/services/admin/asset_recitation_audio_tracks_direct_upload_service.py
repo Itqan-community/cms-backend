@@ -21,7 +21,7 @@ from apps.content.repositories.recitation_track import RecitationTrackRepository
 from apps.content.repositories.storage_key_locks import lock_storage_keys
 from apps.content.services.recitation import RecitationService
 from apps.content.services.recitation_quality_resolution import resolve_quality_for_asset
-from apps.content.tasks import compute_track_waveform_peaks_task, generate_track_qualities_task
+from apps.content.tasks import compute_track_waveform_peaks_task
 from apps.core.ninja_utils.errors import ItqanError
 from apps.core.uploads import recitation_draft_audio_key
 from apps.mixins.recitations_helpers import extract_surah_number_from_mp3_filename, get_mp3_duration_ms
@@ -317,7 +317,10 @@ class AssetRecitationAudioTracksDirectUploadService:
         track_id = track.id
         transaction.on_commit(lambda: compute_track_waveform_peaks_task.delay(track_id), robust=True)
         if generation_bitrates_kbps:
-            transaction.on_commit(lambda: generate_track_qualities_task.delay(track_id), robust=True)
+            # Imported here: the generation service's imports lead back to this module via admin.
+            from apps.content.services.admin.recitation_quality_generation_service import dispatch_generation
+
+            transaction.on_commit(lambda: dispatch_generation(track_id), robust=True)
 
         logger.info(
             f"Multipart upload complete [asset_id={asset_id}, quality_id={resolved_quality_id}, "

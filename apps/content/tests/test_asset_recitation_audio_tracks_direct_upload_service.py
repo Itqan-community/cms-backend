@@ -14,6 +14,7 @@ from apps.content.services.admin import asset_recitation_audio_tracks_direct_upl
 from apps.content.services.admin.asset_recitation_audio_tracks_direct_upload_service import (
     AssetRecitationAudioTracksDirectUploadService,
 )
+from apps.content.tasks import generate_track_qualities_task
 from apps.core.ninja_utils.errors import ItqanError
 from apps.core.tests.base import BaseTestCase
 
@@ -255,6 +256,39 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
 
         # Assert
         mock_delay.assert_called_once_with(result["trackId"])
+
+    def test_finish_upload_where_generation_queue_unavailable_should_keep_the_upload_and_mark_failed(self):
+        # Arrange
+        asset, quality = self._make_asset_with_default_quality()
+        key = f"uploads/assets/{asset.id}/recitations/{quality.id}/002.mp3"
+        s3 = Mock()
+        s3.complete_multipart_upload.return_value = {}
+        service = AssetRecitationAudioTracksDirectUploadService()
+
+        # Act
+        with (
+            patch.object(service, "_get_s3_client", return_value=s3),
+            patch.object(
+                asset_recitation_audio_tracks_direct_upload_service.compute_track_waveform_peaks_task, "delay"
+            ),
+            patch.object(generate_track_qualities_task, "delay", side_effect=ConnectionError("broker down")),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            result = service.finish_upload(
+                key=key,
+                upload_id="upload-1",
+                parts=[{"ETag": "etag-1", "PartNumber": 1}],
+                asset_id=asset.id,
+                filename="002.mp3",
+                size_bytes=1024,
+                duration_ms=1000,
+                generation_bitrates_kbps=[64],
+            )
+
+        # Assert
+        track = RecitationSurahTrack.objects.get(pk=result["trackId"])
+        self.assertEqual(RecitationSurahTrack.GenerationStatus.FAILED, track.generation_status)
+        self.assertEqual("queue_unavailable", track.generation_error)
 
     def test_finish_upload_where_size_and_duration_not_provided_should_compute_via_server_fallback(self):
         # Frontend omits size_bytes and duration_ms — server falls back to head_object for
