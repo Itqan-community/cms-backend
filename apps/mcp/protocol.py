@@ -76,7 +76,7 @@ def required_scope(message: dict) -> str:
     Looked up across every tool (not only the ones the caller may see), so a write call by a read-only
     connection gets 403 ``insufficient_scope`` and the client can ask the user for more.
     """
-    if message.get("method") != "tools/call" or "id" not in message:
+    if not is_tool_call(message):
         return MCP_SCOPE_READ
     params = message.get("params")
     name = params.get("name") if isinstance(params, dict) else None
@@ -84,6 +84,11 @@ def required_scope(message: dict) -> str:
         if tool.name == name:
             return tool.scope
     return MCP_SCOPE_READ
+
+
+def is_tool_call(message: dict) -> bool:
+    """A ``tools/call`` request (a notification with that method does nothing and is not one)."""
+    return message.get("method") == "tools/call" and "id" in message
 
 
 def result_response(request_id: Any, result: dict) -> dict:
