@@ -28,19 +28,17 @@ SUMMARY_AR = "الإصدار الأول"
 _LEVEL_SQL = {
     "ayahs": (
         "content_recitationayahtiming",
-        "concat_ws('|', ayah_key, start_ms, end_ms, coalesce(confidence::text, ''))",
+        "json_build_array(ayah_key, start_ms, end_ms, confidence)::text",
         'ayah_key COLLATE "C"',
     ),
     "words": (
         "content_recitationwordtiming",
-        "concat_ws('|', ayah_key, \"order\", coalesce(position::text, ''), text, start_ms, end_ms, "
-        "coalesce(confidence::text, ''), repetition_type)",
+        "json_build_array(ayah_key, \"order\", position, text, start_ms, end_ms, confidence, repetition_type)::text",
         'ayah_key COLLATE "C", "order"',
     ),
     "sentences": (
         "content_recitationsentencetiming",
-        "concat_ws('|', index, start_ayah, end_ayah, text, start_ms, end_ms, "
-        "coalesce(confidence::text, ''), repetition_type)",
+        "json_build_array(index, start_ayah, end_ayah, text, start_ms, end_ms, confidence, repetition_type)::text",
         "index",
     ),
 }
@@ -96,7 +94,7 @@ def create_initial_versions(apps, schema_editor):
         with connection.cursor() as cursor:
             for level, (table, row_sql, order_sql) in _LEVEL_SQL.items():
                 cursor.execute(
-                    f"SELECT track_id, md5(string_agg({row_sql}, E'\\n' ORDER BY {order_sql})) "  # noqa: S608  # nosec B608 - constant SQL fragments
+                    f"SELECT track_id, md5('[' || string_agg({row_sql}, ',' ORDER BY {order_sql}) || ']') "  # noqa: S608  # nosec B608 - constant SQL fragments
                     f"FROM {table} WHERE track_id = ANY(%s) GROUP BY track_id",
                     [track_ids],
                 )
