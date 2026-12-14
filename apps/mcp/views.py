@@ -14,7 +14,12 @@ from django.views.decorators.csrf import csrf_exempt
 
 from apps.mcp import protocol
 from apps.mcp.auth import McpAuthError, authenticate_mcp_request, require_scope
-from apps.mcp.constants import MCP_MAX_BODY_BYTES, MCP_SCOPE_WRITE, SUPPORTED_PROTOCOL_VERSIONS
+from apps.mcp.constants import (
+    LEGACY_PROTOCOL_VERSIONS,
+    MCP_MAX_BODY_BYTES,
+    MCP_SCOPE_WRITE,
+    SUPPORTED_PROTOCOL_VERSIONS,
+)
 from apps.mcp.throttle import allow_call
 
 PROTOCOL_VERSION_HEADER = "MCP-Protocol-Version"
@@ -61,7 +66,8 @@ def mcp_endpoint(request: HttpRequest) -> HttpResponse:
 
     protocol_version = request.headers.get(PROTOCOL_VERSION_HEADER) or protocol.DEFAULT_PROTOCOL_VERSION
     if protocol_version not in SUPPORTED_PROTOCOL_VERSIONS:
-        data = {"supported": list(SUPPORTED_PROTOCOL_VERSIONS), "requested": protocol_version}
+        # Only the versions we actually serve; listing 2026-07-28 would invite a modern retry.
+        data = {"supported": list(LEGACY_PROTOCOL_VERSIONS), "requested": protocol_version}
         body = protocol.error_response(
             request_id, protocol.UNSUPPORTED_PROTOCOL_VERSION, "Unsupported protocol version", data
         )

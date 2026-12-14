@@ -427,7 +427,7 @@ The protected-resource metadata (RFC 9728) is served at `/.well-known/oauth-prot
 | 400 | Malformed JSON (`-32700`), a batch or non-object body (`-32600`), an unsupported `MCP-Protocol-Version` (`-32022`). |
 | 429 + `Retry-After` | Per connection and minute: over 120 tool calls (`tools/call`), over 20 write-tool calls (also counted as tool calls), or over 600 other requests (`initialize`, `ping`, `tools/list`, notifications...). |
 
-Every response carries `Cache-Control: no-store`. Methods: `initialize` (negotiates `2026-07-28`, `2025-11-25` or `2025-06-18`), `ping`, `tools/list`, `tools/call`; notifications get 202. `server/discover` and any other method get `-32601`, which makes the Claude clients fall back to `initialize` at `2025-11-25`. A connection's `last_used_at` is updated at most once a minute.
+Every response carries `Cache-Control: no-store`. Methods: `initialize` (negotiates `2025-11-25` or `2025-06-18`; a request for `2026-07-28`, which has no handshake, or any other version gets `2025-11-25`), `ping`, `tools/list`, `tools/call`; notifications get 202. `server/discover` and any other method get `-32601`, which makes the Claude clients fall back to `initialize` at `2025-11-25`. A connection's `last_used_at` is updated at most once a minute.
 
 ---
 

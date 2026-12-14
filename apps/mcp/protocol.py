@@ -4,6 +4,8 @@
 speaks that revision, and a client that gets a result stays on it for every later request, which then needs
 per-request ``_meta`` validation, ``Mcp-Method``/``Mcp-Name`` header checks and ``resultType`` on every
 result. Both Claude clients fall back to ``initialize`` at 2025-11-25 on -32601 (spike, spec §6).
+For the same reason ``initialize`` negotiates only ``LEGACY_PROTOCOL_VERSIONS``: 2026-07-28 has no handshake,
+so a request for it gets 2025-11-25. The 2026-07-28 header is still accepted so the discover probe gets -32601.
 """
 
 import functools
@@ -13,12 +15,12 @@ from typing import Any
 from django.conf import settings
 
 from apps.mcp.auth import McpContext
-from apps.mcp.constants import MCP_SCOPE_READ, MCP_SCOPE_WRITE, SUPPORTED_PROTOCOL_VERSIONS
+from apps.mcp.constants import LEGACY_PROTOCOL_VERSIONS, MCP_SCOPE_READ, MCP_SCOPE_WRITE
 from apps.mcp.tools import ToolResult, call_tool, get_tools
 
 # Version for requests without an MCP-Protocol-Version header (initialize) and for an initialize asking for
 # a version we don't support: the newest revision that has the initialize handshake.
-DEFAULT_PROTOCOL_VERSION = "2025-11-25"
+DEFAULT_PROTOCOL_VERSION = LEGACY_PROTOCOL_VERSIONS[0]
 
 PARSE_ERROR = -32700
 INVALID_REQUEST = -32600
@@ -109,7 +111,7 @@ def is_valid_id(value: object) -> bool:
 
 def _initialize(params: dict) -> dict:
     requested = params.get("protocolVersion")
-    version = requested if requested in SUPPORTED_PROTOCOL_VERSIONS else DEFAULT_PROTOCOL_VERSION
+    version = requested if requested in LEGACY_PROTOCOL_VERSIONS else DEFAULT_PROTOCOL_VERSION
     return {
         "protocolVersion": version,
         "capabilities": {"tools": {}},

@@ -23,6 +23,8 @@ MCP_ENDPOINT_PATH = "/mcp"
 MCP_MAX_BODY_BYTES = 1_048_576
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2026-07-28", "2025-11-25", "2025-06-18")
+# The versions with an initialize handshake: the only ones /mcp/ actually serves (see apps/mcp/protocol.py).
+LEGACY_PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18")
 
 # WSGI environ key the in-process dispatcher uses to pass the user; HTTP headers only reach environ as HTTP_*.
 INPROCESS_USER_ENVIRON_KEY = "fanar.mcp.user"
