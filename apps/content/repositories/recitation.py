@@ -270,6 +270,15 @@ class RecitationRepository(BaseRecitationRepository):
         skips the per-row ``post_delete`` signals (one audit insert and one storage call
         each): the history tombstones are written in one bulk insert instead.
         """
+        # Lock the quality's tracks first, in id order as timing uploads do: a generation job
+        # copying these timings (it locks its source track) then either finishes before this
+        # delete selects the copies to re-sync, or waits and copies the emptied timings.
+        list(
+            RecitationSurahTrack.objects.filter(asset_id=asset_id, quality_id=quality_id)
+            .order_by("id")
+            .select_for_update(of=("self",))
+            .values_list("id", flat=True)
+        )
         for finer in (RecitationWordTiming, RecitationSentenceTiming, RecitationTimingSource):
             # No files and no history on these: a raw delete skips the per-row signals.
             finer.objects.filter(
