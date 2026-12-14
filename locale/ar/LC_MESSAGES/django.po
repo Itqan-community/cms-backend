@@ -952,6 +952,12 @@ msgstr "اكتب تعليقًا يوضح ما يحتاج إلى إصلاح."
 msgid "This version was already published; its review can't change."
 msgstr "نُشر هذا الإصدار من قبل، فلا يمكن تغيير مراجعته."
 
+msgid "Give a reason for unpublishing this quality."
+msgstr "اذكر سبب إلغاء نشر هذه الجودة."
+
+msgid "This quality has no published version."
+msgstr "ليس لهذه الجودة إصدار منشور."
+
 msgid "A version that was published can't be deleted."
 msgstr "لا يمكن حذف إصدار سبق نشره."
 
@@ -2156,8 +2162,6 @@ msgstr[2] "مدخلان"
 msgstr[3] "مدخلات"
 msgstr[4] "مدخلاً"
 msgstr[5] "مدخل"
-
-
 
 #~ msgid "API key has expired."
 #~ msgstr "انتهت صلاحية مفتاح API."
