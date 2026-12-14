@@ -16,7 +16,7 @@ from apps.content.models import (
     RecitationSurahTrack,
     StatusChoice,
 )
-from apps.content.tests.served_tracks import serve_quality, served_track
+from apps.content.tests.served_tracks import ServeNewRecitationsMixin, serve_quality, served_track
 from apps.core.ninja_utils.paginations import DEFAULT_PAGE_SIZE
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
@@ -71,7 +71,7 @@ class QualityCacheTokenTest(BaseTestCase):
         self.assertLessEqual(len(token), 32)
 
 
-class PublicRecitationQualityFilteringTest(BaseTestCase):
+class PublicRecitationQualityFilteringTest(ServeNewRecitationsMixin, BaseTestCase):
     """
     Covers the public contract for qualities: omitting ?quality must behave exactly as it
     did before qualities existed, and naming one must serve that variant only.
@@ -261,6 +261,7 @@ class PublicRecitationQualityFilteringTest(BaseTestCase):
     def test_list_tracks_where_quality_has_no_published_version_should_return_404(self):
         # Arrange - drafts exist, but nothing of the quality was published (B40)
         video = RecitationQuality.objects.create(asset=self.asset, name="Video", name_en="Video")
+        RecitationQuality.objects.filter(pk=video.pk).update(published_version=None)
         RecitationSurahTrack.objects.create(asset=self.asset, quality=video, surah_number=1, audio_file="x/001.mp3")
         self.authenticate_client(self.app)
 
@@ -358,7 +359,9 @@ class PublicRecitationQualityFilteringTest(BaseTestCase):
         self.assertTrue(all(len(r["qualities"]) == 2 for r in response.json()["results"]))
 
         quality_queries = [q["sql"] for q in captured.captured_queries if "content_recitationquality" in q["sql"]]
-        prefetch_queries = [sql for sql in quality_queries if 'FROM "content_recitationquality"' in sql]
+        # The listing's served-quality EXISTS subquery reads the table too; only a SELECT of
+        # quality rows is a fetch.
+        prefetch_queries = [sql for sql in quality_queries if sql.startswith('SELECT "content_recitationquality"."id"')]
         self.assertEqual(1, len(prefetch_queries), prefetch_queries)
 
     def test_list_tracks_where_timings_differ_per_quality_should_return_the_requested_variant(self):

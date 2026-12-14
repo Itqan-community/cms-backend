@@ -254,3 +254,61 @@ class SharedFilesTests(DraftAndPublishedTracksTestBase):
         # Assert
         delay.assert_called_once()
         self.assertEqual(3, len(delay.call_args.args[0]))
+
+
+class UnpublishedRecitationsHiddenFromListsTests(DraftAndPublishedTracksTestBase):
+    """B40-248: a recitation with nothing published stays off consumer lists until its first publish."""
+
+    def setUp(self):
+        super().setUp()
+        self.asset.in_tenants = True
+        self.asset.in_gallery = True
+        self.asset.save(update_fields=["in_tenants", "in_gallery"])
+        RecitationSurahTrack.objects.create(asset=self.asset, quality=self.quality, surah_number=1)
+
+    def listed_ids(self) -> dict[str, list[int]]:
+        self.authenticate_client(baker.make("oauth2_provider.Application", client_type="confidential"))
+        public = self.client.get("/recitations/")
+        self.authenticate_user(self.staff)
+        gallery = self.client.get("/cms-api/recitations/")
+        assets = self.client.get("/cms-api/assets/", {"category": "recitation"})
+        for response in (public, gallery, assets):
+            self.assertEqual(200, response.status_code, response.content)
+        return {
+            "public": [r["id"] for r in public.json()["results"]],
+            "gallery": [r["id"] for r in gallery.json()["results"]],
+            "assets": [a["id"] for a in assets.json()["results"]],
+        }
+
+    def test_list_recitations_where_nothing_published_should_leave_the_recitation_out(self):
+        # Act
+        ids = self.listed_ids()
+
+        # Assert
+        self.assertNotIn(self.asset.id, ids["public"])
+        self.assertNotIn(self.asset.id, ids["gallery"])
+        self.assertNotIn(self.asset.id, ids["assets"])
+
+    def test_list_recitations_where_a_visible_quality_is_published_should_list_it(self):
+        # Arrange
+        serve_quality(self.quality)
+
+        # Act
+        ids = self.listed_ids()
+
+        # Assert
+        self.assertIn(self.asset.id, ids["public"])
+        self.assertIn(self.asset.id, ids["gallery"])
+        self.assertIn(self.asset.id, ids["assets"])
+
+    def test_list_recitations_where_only_a_hidden_quality_is_published_should_leave_it_out(self):
+        # Arrange
+        serve_quality(self.quality)
+        self.quality.is_visible = False
+        self.quality.save(update_fields=["is_visible"])
+
+        # Act
+        ids = self.listed_ids()
+
+        # Assert
+        self.assertNotIn(self.asset.id, ids["public"])

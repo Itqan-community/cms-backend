@@ -16,12 +16,13 @@ from apps.content.models import (
     StatusChoice,
 )
 from apps.content.tests.publishing import publish
+from apps.content.tests.served_tracks import ServeNewRecitationsMixin
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
 from apps.users.models import User
 
 
-class AssetChannelsSurfacesTest(BaseTestCase):
+class AssetChannelsSurfacesTest(ServeNewRecitationsMixin, BaseTestCase):
     """Turning one channel off hides the asset on that surface only."""
 
     def setUp(self):

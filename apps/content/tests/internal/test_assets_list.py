@@ -15,12 +15,12 @@ from apps.content.models import (
     StatusChoice,
 )
 from apps.content.tests.publishing import make_visible
-from apps.content.tests.served_tracks import baker_served_track
+from apps.content.tests.served_tracks import ServeNewRecitationsMixin, baker_served_track
 from apps.content.tests.tagging import tagged
 from apps.core.tests.base import BaseTestCase
 
 
-class ListAssetTest(BaseTestCase):
+class ListAssetTest(ServeNewRecitationsMixin, BaseTestCase):
     def test_list_asset_should_return_all_available_assets(self):
         # Arrange
         make_visible(
