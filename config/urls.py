@@ -8,6 +8,7 @@ from django.views.generic import TemplateView
 from oauth2_provider import urls as oauth2_urls
 from oauth2_provider.views import OAuthProtectedResourceMetadataView, OAuthServerMetadataView
 
+from apps.mcp.views import mcp_endpoint
 from apps.mcp.views_oauth import McpAwareAuthorizationView
 from config.cms_api import cms_api, cms_auth_api
 from config.developers_api import developers_api
@@ -44,6 +45,10 @@ urlpatterns = [
     # RFC 8414 path insertion for the issuer <api>/o, which both Claude clients fetch; DOT only serves
     # /o/.well-known/oauth-authorization-server.
     path(".well-known/oauth-authorization-server/o", OAuthServerMetadataView.as_view()),
+    # MCP endpoint (spec §1); 404 while MCP_ENABLED is off. Both forms: clients POST to the resource
+    # identifier <api>/mcp, and APPEND_SLASH cannot redirect a POST. Before the "" developers API mount.
+    path("mcp", mcp_endpoint),
+    path("mcp/", mcp_endpoint),
     # Internal API mount
     path("cms-api/", cms_api.urls),
     # Tenant API mount

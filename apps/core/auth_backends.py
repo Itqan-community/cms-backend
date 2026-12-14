@@ -4,6 +4,7 @@ from django.core.exceptions import SuspiciousOperation
 from oauth2_provider.backends import OAuth2Backend
 from oauth2_provider.oauth2_backends import get_oauthlib_core
 
+from apps.mcp.constants import MCP_ENDPOINT_PATH
 from apps.mcp.oauth import is_mcp_resource
 
 
@@ -16,6 +17,9 @@ class FanarOAuth2Backend(OAuth2Backend):
 
     def authenticate(self, request=None, **credentials):
         if request is None:
+            return None
+        if request.path_info.rstrip("/") == MCP_ENDPOINT_PATH:
+            # The MCP endpoint authenticates its bearer itself; looking the token up here would cost a query.
             return None
         try:
             valid, oauth_request = get_oauthlib_core().verify_request(request, scopes=[])

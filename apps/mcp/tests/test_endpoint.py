@@ -1,0 +1,753 @@
+"""The MCP endpoint: bearer auth, Origin, rate limit and JSON-RPC protocol (spec §1, S2, S10, S12, §4)."""
+
+import datetime
+import json
+import secrets
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from django.core.cache import cache
+from django.test import override_settings
+from django.utils import timezone
+from oauth2_provider.models import AccessToken, Application
+
+from apps.core.tests.base import BaseTestCase
+from apps.mcp import protocol, throttle
+from apps.mcp.constants import MCP_SCOPE_READ, MCP_SCOPE_WRITE, SUPPORTED_PROTOCOL_VERSIONS
+from apps.mcp.models import McpConnection
+from apps.mcp.tools import get_tools
+from apps.publishers.models import Publisher
+from apps.users.models import User
+
+RESOURCE_URI = "https://api.example.test/mcp"
+RESOURCE_METADATA_URL = "https://api.example.test/.well-known/oauth-protected-resource/mcp"
+# "Use the default" marker for _token(), where None is a meaningful value.
+_DEFAULT = object()
+
+
+@override_settings(MCP_ENABLED=True, MCP_RESOURCE_URI=RESOURCE_URI, MCP_ALLOWED_ORIGINS=[])
+class McpEndpointTests(BaseTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        cache.clear()
+        self.user = User.objects.create_user(email="mcp-endpoint@example.com", password="pass123", name="Admin")
+        self.publisher = Publisher.objects.create(name="Endpoint Publisher")
+        self.app = Application.objects.create(
+            user=None,
+            name="Claude",
+            client_type=Application.CLIENT_PUBLIC,
+            authorization_grant_type=Application.GRANT_AUTHORIZATION_CODE,
+            redirect_uris="https://claude.ai/api/mcp/auth_callback",
+        )
+        self.connection = McpConnection.objects.create(
+            user=self.user, application=self.app, publisher=self.publisher, scope=MCP_SCOPE_READ
+        )
+
+    # ---- helpers -------------------------------------------------------------------------------------------
+
+    def _token(
+        self,
+        *,
+        user: User | None | object = _DEFAULT,
+        application: Application | None = None,
+        scope: str = MCP_SCOPE_READ,
+        resource: list[str] | None | object = _DEFAULT,
+        expires_in: datetime.timedelta = datetime.timedelta(hours=1),
+    ) -> str:
+        return AccessToken.objects.create(
+            user=self.user if user is _DEFAULT else user,
+            application=application or self.app,
+            token=secrets.token_urlsafe(32),
+            expires=timezone.now() + expires_in,
+            scope=scope,
+            resource=[RESOURCE_URI] if resource is _DEFAULT else resource,
+        ).token
+
+    def _post(
+        self,
+        body: object,
+        token: str | None = None,
+        *,
+        raw: bytes | None = None,
+        version: str | None = "2025-11-25",
+        path: str = "/mcp/",
+        **headers: str,
+    ):
+        if token is not None:
+            headers["authorization"] = f"Bearer {token}"
+        if version is not None:
+            headers["mcp-protocol-version"] = version
+        data = raw if raw is not None else json.dumps(body)
+        return self.client.generic("POST", path, data, content_type="application/json", headers=headers)
+
+    @staticmethod
+    def _request(method: str, params: dict | None = None, request_id: int | str = 1) -> dict:
+        message: dict = {"jsonrpc": "2.0", "id": request_id, "method": method}
+        if params is not None:
+            message["params"] = params
+        return message
+
+    def _assert_challenge(self, response, status: int = 401) -> None:
+        self.assertEqual(status, response.status_code, response.content)
+        self.assertIn(f'resource_metadata="{RESOURCE_METADATA_URL}"', response["WWW-Authenticate"])
+        self.assertIn(f'scope="{MCP_SCOPE_READ}"', response["WWW-Authenticate"])
+        self.assertEqual("no-store", response["Cache-Control"])
+
+    # ---- auth ----------------------------------------------------------------------------------------------
+
+    def test_no_token_401_with_resource_metadata_header(self) -> None:
+        # Arrange
+        message = self._request("initialize", {"protocolVersion": "2025-11-25"})
+
+        # Act
+        response = self._post(message)
+
+        # Assert
+        self._assert_challenge(response)
+        self.assertTrue(response["WWW-Authenticate"].startswith("Bearer "))
+        self.assertNotIn("error=", response["WWW-Authenticate"])
+
+    def test_unknown_token_401_invalid_token(self) -> None:
+        # Arrange
+        message = self._request("tools/list")
+
+        # Act
+        response = self._post(message, "not-a-real-token")
+
+        # Assert
+        self._assert_challenge(response)
+        self.assertIn('error="invalid_token"', response["WWW-Authenticate"])
+
+    def test_revoked_connection_401(self) -> None:
+        # Arrange: revoke() deletes the tokens, so keep one alive to prove the connection check on its own.
+        token = self._token()
+        McpConnection.objects.filter(pk=self.connection.pk).update(revoked_at=timezone.now())
+
+        # Act
+        response = self._post(self._request("tools/list"), token)
+
+        # Assert
+        self._assert_challenge(response)
+        self.assertIn('error="invalid_token"', response["WWW-Authenticate"])
+
+    def test_revoke_deletes_token_and_next_call_401(self) -> None:
+        # Arrange
+        token = self._token()
+        self.connection.revoke()
+
+        # Act
+        response = self._post(self._request("tools/list"), token)
+
+        # Assert
+        self._assert_challenge(response)
+
+    def test_connection_for_another_client_401(self) -> None:
+        # Arrange: the user's only connection is for self.app; the token belongs to another client.
+        other_app = Application.objects.create(
+            user=None,
+            name="Other client",
+            client_type=Application.CLIENT_PUBLIC,
+            authorization_grant_type=Application.GRANT_AUTHORIZATION_CODE,
+            redirect_uris="https://other.example/callback",
+        )
+        token = self._token(application=other_app)
+
+        # Act
+        response = self._post(self._request("tools/list"), token)
+
+        # Assert
+        self._assert_challenge(response)
+
+    def test_expired_token_401(self) -> None:
+        # Arrange
+        token = self._token(expires_in=datetime.timedelta(seconds=-1))
+
+        # Act
+        response = self._post(self._request("tools/list"), token)
+
+        # Assert
+        self._assert_challenge(response)
+        self.assertIn('error="invalid_token"', response["WWW-Authenticate"])
+
+    def test_public_api_token_rejected_401(self) -> None:
+        # Arrange: a developer token for the public API carries no resource and the "read" scope.
+        token = self._token(scope="read", resource=None)
+
+        # Act
+        response = self._post(self._request("tools/list"), token)
+
+        # Assert
+        self._assert_challenge(response)
+
+    def test_empty_resource_token_with_mcp_scope_401(self) -> None:
+        # Arrange: DOT's allows_audience() accepts an unrestricted token for any audience; /mcp/ must not.
+        token = self._token(resource=[])
+
+        # Act
+        response = self._post(self._request("tools/list"), token)
+
+        # Assert
+        self._assert_challenge(response)
+
+    def test_other_resource_token_with_mcp_scope_401(self) -> None:
+        # Arrange
+        token = self._token(resource=["https://api.example.test/recitations"])
+
+        # Act
+        response = self._post(self._request("tools/list"), token)
+
+        # Assert
+        self._assert_challenge(response)
+
+    def test_mcp_resource_token_without_mcp_read_401(self) -> None:
+        # Arrange: a developer code narrowed to the MCP resource but granted only "read".
+        token = self._token(scope="read")
+
+        # Act
+        response = self._post(self._request("tools/list"), token)
+
+        # Assert
+        self._assert_challenge(response)
+        self.assertIn('error="invalid_token"', response["WWW-Authenticate"])
+
+    def test_client_credentials_token_without_user_401(self) -> None:
+        # Arrange: a client-credentials grant can mint mcp:read for the MCP resource with no user and no consent.
+        machine_app = Application.objects.create(
+            user=self.user,
+            name="Machine",
+            client_type=Application.CLIENT_CONFIDENTIAL,
+            authorization_grant_type=Application.GRANT_CLIENT_CREDENTIALS,
+        )
+        token = self._token(user=None, application=machine_app)
+
+        # Act
+        response = self._post(self._request("tools/list"), token)
+
+        # Assert
+        self._assert_challenge(response)
+
+    def test_token_without_consent_connection_401(self) -> None:
+        # Arrange: a valid MCP token for a user who never went through consent (e.g. password/device grant).
+        stranger = User.objects.create_user(email="mcp-stranger@example.com", password="pass123", name="Stranger")
+        token = self._token(user=stranger)
+
+        # Act
+        response = self._post(self._request("tools/list"), token)
+
+        # Assert
+        self._assert_challenge(response)
+
+    def test_inactive_user_401(self) -> None:
+        # Arrange
+        token = self._token()
+        User.objects.filter(pk=self.user.pk).update(is_active=False)
+
+        # Act
+        response = self._post(self._request("tools/list"), token)
+
+        # Assert
+        self._assert_challenge(response)
+
+    def test_lowercase_bearer_scheme_accepted(self) -> None:
+        # Arrange
+        token = self._token()
+
+        # Act
+        response = self.client.generic(
+            "POST",
+            "/mcp/",
+            json.dumps(self._request("ping")),
+            content_type="application/json",
+            headers={"authorization": f"bearer {token}"},
+        )
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+
+    def test_effective_scopes_are_token_and_connection_intersection(self) -> None:
+        # Arrange: the token carries mcp:write, but the user granted read only at consent.
+        token = self._token(scope=f"{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}")
+        seen: list[frozenset[str]] = []
+
+        def fake_get_tools(scopes: frozenset[str]) -> list:
+            seen.append(scopes)
+            return []
+
+        # Act
+        with patch.object(protocol, get_tools.__name__, side_effect=fake_get_tools):
+            response = self._post(self._request("tools/list"), token)
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual([frozenset({MCP_SCOPE_READ})], seen)
+
+    # ---- origin and HTTP method ----------------------------------------------------------------------------
+
+    def test_foreign_origin_403(self) -> None:
+        # Arrange
+        token = self._token()
+
+        # Act
+        response = self._post(self._request("tools/list"), token, origin="https://evil.example")
+
+        # Assert
+        self.assertEqual(403, response.status_code, response.content)
+        self.assertEqual(-32600, response.json()["error"]["code"])
+        self.assertNotIn("id", response.json())
+        self.assertEqual("no-store", response["Cache-Control"])
+
+    @override_settings(MCP_ALLOWED_ORIGINS=["https://claude.ai"])
+    def test_allowlisted_origin_allowed(self) -> None:
+        # Arrange
+        token = self._token()
+
+        # Act
+        response = self._post(self._request("ping"), token, origin="https://claude.ai")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+
+    def test_missing_origin_allowed(self) -> None:
+        # Arrange
+        token = self._token()
+
+        # Act
+        response = self._post(self._request("ping"), token)
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual({"jsonrpc": "2.0", "id": 1, "result": {}}, response.json())
+
+    def test_get_405(self) -> None:
+        # Arrange
+        token = self._token()
+
+        # Act
+        response = self.client.get("/mcp/", headers={"authorization": f"Bearer {token}"})
+
+        # Assert
+        self.assertEqual(405, response.status_code)
+        self.assertEqual("POST", response["Allow"])
+        self.assertEqual("no-store", response["Cache-Control"])
+
+    def test_delete_405(self) -> None:
+        # Arrange
+        token = self._token()
+
+        # Act
+        response = self.client.delete("/mcp/", headers={"authorization": f"Bearer {token}"})
+
+        # Assert
+        self.assertEqual(405, response.status_code)
+
+    def test_path_without_trailing_slash_served(self) -> None:
+        # Arrange: Claude Code posts to <origin>/mcp, the resource identifier itself; APPEND_SLASH can't redirect a POST.
+        token = self._token()
+
+        # Act
+        response = self._post(self._request("ping"), token, path="/mcp")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+
+    @override_settings(MCP_ENABLED=False)
+    def test_disabled_flag_404(self) -> None:
+        # Arrange
+        token = self._token()
+
+        # Act
+        response = self._post(self._request("initialize", {"protocolVersion": "2025-11-25"}), token)
+
+        # Assert
+        self.assertEqual(404, response.status_code)
+        self.assertEqual("no-store", response["Cache-Control"])
+
+    # ---- JSON-RPC envelope ---------------------------------------------------------------------------------
+
+    def test_batch_400(self) -> None:
+        # Arrange
+        token = self._token()
+
+        # Act
+        response = self._post([self._request("ping"), self._request("ping", request_id=2)], token)
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual(-32600, response.json()["error"]["code"])
+        self.assertIsNone(response.json()["id"])
+
+    def test_non_object_400(self) -> None:
+        # Arrange
+        token = self._token()
+
+        # Act
+        response = self._post("ping", token)
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual(-32600, response.json()["error"]["code"])
+
+    def test_wrong_jsonrpc_version_400(self) -> None:
+        # Arrange
+        token = self._token()
+
+        # Act
+        response = self._post({"jsonrpc": "1.0", "id": 1, "method": "ping"}, token)
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual(-32600, response.json()["error"]["code"])
+
+    def test_null_id_400(self) -> None:
+        # Arrange
+        token = self._token()
+
+        # Act
+        response = self._post({"jsonrpc": "2.0", "id": None, "method": "ping"}, token)
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual(-32600, response.json()["error"]["code"])
+
+    def test_malformed_json_400(self) -> None:
+        # Arrange
+        token = self._token()
+
+        # Act
+        response = self._post(None, token, raw=b'{"jsonrpc": "2.0", "id": 1, "method": ')
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual(-32700, response.json()["error"]["code"])
+        self.assertEqual("no-store", response["Cache-Control"])
+
+    def test_non_utf8_body_400(self) -> None:
+        # Arrange
+        token = self._token()
+
+        # Act
+        response = self._post(None, token, raw=b"\xff\xfe\x00")
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual(-32700, response.json()["error"]["code"])
+
+    def test_deeply_nested_json_400_not_500(self) -> None:
+        # Arrange
+        token = self._token()
+
+        # Act
+        response = self._post(None, token, raw=b"[" * 100_000)
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual(-32700, response.json()["error"]["code"])
+
+    def test_unknown_method_32601(self) -> None:
+        # Arrange
+        token = self._token()
+
+        # Act
+        response = self._post(self._request("resources/list", request_id="abc"), token)
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual("abc", response.json()["id"])
+        self.assertEqual(-32601, response.json()["error"]["code"])
+
+    def test_non_object_params_32602(self) -> None:
+        # Arrange
+        token = self._token()
+
+        # Act
+        response = self._post({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": [1]}, token)
+
+        # Assert
+        self.assertEqual(-32602, response.json()["error"]["code"])
+
+    def test_unsupported_protocol_version_400(self) -> None:
+        # Arrange
+        token = self._token()
+
+        # Act
+        response = self._post(self._request("ping"), token, version="1900-01-01")
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        error = response.json()["error"]
+        self.assertEqual(-32022, error["code"])
+        self.assertEqual({"supported": list(SUPPORTED_PROTOCOL_VERSIONS), "requested": "1900-01-01"}, error["data"])
+        self.assertEqual(1, response.json()["id"])
+
+    def test_missing_protocol_version_header_allowed(self) -> None:
+        # Arrange: clients send initialize before they know the version, without the header.
+        token = self._token()
+
+        # Act
+        response = self._post(self._request("initialize", {"protocolVersion": "2025-11-25"}), token, version=None)
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+
+    def test_notification_202_empty(self) -> None:
+        # Arrange
+        token = self._token()
+
+        # Act
+        response = self._post({"jsonrpc": "2.0", "method": "notifications/initialized"}, token)
+
+        # Assert
+        self.assertEqual(202, response.status_code, response.content)
+        self.assertEqual(b"", response.content)
+        self.assertEqual("no-store", response["Cache-Control"])
+
+    def test_client_response_message_202_empty(self) -> None:
+        # Arrange: a JSON-RPC response from the client (2025-11-25 allows it) is acknowledged, never answered.
+        token = self._token()
+
+        # Act
+        response = self._post({"jsonrpc": "2.0", "id": 7, "result": {}}, token)
+
+        # Assert
+        self.assertEqual(202, response.status_code, response.content)
+        self.assertEqual(b"", response.content)
+
+    # ---- methods -------------------------------------------------------------------------------------------
+
+    def test_initialize_negotiates_each_supported_version(self) -> None:
+        token = self._token()
+        for version in SUPPORTED_PROTOCOL_VERSIONS:
+            with self.subTest(version=version):
+                # Arrange
+                message = self._request("initialize", {"protocolVersion": version, "capabilities": {}})
+
+                # Act
+                response = self._post(message, token, version=None)
+
+                # Assert
+                self.assertEqual(200, response.status_code, response.content)
+                result = response.json()["result"]
+                self.assertEqual(version, result["protocolVersion"])
+                self.assertEqual({"tools": {}}, result["capabilities"])
+                self.assertEqual("fanar", result["serverInfo"]["name"])
+                self.assertTrue(result["serverInfo"]["version"])
+                self.assertNotIn("Mcp-Session-Id", response)
+                self.assertEqual("no-store", response["Cache-Control"])
+
+    def test_initialize_unknown_version_answers_newest_handshake_version(self) -> None:
+        # Arrange
+        token = self._token()
+
+        # Act
+        response = self._post(self._request("initialize", {"protocolVersion": "2024-11-05"}), token, version=None)
+
+        # Assert
+        self.assertEqual("2025-11-25", response.json()["result"]["protocolVersion"])
+
+    def test_server_discover_falls_back(self) -> None:
+        # Arrange: both Claude clients probe with server/discover at 2026-07-28 (spike, spec §6).
+        token = self._token()
+
+        # Act
+        discover = self._post(self._request("server/discover"), token, version="2026-07-28")
+        initialize = self._post(self._request("initialize", {"protocolVersion": "2025-11-25"}, 2), token, version=None)
+
+        # Assert: -32601 with HTTP 200 (what the spike answered) makes them fall back to initialize at 2025-11-25.
+        self.assertEqual(200, discover.status_code, discover.content)
+        self.assertEqual(-32601, discover.json()["error"]["code"])
+        self.assertEqual("2025-11-25", initialize.json()["result"]["protocolVersion"])
+
+    def test_tools_list_empty_registry(self) -> None:
+        # Arrange
+        token = self._token()
+
+        # Act
+        response = self._post(self._request("tools/list"), token)
+
+        # Assert
+        self.assertEqual({"jsonrpc": "2.0", "id": 1, "result": {"tools": []}}, response.json())
+
+    def test_tools_call_unknown_tool_is_error_result(self) -> None:
+        # Arrange
+        token = self._token()
+
+        # Act
+        response = self._post(self._request("tools/call", {"name": "nope", "arguments": {}}), token)
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        result = response.json()["result"]
+        self.assertTrue(result["isError"])
+        self.assertIn("nope", result["content"][0]["text"])
+
+    def test_tools_call_without_name_32602(self) -> None:
+        # Arrange
+        token = self._token()
+
+        # Act
+        response = self._post(self._request("tools/call", {"arguments": {}}), token)
+
+        # Assert
+        self.assertEqual(-32602, response.json()["error"]["code"])
+
+    def test_write_tool_without_write_scope_403_insufficient_scope(self) -> None:
+        # Arrange: a write tool in the registry; the connection grants read only.
+        token = self._token(scope=f"{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}")
+        write_tool = SimpleNamespace(name="update_issue_report", scope=MCP_SCOPE_WRITE)
+
+        # Act
+        with patch.object(protocol, get_tools.__name__, return_value=[write_tool]):
+            response = self._post(self._request("tools/call", {"name": "update_issue_report"}), token)
+
+        # Assert
+        self.assertEqual(403, response.status_code, response.content)
+        self.assertTrue(
+            response["WWW-Authenticate"].startswith(f'Bearer error="insufficient_scope", scope="{MCP_SCOPE_WRITE}"')
+        )
+        self.assertIn(f'resource_metadata="{RESOURCE_METADATA_URL}"', response["WWW-Authenticate"])
+        self.assertEqual("no-store", response["Cache-Control"])
+
+    # ---- rate limit ----------------------------------------------------------------------------------------
+
+    def test_rate_limit_429_retry_after(self) -> None:
+        # Arrange
+        token = self._token()
+
+        # Act
+        with patch.object(throttle, "MCP_RATE_PER_MIN", 2):
+            responses = [self._post(self._request("ping", request_id=n), token) for n in range(3)]
+
+        # Assert
+        self.assertEqual([200, 200, 429], [r.status_code for r in responses])
+        limited = responses[2]
+        self.assertTrue(1 <= int(limited["Retry-After"]) <= 60)
+        self.assertEqual(2, limited.json()["id"])
+        self.assertEqual("no-store", limited["Cache-Control"])
+
+    def test_rate_limit_is_per_connection(self) -> None:
+        # Arrange
+        token = self._token()
+        other = User.objects.create_user(email="mcp-other-conn@example.com", password="pass123", name="Other")
+        McpConnection.objects.create(user=other, application=self.app, publisher=self.publisher, scope=MCP_SCOPE_READ)
+        other_token = self._token(user=other)
+
+        # Act
+        with patch.object(throttle, "MCP_RATE_PER_MIN", 1):
+            first = self._post(self._request("ping"), token)
+            other_first = self._post(self._request("ping"), other_token)
+
+        # Assert
+        self.assertEqual([200, 200], [first.status_code, other_first.status_code])
+
+    def test_write_rate_limit_counts_only_write_calls(self) -> None:
+        # Arrange
+        self.connection.scope = f"{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}"
+        self.connection.save(update_fields=["scope"])
+        token = self._token(scope=f"{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}")
+        write_tool = SimpleNamespace(name="update_issue_report", scope=MCP_SCOPE_WRITE)
+        write_call = self._request("tools/call", {"name": "update_issue_report", "arguments": {}})
+
+        # Act
+        with (
+            patch.object(protocol, get_tools.__name__, return_value=[write_tool]),
+            patch.object(throttle, "MCP_WRITE_RATE_PER_MIN", 1),
+        ):
+            read = self._post(self._request("ping"), token)
+            first_write = self._post(write_call, token)
+            second_write = self._post(write_call, token)
+            read_after = self._post(self._request("ping"), token)
+
+        # Assert
+        self.assertEqual(
+            [200, 200, 429, 200],
+            [r.status_code for r in (read, first_write, second_write, read_after)],
+        )
+
+    def test_rate_limit_not_spent_by_unauthenticated_calls(self) -> None:
+        # Arrange
+        token = self._token()
+
+        # Act
+        with patch.object(throttle, "MCP_RATE_PER_MIN", 1):
+            self._post(self._request("ping"), "bogus")
+            response = self._post(self._request("ping"), token)
+
+        # Assert
+        self.assertEqual(200, response.status_code)
+
+    # ---- last_used_at and query budget ---------------------------------------------------------------------
+
+    def test_last_used_at_set_on_first_call(self) -> None:
+        # Arrange
+        token = self._token()
+
+        # Act
+        self._post(self._request("ping"), token)
+
+        # Assert
+        self.connection.refresh_from_db()
+        self.assertIsNotNone(self.connection.last_used_at)
+
+    def test_last_used_at_bumped_at_most_once_a_minute(self) -> None:
+        # Arrange
+        token = self._token()
+        recent = timezone.now() - datetime.timedelta(seconds=30)
+        McpConnection.objects.filter(pk=self.connection.pk).update(last_used_at=recent)
+        updated_at = McpConnection.objects.get(pk=self.connection.pk).updated_at
+
+        # Act
+        self._post(self._request("ping"), token)
+
+        # Assert
+        self.connection.refresh_from_db()
+        self.assertEqual(recent, self.connection.last_used_at)
+        self.assertEqual(updated_at, self.connection.updated_at)
+
+    def test_last_used_at_bumped_after_a_minute_without_touching_updated_at(self) -> None:
+        # Arrange
+        token = self._token()
+        stale = timezone.now() - datetime.timedelta(seconds=61)
+        McpConnection.objects.filter(pk=self.connection.pk).update(last_used_at=stale)
+        updated_at = McpConnection.objects.get(pk=self.connection.pk).updated_at
+
+        # Act
+        self._post(self._request("ping"), token)
+
+        # Assert
+        self.connection.refresh_from_db()
+        self.assertGreater(self.connection.last_used_at, stale)
+        self.assertEqual(updated_at, self.connection.updated_at)
+
+    def test_auth_query_count(self) -> None:
+        # Arrange: last_used_at already bumped within the minute, so only the token and connection lookups run.
+        token = self._token()
+        McpConnection.objects.filter(pk=self.connection.pk).update(last_used_at=timezone.now())
+
+        # Act / Assert: token (with user and application) + active connection.
+        with self.assertNumQueries(2):
+            response = self._post(self._request("tools/list"), token)
+        self.assertEqual(200, response.status_code, response.content)
+
+    def test_auth_query_count_when_last_used_at_is_bumped(self) -> None:
+        # Arrange
+        token = self._token()
+        McpConnection.objects.filter(pk=self.connection.pk).update(
+            last_used_at=timezone.now() - datetime.timedelta(minutes=5)
+        )
+
+        # Act / Assert: token + connection + the conditional last_used_at UPDATE.
+        with self.assertNumQueries(3):
+            response = self._post(self._request("tools/list"), token)
+        self.assertEqual(200, response.status_code, response.content)
+
+    def test_resource_metadata_url_follows_settings(self) -> None:
+        # Arrange
+        with override_settings(MCP_RESOURCE_URI="https://staging.api.example.test/mcp"):
+            # Act
+            response = self._post(self._request("ping"))
+
+        # Assert
+        self.assertIn(
+            'resource_metadata="https://staging.api.example.test/.well-known/oauth-protected-resource/mcp"',
+            response["WWW-Authenticate"],
+        )

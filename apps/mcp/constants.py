@@ -14,6 +14,9 @@ MCP_PAGE_SIZE_DEFAULT = 20
 MCP_PAGE_SIZE_MAX = 50
 MCP_TEXT_MAX_CHARS = 2000
 
+# Path of the MCP endpoint (served with and without the trailing slash).
+MCP_ENDPOINT_PATH = "/mcp"
+
 SUPPORTED_PROTOCOL_VERSIONS = ("2026-07-28", "2025-11-25", "2025-06-18")
 
 # WSGI environ key the in-process dispatcher uses to pass the user; HTTP headers only reach environ as HTTP_*.

@@ -1,0 +1,97 @@
+"""``POST /mcp/``: the MCP Streamable HTTP endpoint, stateless and JSON-only (spec §1, §4).
+
+Order of checks: enabled (404), Origin (403, S10), HTTP method (405), bearer token (401, S2), JSON-RPC
+envelope (400), ``MCP-Protocol-Version`` (400), scope for the call (403), rate limit (429, S12), then the
+method itself. Every response is ``Cache-Control: no-store``. Never log the token or the raw arguments (S13).
+"""
+
+import json
+from typing import Any
+
+from django.conf import settings
+from django.http import HttpRequest, HttpResponse, JsonResponse
+from django.views.decorators.csrf import csrf_exempt
+
+from apps.mcp import protocol
+from apps.mcp.auth import McpAuthError, authenticate_mcp_request, require_scope
+from apps.mcp.constants import MCP_SCOPE_WRITE, SUPPORTED_PROTOCOL_VERSIONS
+from apps.mcp.throttle import allow_call
+
+PROTOCOL_VERSION_HEADER = "MCP-Protocol-Version"
+
+
+@csrf_exempt
+def mcp_endpoint(request: HttpRequest) -> HttpResponse:
+    if not settings.MCP_ENABLED:
+        return _no_store(HttpResponse(status=404))
+
+    # Neither Claude client sends Origin; one that is present must be allowlisted (DNS rebinding, browsers).
+    origin = request.headers.get("Origin")
+    if origin is not None and origin not in settings.MCP_ALLOWED_ORIGINS:
+        # The spec allows a JSON-RPC error with no id here; the body is not read yet.
+        body = {"jsonrpc": "2.0", "error": {"code": protocol.INVALID_REQUEST, "message": "Origin not allowed"}}
+        return _json(body, 403)
+
+    if request.method != "POST":
+        response = _no_store(HttpResponse(status=405))
+        response["Allow"] = "POST"
+        return response
+
+    try:
+        ctx = authenticate_mcp_request(request)
+    except McpAuthError as error:
+        return _challenge(error)
+
+    # JSONDecodeError and UnicodeDecodeError are ValueErrors; deeply nested arrays raise RecursionError.
+    try:
+        message = json.loads(request.body)
+    except (ValueError, RecursionError):
+        return _json(protocol.error_response(None, protocol.PARSE_ERROR, "Parse error"), 400)
+    reason = protocol.invalid_message_reason(message)
+    if reason is not None:
+        request_id = (
+            message.get("id") if isinstance(message, dict) and protocol.is_valid_id(message.get("id")) else None
+        )
+        return _json(protocol.error_response(request_id, protocol.INVALID_REQUEST, reason), 400)
+    request_id = message.get("id")
+
+    protocol_version = request.headers.get(PROTOCOL_VERSION_HEADER) or protocol.DEFAULT_PROTOCOL_VERSION
+    if protocol_version not in SUPPORTED_PROTOCOL_VERSIONS:
+        data = {"supported": list(SUPPORTED_PROTOCOL_VERSIONS), "requested": protocol_version}
+        body = protocol.error_response(
+            request_id, protocol.UNSUPPORTED_PROTOCOL_VERSION, "Unsupported protocol version", data
+        )
+        return _json(body, 400)
+
+    scope = protocol.required_scope(message)
+    try:
+        require_scope(ctx, scope)
+    except McpAuthError as error:
+        return _challenge(error)
+
+    retry_after = allow_call(ctx.connection.pk, is_write=scope == MCP_SCOPE_WRITE)
+    if retry_after is not None:
+        limited = protocol.error_response(request_id, protocol.RATE_LIMITED, "Rate limit exceeded; retry later")
+        response = _json(limited, 429)
+        response["Retry-After"] = str(retry_after)
+        return response
+
+    reply = protocol.handle_jsonrpc(ctx, message, protocol_version)
+    if reply is None:
+        return _no_store(HttpResponse(status=202))
+    return _json(reply, 200)
+
+
+def _challenge(error: McpAuthError) -> HttpResponse:
+    response = _json({"error": error.error or "unauthorized"}, error.status)
+    response["WWW-Authenticate"] = error.www_authenticate()
+    return response
+
+
+def _json(body: dict[str, Any], status: int) -> HttpResponse:
+    return _no_store(JsonResponse(body, status=status))
+
+
+def _no_store(response: HttpResponse) -> HttpResponse:
+    response["Cache-Control"] = "no-store"
+    return response

@@ -413,6 +413,21 @@ Rules: only `mcp:` scopes (no `scope` means `mcp:read`; DOT's default `read` nev
 
 The protected-resource metadata (RFC 9728) is served at `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/mcp`. It names `MCP_RESOURCE_URI` as the resource and `<api host>/o` as its authorization server. The authorization-server metadata (RFC 8414) is served at `/.well-known/oauth-authorization-server/o` (the path-insertion form both Claude clients fetch) as well as DOT's `/o/.well-known/oauth-authorization-server`; its `issuer` is the same `<api host>/o`. Locally, CIMD fetches with the python.org Python on macOS fail with `CERTIFICATE_VERIFY_FAILED` unless `SSL_CERT_FILE=$(python -m certifi)` is set; never turn TLS verification off.
 
+### Calling `/mcp/`
+
+`POST /mcp/` (also `/mcp`) is a stateless, JSON-only MCP endpoint; it returns 404 while `MCP_ENABLED` is off. The global OAuth middleware skips it, and it checks the bearer token itself. A token is accepted only when it has not expired, its `resource` is `MCP_RESOURCE_URI` (an unrestricted token is refused), it carries `mcp:read`, it has a user (client-credentials tokens are refused), and that user has an active `McpConnection` for the token's client. The scopes in effect are the token's scopes that the connection also granted. Responses:
+
+| Status | When |
+|---|---|
+| 401 + `WWW-Authenticate: Bearer [error="invalid_token", ]scope="mcp:read", resource_metadata="<api host>/.well-known/oauth-protected-resource/mcp"` | No token, or any check above fails (expired, revoked connection, public-API token...). The client signs in again. |
+| 403 + `WWW-Authenticate: Bearer error="insufficient_scope", scope="mcp:write", resource_metadata=...` | A write tool called on a read-only connection. |
+| 403 | An `Origin` header that is not in `MCP_ALLOWED_ORIGINS` (a missing `Origin` is fine). |
+| 405 | Any method but `POST`. |
+| 400 | Malformed JSON (`-32700`), a batch or non-object body (`-32600`), an unsupported `MCP-Protocol-Version` (`-32022`). |
+| 429 + `Retry-After` | Over 120 calls a minute, or 20 write-tool calls a minute, per connection. |
+
+Every response carries `Cache-Control: no-store`. Methods: `initialize` (negotiates `2026-07-28`, `2025-11-25` or `2025-06-18`), `ping`, `tools/list`, `tools/call`; notifications get 202. `server/discover` and any other method get `-32601`, which makes the Claude clients fall back to `initialize` at `2025-11-25`. A connection's `last_used_at` is updated at most once a minute.
+
 ---
 
 ## Application Self-Identification (API Keys)
