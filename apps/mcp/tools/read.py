@@ -253,7 +253,8 @@ def _report_row(row: dict[str, Any]) -> dict[str, Any]:
         "id": row["id"],
         "status": row["status"],
         "asset": {"id": row["asset_id"], "name": row["asset_name"], "category": row.get("asset_category")},
-        "location": row.get("context_label") or None,
+        # Built from the reporter's context (an older row's glyph, word or page can be any text), so untrusted.
+        "location": shape_text(row["context_label"]) if row.get("context_label") else None,
         "reporter": {"id": reporter["id"], "name": shape_text(reporter.get("name"))} if reporter else None,
         "source_app": (
             {"slug": source_app["slug"], "name": shape_text(source_app.get("name"))} if source_app else None
