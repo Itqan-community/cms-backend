@@ -14,6 +14,8 @@ from unittest.mock import patch
 
 from django.core.files.base import ContentFile
 from django.core.management import call_command
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone, translation
 from model_bakery import baker
 
@@ -596,6 +598,25 @@ class TestGenerateLowerQualitiesCommand(BaseTestCase):
 
         # Assert
         delay.assert_called_once_with(self.tracks[1].id)
+
+    def test_generate_lower_qualities_should_claim_the_tracks_under_a_row_lock(self):
+        # Arrange: a portal request queuing the same track meanwhile must not be overwritten.
+        out = StringIO()
+        track_table = RecitationSurahTrack._meta.db_table
+
+        # Act
+        with (
+            patch.object(generate_track_qualities_task, "delay"),
+            CaptureQueriesContext(connection) as ctx,
+        ):
+            call_command("generate_lower_qualities", stdout=out)
+
+        # Assert
+        sqls = [q["sql"] for q in ctx.captured_queries]
+        lock_at = next((i for i, sql in enumerate(sqls) if "FOR UPDATE" in sql and track_table in sql), None)
+        update_at = next(i for i, sql in enumerate(sqls) if sql.startswith("UPDATE") and track_table in sql)
+        self.assertIsNotNone(lock_at, "the tracks were not locked")
+        self.assertLess(lock_at, update_at)
 
     def test_generate_lower_qualities_where_dry_run_should_queue_nothing(self):
         # Arrange
