@@ -207,6 +207,27 @@ class GeneratedQualitiesAPITest(GeneratedQualitiesFixtures):
         self.assertEqual(200, response.status_code, response.content)
         sync_copies.assert_called_once_with([self.source.id])
 
+    def test_delete_timing_should_lock_the_quality_tracks_before_deleting(self):
+        # Arrange: a generation job copying these timings locks its source track, so the
+        # delete must take the same lock before it deletes and picks the copies to re-sync.
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPLOAD_TIMING)
+        RecitationAyahTiming.objects.create(track=self.source, ayah_key="1:1", start_ms=0, end_ms=1000)
+        track_table = RecitationSurahTrack._meta.db_table
+        timing_table = RecitationAyahTiming._meta.db_table
+
+        # Act
+        with CaptureQueriesContext(connection) as ctx:
+            response = self.client.delete(f"/portal/timing/?asset_id={self.asset.id}&quality_id={self.quality.id}")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        sqls = [q["sql"] for q in ctx.captured_queries]
+        lock_at = next((i for i, sql in enumerate(sqls) if "FOR UPDATE" in sql and f'"{track_table}"' in sql), None)
+        delete_at = next(i for i, sql in enumerate(sqls) if sql.startswith("DELETE") and timing_table in sql)
+        self.assertIsNotNone(lock_at, "the quality's tracks were not locked")
+        self.assertLess(lock_at, delete_at)
+
     def test_generate_qualities_where_failed_track_should_requeue_it(self):
         # Arrange
         self.authenticate_user(self.staff_user)
