@@ -19,6 +19,7 @@ from apps.content.models import (
     VersionStateChoice,
 )
 from apps.content.tests.publishing import publish
+from apps.content.tests.served_tracks import serve_quality
 from apps.content.tests.tagging import tagged
 from apps.core.tests.base import BaseTestCase
 from apps.package_manager.api.public.packages import PackageCatalogOut
@@ -145,9 +146,12 @@ class PackageCatalogApiTests(BaseTestCase):
             reciter=baker.make(Reciter, name="Catalog Reciter"),
             riwayah=baker.make(Riwayah, name="Catalog Riwayah"),
         )
-        default = recitation.recitation_qualities.get(is_default=True)
-        RecitationQuality.objects.create(
-            asset=recitation, name="64 kbps", name_en="64 kbps", generated_from=default, generated_bitrate_kbps=64
+        # The catalog lists published qualities only (B40).
+        default = serve_quality(recitation.recitation_qualities.get(is_default=True))
+        serve_quality(
+            RecitationQuality.objects.create(
+                asset=recitation, name="64 kbps", name_en="64 kbps", generated_from=default, generated_bitrate_kbps=64
+            )
         )
 
         # Act
