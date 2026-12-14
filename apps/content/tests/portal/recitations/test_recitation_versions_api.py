@@ -282,6 +282,22 @@ class RecitationVersionsApiTest(RecitationVersionTestMixin, BaseTestCase):
         self.quality.refresh_from_db()
         self.assertIsNone(self.quality.published_version_id)
 
+    def test_list_versions_where_quality_was_unpublished_should_offer_publish_without_rollback(self):
+        # Arrange
+        self._login(PermissionChoice.PORTAL_PUBLISH_CONTENT, PermissionChoice.PORTAL_READ_RECITATION)
+        self._two_versions()
+        self.client.post(f"{self.base}unpublish/", {"reason": "Wrong reciter"}, format="json")
+
+        # Act
+        response = self.client.get(self.base)
+
+        # Assert
+        self.assertEqual(response.status_code, 200, response.content)
+        rows = response.json()["results"] if isinstance(response.json(), dict) else response.json()
+        self.assertTrue(rows)
+        self.assertFalse(any(row["publishing_rolls_back"] for row in rows))
+        self.assertFalse(any(row["is_published"] for row in rows))
+
     def test_unpublish_where_only_update_permission_should_return_403(self):
         # Arrange
         self._login(PermissionChoice.PORTAL_UPDATE_RECITATION, PermissionChoice.PORTAL_READ_RECITATION)

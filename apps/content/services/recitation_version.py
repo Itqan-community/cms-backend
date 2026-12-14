@@ -350,7 +350,8 @@ class RecitationVersionService:
                     status_code=400,
                 )
             previous = quality.published_version
-            if version.publishing_rolls_back(previous) and not reason:
+            # Nothing published (never, or unpublished): no rollback, whatever the language says.
+            if previous is not None and version.publishing_rolls_back(previous) and not reason:
                 raise ItqanError(
                     error_name="rollback_reason_required",
                     message=_(
