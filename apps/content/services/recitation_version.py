@@ -466,6 +466,13 @@ class RecitationVersionService:
 
         with transaction.atomic():
             quality = self.repo.lock_quality(version.recitation_quality_id)
+            # Resolved before the lock: a concurrent delete may have removed it since.
+            if not AssetVersion.objects.filter(pk=version.pk, recitation_quality_id=quality.id).exists():
+                raise ItqanError(
+                    error_name="version_not_found",
+                    message=_("Version {id} not found for this quality.").format(id=version.pk),
+                    status_code=404,
+                )
             self._save_draft_before_restore(quality, version, user)
             entries = self.repo.entries_with_timings(version.id)
             draft = {t.surah_number: t for t in self.repo.quality_tracks(quality.id, published=False, lock=True)}
@@ -504,7 +511,7 @@ class RecitationVersionService:
                             cleanup.append(old_peaks)
                         peaks.append(track_id)
                 if fingerprint != _entry_fingerprint(entry):
-                    _, removed_files = self.repo.replace_track_timings(
+                    _changed_keys, removed_files = self.repo.replace_track_timings(
                         track_id, entry.timings.data if entry.timings_id else None
                     )
                     cleanup.extend(removed_files)

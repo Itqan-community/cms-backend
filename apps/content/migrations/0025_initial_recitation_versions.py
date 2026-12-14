@@ -325,12 +325,12 @@ def remove_initial_versions(apps, schema_editor):
         numbered = f"SELECT id FROM {tables['AssetVersion']} WHERE recitation_quality_id IS NOT NULL"  # noqa: S608  # nosec B608
         changes = f"SELECT id FROM {tables['AssetVersionChange']} WHERE version_id IN ({numbered})"  # noqa: S608  # nosec B608
         for sql in (
-            f"UPDATE {tables['RecitationQuality']} SET published_version_id = NULL",
-            f"DELETE FROM {tables['AssetVersionChangeReview']} WHERE change_id IN ({changes})",
-            f"DELETE FROM {tables['AssetVersionChange']} WHERE version_id IN ({numbered})",
-            f"DELETE FROM {tables['RecitationVersionTrack']}",
-            f"DELETE FROM {tables['RecitationTimingSnapshot']}",
-            f"DELETE FROM {tables['AssetVersion']} WHERE recitation_quality_id IS NOT NULL",
+            f"UPDATE {tables['RecitationQuality']} SET published_version_id = NULL",  # noqa: S608  # nosec B608
+            f"DELETE FROM {tables['AssetVersionChangeReview']} WHERE change_id IN ({changes})",  # noqa: S608  # nosec B608
+            f"DELETE FROM {tables['AssetVersionChange']} WHERE version_id IN ({numbered})",  # noqa: S608  # nosec B608
+            f"DELETE FROM {tables['RecitationVersionTrack']}",  # noqa: S608  # nosec B608
+            f"DELETE FROM {tables['RecitationTimingSnapshot']}",  # noqa: S608  # nosec B608
+            f"DELETE FROM {tables['AssetVersion']} WHERE recitation_quality_id IS NOT NULL",  # noqa: S608  # nosec B608
         ):
             cursor.execute(sql)  # nosec B608 - model table names
 
