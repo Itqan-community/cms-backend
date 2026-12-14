@@ -3,17 +3,20 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from django.db import models, transaction
-from django.db.models import Count, Prefetch, Q
+from django.db.models import Count, Exists, OuterRef, Prefetch, Q
 
 from apps.content.models import (
     Asset,
+    AssetVersion,
     CategoryChoice,
     LicenseChoice,
     Qiraah,
     RecitationAyahTiming,
     RecitationSentenceTiming,
     RecitationSurahTrack,
+    RecitationTimingSnapshot,
     RecitationTimingSource,
+    RecitationVersionTrack,
     RecitationWordTiming,
     Reciter,
     Riwayah,
@@ -225,11 +228,37 @@ class RecitationRepository(BaseRecitationRepository):
 
         return asset
 
+    def was_ever_published(self, asset: Asset) -> bool:
+        """Whether any recitation version of ``asset`` was ever published (B40)."""
+        return AssetVersion.objects.filter(
+            asset=asset, recitation_quality__isnull=False, first_published_at__isnull=False
+        ).exists()
+
     def delete_recitation(self, asset: Asset) -> None:
         """
-        Delete the recitation asset.
+        Delete a never-published recitation: its draft tracks with their timings (in bulk,
+        files reference-checked after commit), its versions, the timing snapshots only they
+        used, then the asset.
         """
-        asset.delete()
+        from apps.content.repositories.recitation_track import RecitationTrackRepository
+        from apps.content.tasks import queue_recitation_track_files_cleanup
+
+        with transaction.atomic():
+            tracks = list(RecitationSurahTrack.objects.filter(asset=asset))
+            file_names = RecitationTrackRepository().delete_recitation_tracks(tracks)
+            versions = AssetVersion.objects.filter(asset=asset)
+            snapshot_ids = set(
+                RecitationVersionTrack.objects.filter(version__in=versions, timings__isnull=False).values_list(
+                    "timings_id", flat=True
+                )
+            )
+            versions.delete()
+            if snapshot_ids:
+                RecitationTimingSnapshot.objects.filter(id__in=snapshot_ids).exclude(
+                    Exists(RecitationVersionTrack.objects.filter(timings_id=OuterRef("pk")))
+                ).delete()
+            asset.delete()
+            queue_recitation_track_files_cleanup(file_names)
 
     def delete_ayah_timings(self, asset_id: int, quality_id: int) -> tuple[int, list[str]]:
         """
