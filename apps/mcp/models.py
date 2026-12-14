@@ -1,9 +1,32 @@
+import datetime
+
 from django.conf import settings
 from django.db import models, transaction
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 from oauth2_provider.models import AccessToken, Grant, RefreshToken
+from oauth2_provider.settings import oauth2_settings
 
 from apps.core.models import BaseModel
+
+
+def abandoned_approval_cutoff() -> datetime.datetime:
+    """An approval created before this whose code was never exchanged never will be: its code has expired."""
+    return timezone.now() - datetime.timedelta(seconds=oauth2_settings.AUTHORIZATION_CODE_EXPIRE_SECONDS)
+
+
+class McpConnectionQuerySet(models.QuerySet):
+    def with_has_tokens(self) -> "McpConnectionQuerySet":
+        """Annotate ``has_tokens``: whether any access token is linked to the connection right now."""
+        return self.annotate(has_tokens=Exists(McpTokenLink.objects.filter(connection=OuterRef("pk"))))
+
+    def in_use(self) -> "McpConnectionQuerySet":
+        """Active connections, less abandoned approvals (no token, and created longer ago than a code lives)."""
+        return (
+            self.with_has_tokens()
+            .filter(revoked_at=None)
+            .filter(Q(has_tokens=True) | Q(created_at__gte=abandoned_approval_cutoff()))
+        )
 
 
 class McpConnection(BaseModel):
@@ -31,6 +54,8 @@ class McpConnection(BaseModel):
         blank=True,
         related_name="mcp_connection",
     )
+
+    objects = McpConnectionQuerySet.as_manager()
 
     class Meta:
         # Serves "the user's active connections": the consent cap and the connections list.
