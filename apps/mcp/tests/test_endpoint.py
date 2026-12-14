@@ -12,8 +12,8 @@ from django.utils import timezone
 from oauth2_provider.models import AccessToken, Application
 
 from apps.core.tests.base import BaseTestCase
-from apps.mcp import protocol, throttle
-from apps.mcp.constants import MCP_SCOPE_READ, MCP_SCOPE_WRITE, SUPPORTED_PROTOCOL_VERSIONS
+from apps.mcp import protocol, throttle, views
+from apps.mcp.constants import MCP_MAX_BODY_BYTES, MCP_SCOPE_READ, MCP_SCOPE_WRITE, SUPPORTED_PROTOCOL_VERSIONS
 from apps.mcp.models import McpConnection
 from apps.mcp.tools import get_tools
 from apps.publishers.models import Publisher
@@ -442,6 +442,41 @@ class McpEndpointTests(BaseTestCase):
         # Assert
         self.assertEqual(400, response.status_code, response.content)
         self.assertEqual(-32700, response.json()["error"]["code"])
+
+    def test_oversized_body_rejected(self) -> None:
+        # Arrange: one byte over the cap; the body must be refused from Content-Length, never read or parsed.
+        token = self._token()
+        prefix = b'{"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {"pad": "'
+        suffix = b'"}}'
+        raw = prefix + b"x" * (MCP_MAX_BODY_BYTES + 1 - len(prefix) - len(suffix)) + suffix
+
+        # Act
+        with patch.object(views, "json") as views_json:
+            response = self._post(None, token, raw=raw)
+
+        # Assert
+        self.assertEqual(413, response.status_code, response.content[:200])
+        self.assertEqual(
+            {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Request body too large"}},
+            response.json(),
+        )
+        self.assertEqual("no-store", response["Cache-Control"])
+        views_json.loads.assert_not_called()
+
+    def test_body_at_cap_accepted(self) -> None:
+        # Arrange
+        token = self._token()
+        prefix = b'{"jsonrpc": "2.0", "id": 1, "method": "ping", "params": {"pad": "'
+        suffix = b'"}}'
+        raw = prefix + b"x" * (MCP_MAX_BODY_BYTES - len(prefix) - len(suffix)) + suffix
+
+        # Act
+        response = self._post(None, token, raw=raw)
+
+        # Assert
+        self.assertEqual(MCP_MAX_BODY_BYTES, len(raw))
+        self.assertEqual(200, response.status_code, response.content[:200])
+        self.assertEqual({}, response.json()["result"])
 
     def test_unknown_method_32601(self) -> None:
         # Arrange

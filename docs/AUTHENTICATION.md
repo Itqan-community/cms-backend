@@ -423,6 +423,7 @@ The protected-resource metadata (RFC 9728) is served at `/.well-known/oauth-prot
 | 403 + `WWW-Authenticate: Bearer error="insufficient_scope", scope="mcp:write", resource_metadata=...` | A write tool called on a read-only connection. |
 | 403 | An `Origin` header that is not in `MCP_ALLOWED_ORIGINS` (a missing `Origin` is fine). |
 | 405 | Any method but `POST`. |
+| 413 (`-32600`) | A body over 1 MiB (`MCP_MAX_BODY_BYTES`), refused from `Content-Length` before it is read. |
 | 400 | Malformed JSON (`-32700`), a batch or non-object body (`-32600`), an unsupported `MCP-Protocol-Version` (`-32022`). |
 | 429 + `Retry-After` | Over 120 calls a minute, or 20 write-tool calls a minute, per connection. |
 
