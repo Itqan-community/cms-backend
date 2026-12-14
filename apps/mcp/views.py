@@ -3,26 +3,43 @@
 Order of checks: enabled (404), Origin (403, S10), HTTP method (405), bearer token (401, S2), body size
 (413), JSON-RPC envelope (400), ``MCP-Protocol-Version`` (400), scope for the call (403), rate limit (429,
 S12), then the method itself. Every response is ``Cache-Control: no-store``. Never log the token or the raw arguments (S13).
+
+Each ``tools/call`` that reaches a tool leaves one ``McpToolCall`` row: tool, outcome, status, duration and an
+args digest. It is written after the call in its own statement (no atomic block around both), and failing to
+write it is logged, never turned into an error for a call that worked.
 """
 
 import json
+import logging
+import time
 from typing import Any
 
 from django.conf import settings
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 
-from apps.mcp import protocol
-from apps.mcp.auth import McpAuthError, authenticate_mcp_request, require_scope
+from apps.mcp import protocol, tools
+from apps.mcp.auth import McpAuthError, McpContext, authenticate_mcp_request, require_scope
 from apps.mcp.constants import (
     LEGACY_PROTOCOL_VERSIONS,
     MCP_MAX_BODY_BYTES,
     MCP_SCOPE_WRITE,
     SUPPORTED_PROTOCOL_VERSIONS,
 )
+from apps.mcp.models import McpToolCall
 from apps.mcp.throttle import allow_call
+from apps.mcp.tools import ToolResult
+
+try:
+    import sentry_sdk
+except ImportError:  # pragma: no cover - sentry-sdk ships only in the prod extra
+    sentry_sdk = None
+
+logger = logging.getLogger(__name__)
 
 PROTOCOL_VERSION_HEADER = "MCP-Protocol-Version"
+# Methods named as themselves in Sentry; anything else is "mcp:other", so clients cannot mint transaction names.
+_NAMED_METHODS = frozenset({"initialize", "ping", "tools/list", "tools/call", "notifications/initialized"})
 
 
 @csrf_exempt
@@ -88,10 +105,54 @@ def mcp_endpoint(request: HttpRequest) -> HttpResponse:
         response["Retry-After"] = str(retry_after)
         return response
 
-    reply = protocol.handle_jsonrpc(ctx, message, protocol_version)
+    if protocol.is_tool_call(message):
+        started = time.monotonic()
+        reply, result = protocol.handle_tool_call(ctx, message)
+        if result is not None:
+            _record_tool_call(ctx, message["params"]["name"], result, started)
+    else:
+        reply = protocol.handle_jsonrpc(ctx, message, protocol_version)
+    _name_sentry_transaction(message)
     if reply is None:
         return _no_store(HttpResponse(status=202))
     return _json(reply, 200)
+
+
+def _record_tool_call(ctx: McpContext, name: str, result: ToolResult, started: float) -> None:
+    """One audit row per tool call (S13): never the arguments, only their digest."""
+    tool = name[: McpToolCall._meta.get_field("tool").max_length]
+    try:
+        McpToolCall.objects.create(
+            connection=ctx.connection,
+            tool=tool,
+            ok=not result.is_error,
+            status=result.status,
+            duration_ms=int((time.monotonic() - started) * 1000),
+            args_sha256=result.args_sha256,
+        )
+    except Exception:
+        logger.exception(
+            f"Could not write the MCP tool-call audit row [tool={tool}, connection_id={ctx.connection.pk}]"
+        )
+
+
+def _name_sentry_transaction(message: dict) -> None:
+    """Name the Sentry transaction after the MCP method (and tool), once the call is done.
+
+    Sentry's Django integration renames the current transaction on every ``get_response``, so each in-process
+    portal call would otherwise leave ``/mcp/`` named after the last portal endpoint it reached.
+    """
+    if sentry_sdk is None:
+        return
+    method = message.get("method")
+    if method == "tools/call":
+        params = message.get("params")
+        name = params.get("name") if isinstance(params, dict) else None
+        # Only registered names, so the transaction list stays bounded whatever clients send.
+        transaction = f"mcp:tools/call:{name if isinstance(name, str) and name in tools.REGISTRY else 'unknown'}"
+    else:
+        transaction = f"mcp:{method}" if method in _NAMED_METHODS else "mcp:other"
+    sentry_sdk.get_current_scope().set_transaction_name(transaction, source="custom")
 
 
 def _content_length(request: HttpRequest) -> int:
