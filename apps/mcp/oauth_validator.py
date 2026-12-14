@@ -1,6 +1,6 @@
 """DOT's request validator with the MCP connection bookkeeping (plan Task 12, one connection per sign-in).
 
-Set as ``OAUTH2_PROVIDER["OAUTH2_VALIDATOR_CLASS"]``. It adds two things to DOT's own behaviour:
+Set as ``OAUTH2_PROVIDER["OAUTH2_VALIDATOR_CLASS"]``. It adds three things to DOT's own behaviour:
 
 - **Consent → code.** Fanar's consent step passes a callback under :data:`MCP_GRANT_CALLBACK`; when DOT saves
   the authorization code it hands the new ``Grant`` to it, and consent creates the ``McpConnection`` bound to
@@ -9,16 +9,20 @@ Set as ``OAUTH2_PROVIDER["OAUTH2_VALIDATOR_CLASS"]``. It adds two things to DOT'
   which DOT runs inside ``save_bearer_token``'s transaction: a failed link rolls the token (and, on a refresh,
   the rotation) back with it, so a token is never left unlinked by a crash, and the code or refresh token can be
   retried. The connection comes from the code (code exchange) or from the refreshed access token's link
-  (refresh). A token whose connection can't be found is issued unlinked, and ``/mcp/`` refuses it.
+  (refresh). A code exchange whose connection can't be found is issued unlinked, and ``/mcp/`` refuses it.
+- **Revoked → no refresh.** An MCP refresh needs its connection to be live: the refresh locks the connection row
+  in the token's transaction, so it either sees a revoke that got there first and fails with ``invalid_grant``
+  (minting nothing), or holds the revoke back until its new token is linked, and the revoke then ends that token.
 
 Tokens that are not for the MCP resource are left alone and cost no extra queries.
 """
 
 from typing import Any
 
-from oauth2_provider.models import AccessToken
+from oauth2_provider.models import AccessToken, RefreshToken
 from oauth2_provider.oauth2_validators import OAuth2Validator
 from oauthlib.common import Request
+from oauthlib.oauth2.rfc6749.errors import InvalidGrantError
 
 from apps.mcp.models import McpConnection, McpTokenLink
 from apps.mcp.oauth import is_mcp_resource
@@ -27,6 +31,17 @@ from apps.mcp.oauth import is_mcp_resource
 MCP_GRANT_CALLBACK = "mcp_on_grant"
 # oauthlib request attribute: the connection a refresh's new access token belongs to (None: unknown).
 _REFRESH_CONNECTION_ID = "mcp_refresh_connection_id"
+
+
+class _RevokedConnectionError(InvalidGrantError):
+    """``invalid_grant`` for a refresh whose connection is gone. Raised from the token save, past the point where
+    oauthlib adds its JSON response headers, so it carries them itself."""
+
+    description = "The MCP connection was revoked."
+
+    @property
+    def headers(self) -> dict[str, str]:
+        return {"Content-Type": "application/json", "Cache-Control": "no-store", "Pragma": "no-cache"}
 
 
 class McpOAuth2Validator(OAuth2Validator):
@@ -39,9 +54,18 @@ class McpOAuth2Validator(OAuth2Validator):
             on_grant(grant)
 
     def _save_bearer_token(self, token: dict, request: Request, *args: Any, **kwargs: Any) -> None:
-        if request.grant_type == "refresh_token":
+        refresh_token = getattr(request, "refresh_token_instance", None)
+        if (
+            request.grant_type == "refresh_token"
+            and refresh_token is not None
+            and is_mcp_resource(refresh_token.resource)
+        ):
             # Read before DOT rotates: rotation deletes the old access token, and its link with it.
-            setattr(request, _REFRESH_CONNECTION_ID, _refreshed_token_connection_id(request))
+            connection_id = _lock_refreshed_token_connection(request, refresh_token)
+            if connection_id is None:
+                # Revoked, or never linked: raising rolls back this transaction, so nothing is minted or rotated.
+                raise _RevokedConnectionError(request=request)
+            setattr(request, _REFRESH_CONNECTION_ID, connection_id)
         return super()._save_bearer_token(token, request, *args, **kwargs)
 
     def _create_access_token(
@@ -74,18 +98,25 @@ class McpOAuth2Validator(OAuth2Validator):
         return None
 
 
-def _refreshed_token_connection_id(request: Request) -> int | None:
-    refresh_token = getattr(request, "refresh_token_instance", None)
-    if refresh_token is None or refresh_token.access_token_id is None or not is_mcp_resource(refresh_token.resource):
-        # No live access token to follow (a retry within DOT's grace period returns the earlier token, which
-        # is already linked), or not an MCP token.
+def _lock_refreshed_token_connection(request: Request, refresh_token: RefreshToken) -> int | None:
+    """The live connection the refreshed access token is linked to, locked until the token transaction ends.
+
+    The lock orders the refresh with ``McpConnection.revoke()``, which updates the same row first: a refresh that
+    waited on a revoke re-reads the row and finds it revoked; a revoke that waited on a refresh then finds the
+    refresh's new token linked and ends it.
+    """
+    if refresh_token.access_token_id is None:
+        # DOT's refresh grace period is off, so a refresh token that gets here still has its access token. Without
+        # one there is no link to follow.
         return None
     return (
-        McpTokenLink.objects.filter(
-            access_token_id=refresh_token.access_token_id,
-            connection__user=request.user,
-            connection__application=request.client,
+        McpConnection.objects.select_for_update(of=("self",))
+        .filter(
+            token_links__access_token_id=refresh_token.access_token_id,
+            user=request.user,
+            application=request.client,
+            revoked_at__isnull=True,
         )
-        .values_list("connection_id", flat=True)
+        .values_list("pk", flat=True)
         .first()
     )
