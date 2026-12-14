@@ -2231,3 +2231,22 @@ class EditorialRecommendationAsset(BaseModel):
 
     def __str__(self) -> str:
         return f"EditorialRecommendationAsset(recommendation={self.recommendation_id}, asset={self.asset_id})"
+
+
+class StorageDeletion(BaseModel):
+    """A storage file to delete once ``delete_after`` has passed (B40-245).
+
+    Ayah slices replaced by a publish (or a re-slice) stay downloadable for a while, so apps
+    holding their URLs keep playing. ``delete_expired_storage_files_task`` then deletes those
+    that no row names any more; a name that is in use again is only forgotten.
+    """
+
+    name = models.CharField(max_length=1024, unique=True, help_text="Storage name of the file")
+    delete_after = models.DateTimeField(db_index=True, help_text="When the file may be deleted")
+
+    class Meta:
+        verbose_name = "Storage deletion"
+        verbose_name_plural = "Storage deletions"
+
+    def __str__(self) -> str:
+        return f"StorageDeletion({self.name}, after {self.delete_after:%Y-%m-%d})"

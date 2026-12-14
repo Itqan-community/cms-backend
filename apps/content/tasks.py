@@ -451,6 +451,54 @@ def delete_storage_files_task(file_names: list[str]) -> None:
 _FILE_CLEANUP_CHUNK = 100
 
 
+def default_storage_delete(name: str) -> None:
+    from django.core.files.storage import default_storage
+
+    default_storage.delete(name)
+
+
+@shared_task(soft_time_limit=1500, time_limit=1560, ignore_result=True)
+def delete_expired_storage_files_task() -> None:
+    """Delete the deferred files whose retention has passed (B40-245), daily.
+
+    Each chunk is locked like ``delete_recitation_track_files_task`` and re-checked: a name
+    that a row stores again (say, an older version published once more) is kept and only
+    forgotten, so a file in use is never deleted.
+    """
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.content.repositories.recitation_track import RecitationTrackRepository
+    from apps.content.repositories.storage_deletion import StorageDeletionRepository
+    from apps.content.repositories.storage_key_locks import lock_storage_keys
+
+    repo, tracks = StorageDeletionRepository(), RecitationTrackRepository()
+    now = timezone.now()
+    deleted = kept = failed = 0
+    while chunk := repo.due(now=now, limit=_FILE_CLEANUP_CHUNK):
+        with transaction.atomic():
+            lock_storage_keys(chunk)
+            in_use = tracks.get_file_names_in_use(chunk)
+            kept += len(in_use)
+            retry = []
+            for name in chunk:
+                if name in in_use:
+                    continue
+                try:
+                    default_storage_delete(name)
+                    deleted += 1
+                except Exception as e:
+                    failed += 1
+                    retry.append(name)
+                    logger.warning(f"Failed to delete file {name}: {e}")
+            repo.forget(chunk, now=now)
+            repo.defer(retry, keep_for=timedelta(days=1))
+    logger.info(
+        f"Task completed [task=delete_expired_storage_files_task, deleted={deleted}, kept={kept}, failed={failed}]"
+    )
+
+
 @shared_task(soft_time_limit=1500, time_limit=1560, ignore_result=True)
 def delete_recitation_track_files_task(file_names: list[str]) -> None:
     """

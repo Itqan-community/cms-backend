@@ -20,6 +20,7 @@ from apps.content.models import (
     RecitationWordTiming,
     Reciter,
     StatusChoice,
+    StorageDeletion,
 )
 from apps.content.services.recitation_version import RecitationVersionService
 from apps.core.ninja_utils.errors import ItqanError
@@ -487,6 +488,51 @@ class RecitationVersionUnpublishTest(RecitationVersionTestMixin, BaseTestCase):
         self.assertEqual(RecitationSurahTrack.objects.filter(quality=self.quality, is_published=True).count(), 1)
         version.refresh_from_db()
         self.assertEqual(version.withdrawal_reason, "")
+
+
+class RecitationReplacedSliceRetentionTest(RecitationVersionTestMixin, BaseTestCase):
+    """B40-245: slices of replaced published rows are kept 15 days, not deleted on publish."""
+
+    def setUp(self):
+        super().setUp()
+        self.make_recitation()
+        self.service = RecitationVersionService()
+        self.draft = self.make_track(1)
+        self.create_and_publish()
+        published = RecitationSurahTrack.objects.get(quality=self.quality, is_published=True)
+        RecitationAyahTiming.objects.filter(track=published).update(audio_file="s/ayah_001_old.mp3")
+
+    def test_publish_where_a_surah_changed_should_defer_its_old_slices(self):
+        # Arrange
+        self.replace_audio(self.draft, b"new audio")
+        version = self.create_approved()
+
+        # Act
+        with (
+            mock.patch("apps.content.tasks.delete_recitation_track_files_task.delay") as cleanup,
+            mock.patch("apps.content.tasks.slice_recitation_track_task.delay"),
+            mock.patch("apps.content.tasks.sync_recitations_json_task.delay"),
+            mock.patch("apps.content.tasks.notify_asset_version_created.delay"),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            self.service.publish(version, user=self.user)
+
+        # Assert
+        self.assertTrue(StorageDeletion.objects.filter(name="s/ayah_001_old.mp3").exists())
+        self.assertNotIn("s/ayah_001_old.mp3", [n for call in cleanup.call_args_list for n in call.args[0]])
+
+    def test_unpublish_should_defer_the_withdrawn_slices(self):
+        # Act
+        with (
+            mock.patch("apps.content.tasks.delete_recitation_track_files_task.delay") as cleanup,
+            mock.patch("apps.content.tasks.sync_recitations_json_task.delay"),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            self.service.unpublish(self.quality, user=self.user, reason="Wrong reciter")
+
+        # Assert
+        self.assertTrue(StorageDeletion.objects.filter(name="s/ayah_001_old.mp3").exists())
+        self.assertNotIn("s/ayah_001_old.mp3", [n for call in cleanup.call_args_list for n in call.args[0]])
 
 
 class RecitationVersionDeleteRestoreTest(RecitationVersionTestMixin, BaseTestCase):
