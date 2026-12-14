@@ -661,6 +661,23 @@ class TestGenerateLowerQualitiesCommand(BaseTestCase):
         self.assertIsNotNone(lock_at, "the tracks were not locked")
         self.assertLess(lock_at, update_at)
 
+    def test_generate_lower_qualities_where_pending_given_should_requeue_tracks_left_pending(self):
+        # Arrange: a run stopped after marking track 1 pending, before queuing its job.
+        out = StringIO()
+        RecitationSurahTrack.objects.filter(pk=self.tracks[0].pk).update(
+            generation_status=RecitationSurahTrack.GenerationStatus.PENDING
+        )
+
+        # Act
+        with patch.object(generate_track_qualities_task, "delay") as without_flag:
+            call_command("generate_lower_qualities", stdout=out)
+        with patch.object(generate_track_qualities_task, "delay") as with_flag:
+            call_command("generate_lower_qualities", "--pending", stdout=out)
+
+        # Assert
+        without_flag.assert_not_called()
+        with_flag.assert_called_once_with(self.tracks[0].id)
+
     def test_generate_lower_qualities_where_dry_run_should_queue_nothing(self):
         # Arrange
         out = StringIO()
