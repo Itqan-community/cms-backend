@@ -16,6 +16,8 @@ MCP_TEXT_MAX_CHARS = 2000
 
 # Path of the MCP endpoint (served with and without the trailing slash).
 MCP_ENDPOINT_PATH = "/mcp"
+# Largest request body /mcp/ reads; checked from Content-Length before the body is read (Django reads no more).
+MCP_MAX_BODY_BYTES = 1_048_576
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2026-07-28", "2025-11-25", "2025-06-18")
 
