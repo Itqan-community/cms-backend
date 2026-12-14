@@ -1,4 +1,5 @@
 from datetime import timedelta
+import json
 from unittest.mock import patch
 
 from django.db import connection
@@ -441,6 +442,28 @@ class GeneratedQualitiesAPITest(GeneratedQualitiesFixtures):
         # Assert
         self.assertEqual(400, response.status_code, response.content)
         self.assertEqual("invalid_bitrate", response.json()["error_name"])
+
+
+class GeneratedQualityExportTest(GeneratedQualitiesFixtures):
+    def test_sync_json_where_quality_generated_should_export_the_tracks_audio_fields(self):
+        # Arrange
+        RecitationSurahTrack.objects.filter(pk=self.copy.pk).update(sha256="c" * 64, sample_rate_hz=44_100, channels=2)
+
+        # Act
+        version, _filename = sync_asset_recitations_json_file(
+            asset_id=self.asset.id, quality_id=self.generated_quality.id
+        )
+        with version.file_url.open("rb") as fh:
+            payload = json.loads(fh.read().decode())
+
+        # Assert
+        self.assertEqual(1, len(payload))
+        row = payload[0]
+        self.assertTrue(row["generated"])
+        self.assertEqual(64, row["bitrate_kbps"])
+        self.assertEqual("c" * 64, row["sha256"])
+        self.assertEqual(44_100, row["sample_rate_hz"])
+        self.assertEqual(2, row["channels"])
 
 
 class GenerateForQualityAPITest(GeneratedQualitiesFixtures):
