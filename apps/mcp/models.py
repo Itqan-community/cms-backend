@@ -88,9 +88,23 @@ class McpTokenLink(models.Model):
 
 
 class McpToolCall(models.Model):
-    """Audit row for one MCP tool call. Holds a hash of the arguments, never the arguments. Purged after 90 days."""
+    """Audit row for one MCP tool call. Holds a hash of the arguments, never the arguments.
 
-    connection = models.ForeignKey(McpConnection, on_delete=models.CASCADE, related_name="tool_calls")
+    Kept forever, so it outlives what it points at: the connection, user and publisher are copied in when the row
+    is written and are set to null when those are deleted, and the client is kept as its ``client_id`` string.
+    """
+
+    connection = models.ForeignKey(
+        McpConnection, on_delete=models.SET_NULL, null=True, blank=True, related_name="tool_calls"
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="mcp_tool_calls"
+    )
+    publisher = models.ForeignKey(
+        "publishers.Publisher", on_delete=models.SET_NULL, null=True, blank=True, related_name="mcp_tool_calls"
+    )
+    # The OAuth client's client_id (a CIMD URL for Claude clients), as text so it survives the client's deletion.
+    client_id = models.CharField(max_length=255, blank=True, default="")
     tool = models.CharField(max_length=64)
     ok = models.BooleanField()
     status = models.SmallIntegerField()

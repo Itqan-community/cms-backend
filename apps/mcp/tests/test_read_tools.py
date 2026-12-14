@@ -436,6 +436,43 @@ class ReadToolsTests(BaseTestCase):
         row = McpToolCall.objects.filter(pk=first.pk).values().get()
         self.assertNotIn("987654321", json.dumps(row, default=str))
 
+    def test_tool_call_rows_survive_user_and_connection_deletion(self) -> None:
+        # Arrange: audit rows are kept forever, so they carry who, where and which client themselves. A publisher
+        # of its own (no assets protecting it from deletion), with its own connection and token.
+        publisher = Publisher.objects.create(name="Short-lived Publisher")
+        connection = McpConnection.objects.create(
+            user=self.user, application=self.application, publisher=publisher, scope=MCP_SCOPE_READ
+        )
+        access_token = AccessToken.objects.create(
+            user=self.user,
+            application=self.application,
+            token=secrets.token_urlsafe(32),
+            expires=timezone.now() + datetime.timedelta(hours=1),
+            scope=MCP_SCOPE_READ,
+            resource=[RESOURCE_URI],
+        )
+        McpTokenLink.objects.create(access_token=access_token, connection=connection)
+        self.token = access_token.token
+        self._call("get_publisher_overview")
+        row = McpToolCall.objects.get()
+        self.assertEqual(
+            (connection.id, self.user.id, publisher.id, self.application.client_id),
+            (row.connection_id, row.user_id, row.publisher_id, row.client_id),
+        )
+        recorded = (row.tool, row.ok, row.status, row.args_sha256, row.created_at)
+
+        # Act
+        connection.delete()
+        self.application.delete()
+        publisher.delete()
+        User.objects.filter(pk=self.user.pk).delete()
+
+        # Assert
+        row = McpToolCall.objects.get(pk=row.pk)
+        self.assertEqual((None, None, None), (row.connection_id, row.user_id, row.publisher_id))
+        self.assertEqual(self.application.client_id, row.client_id)
+        self.assertEqual(recorded, (row.tool, row.ok, row.status, row.args_sha256, row.created_at))
+
     def test_unknown_tool_call_is_audited_as_failure(self) -> None:
         # Act
         self._call("delete_everything", {"x": 1})

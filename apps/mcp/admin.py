@@ -26,6 +26,18 @@ class McpConnectionAdmin(ReadOnlyAdmin):
 
 @admin.register(McpToolCall)
 class McpToolCallAdmin(ReadOnlyAdmin):
-    list_display = ("id", "connection", "tool", "ok", "status", "duration_ms", "created_at")
+    list_display = (
+        "id",
+        "user",
+        "publisher",
+        "client_id",
+        "connection",
+        "tool",
+        "ok",
+        "status",
+        "duration_ms",
+        "created_at",
+    )
     list_filter = ("tool", "ok")
-    list_select_related = ("connection",)
+    list_select_related = ("user", "publisher", "connection")
+    search_fields = ("user__email", "publisher__name", "client_id")
