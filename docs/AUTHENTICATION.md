@@ -377,7 +377,7 @@ Future versions will support granular scopes:
 
 ## OAuth for MCP clients
 
-The admin MCP server (C8) lets Claude (claude.ai, Claude Desktop and mobile, Claude Code) act for a publisher admin. These clients use the authorization-code flow on the same django-oauth-toolkit server at `/o/`. The settings below apply to every OAuth client, not only MCP ones:
+The admin MCP server (C8) lets Claude (claude.ai, Claude Desktop and mobile, Claude Code) act for a publisher admin. How publishers connect Claude, the tool list and the operator settings are in [MCP.md](MCP.md). These clients use the authorization-code flow on the same django-oauth-toolkit server at `/o/`. The settings below apply to every OAuth client, not only MCP ones:
 
 - **PKCE is required and must use `S256`.** A request without `code_challenge`, or with `code_challenge_method=plain`, is redirected back with `error=invalid_request`.
 - **`iss` in the authorization response** (RFC 9207): the redirect carries `iss=<api host>/o` next to `code` and `state`. When `MCP_RESOURCE_URI` is set, the issuer is pinned to its API host (`OIDC_ISS_ENDPOINT` = `<api host>/o`, which the protected-resource metadata also names), so it is the same whichever host a request arrives on; it then also sets the OIDC issuer and the endpoint URLs in the discovery documents. When it is not set, the issuer follows the request host, as before. `MCP_RESOURCE_URI` is required while `MCP_ENABLED` is on, and outside `DEBUG` it must not be a loopback host: the system checks `mcp.E001`–`mcp.E003` (run by `migrate` and `manage.py check`) fail otherwise.
