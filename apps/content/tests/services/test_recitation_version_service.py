@@ -487,6 +487,21 @@ class RecitationVersionDeleteRestoreTest(RecitationVersionTestMixin, BaseTestCas
         )
         self.assertEqual(AssetVersion.objects.filter(recitation_quality=self.quality).count(), 2)
 
+    def test_restore_where_version_was_deleted_meanwhile_should_raise_version_not_found(self):
+        # Arrange
+        t1 = self.make_track(1)
+        self.service.create(self.quality, user=self.user)
+        self.replace_audio(t1, b"x")
+        stale = self.service.create(self.quality, user=self.user)
+        with self.captureOnCommitCallbacks(execute=False):
+            self.service.delete(AssetVersion.objects.get(pk=stale.pk))
+
+        # Act / Assert
+        with self.assertRaises(ItqanError) as ctx:
+            self.service.restore(stale, user=self.user)
+        self.assertEqual(ctx.exception.error_name, "version_not_found")
+        self.assertEqual(AssetVersion.objects.filter(recitation_quality=self.quality).count(), 1)
+
     def test_restore_where_draft_has_unsaved_changes_should_save_them_as_a_version_first(self):
         # Arrange
         t1 = self.make_track(1)
