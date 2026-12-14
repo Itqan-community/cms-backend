@@ -82,6 +82,11 @@ app.conf.beat_schedule = {
         "task": "apps.content.tasks.compute_personalized_recommendations_task",
         "schedule": crontab(minute=15, hour=2),
     },
+    # Daily at 04:20 (Asia/Riyadh): MCP connections unused for MCP_CONNECTION_IDLE_DAYS are revoked.
+    "revoke-idle-mcp-connections": {
+        "task": "apps.mcp.tasks.revoke_idle_connections",
+        "schedule": crontab(minute=20, hour=4),
+    },
     # Scheduled weekly on Friday dawn at 04:00 (Asia/Riyadh timezone / 01:00 UTC)
     "prune-audit-history": {
         "task": "apps.core.tasks.prune_audit_history_task",
