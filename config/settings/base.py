@@ -1,13 +1,12 @@
 from pathlib import Path
 import sys
 from typing import Any
-from urllib.parse import urlsplit
 
 from decouple import Csv, config
 
 from apps.core.permissions import PermissionChoice
 from apps.mcp.constants import MCP_SCOPE_READ, MCP_SCOPE_WRITE
-from apps.mcp.oauth import token_expires_in
+from apps.mcp.oauth import oauth_issuer_settings, token_expires_in
 from config.helpers.env import renamed_bool
 from config.helpers.sentry import enable_sentry
 
@@ -466,19 +465,17 @@ SOCIALACCOUNT_PROVIDERS = {
 # ========================
 MCP_ENABLED = config("MCP_ENABLED", cast=bool, default=False)
 # RFC 8707 resource identifier of the MCP endpoint, exactly as clients send it (no trailing slash).
-MCP_RESOURCE_URI = config("MCP_RESOURCE_URI", default="http://localhost:8000/mcp")
+# When set it also pins the OAuth issuer (see oauth_issuer_settings); it is required while MCP_ENABLED is on
+# (system check mcp.E001). Unset, the localhost default only serves local MCP development.
+_MCP_RESOURCE_URI_ENV = config("MCP_RESOURCE_URI", default=None)
+MCP_RESOURCE_URI_CONFIGURED = bool(_MCP_RESOURCE_URI_ENV)
+MCP_RESOURCE_URI = _MCP_RESOURCE_URI_ENV or "http://localhost:8000/mcp"
 # Browser origins allowed to call /mcp/. Claude's servers send no Origin header, so empty is the default.
 MCP_ALLOWED_ORIGINS = config("MCP_ALLOWED_ORIGINS", cast=Csv(), default="")
 MCP_CONSENT_URL = config("MCP_CONSENT_URL", default=f"{FRONTEND_BASE_URL}/oauth/authorize")
 # Hosts whose Client ID Metadata Document URLs may register as OAuth clients (ALLOWED_HOSTS syntax).
 # claude.ai serves the documents for both claude.ai and Claude Code.
 CIMD_ALLOWED_HOSTS = config("CIMD_ALLOWED_HOSTS", cast=Csv(), default="claude.ai")
-_MCP_RESOURCE = urlsplit(MCP_RESOURCE_URI)
-# The OAuth server lives on the same API host as /mcp, mounted at /o. It is also DOT's fixed issuer
-# (OIDC_ISS_ENDPOINT), so the protected-resource metadata, the RFC 8414 `issuer` and the RFC 9207 `iss`
-# always agree, whichever host a request arrives on (the consent POST may come through the web app's proxy).
-# MCP_RESOURCE_URI must therefore name the real API host on every deployment.
-_MCP_AUTHORIZATION_SERVER = f"{_MCP_RESOURCE.scheme}://{_MCP_RESOURCE.netloc}/o"
 
 # Django Oauth2 Toolkit: OAuth2 Provider Configuration
 # Swappable model name; makemigrations needs it to write FKs to oauth2_provider.Application.
@@ -487,7 +484,6 @@ OAUTH2_PROVIDER: dict[str, Any] = {
     # oauthlib calls this per token: 1 h for MCP tokens (resource = MCP_RESOURCE_URI), 24 h otherwise.
     "ACCESS_TOKEN_EXPIRE_SECONDS": token_expires_in,
     "OIDC_ENABLED": True,
-    "OIDC_ISS_ENDPOINT": _MCP_AUTHORIZATION_SERVER,
     "SCOPES": {
         "read": "Reading scope",
         "write": "Writing scope",
@@ -515,8 +511,10 @@ OAUTH2_PROVIDER: dict[str, Any] = {
     "CIMD_METADATA_FETCHER": "apps.mcp.cimd.IssuedGrantsMetadataFetcher",
     # RFC 9728 protected-resource metadata for /mcp.
     "OAUTH2_PROTECTED_RESOURCE_IDENTIFIER": MCP_RESOURCE_URI,
-    "OAUTH2_PROTECTED_RESOURCE_AUTHORIZATION_SERVERS": [_MCP_AUTHORIZATION_SERVER],
     "OAUTH2_PROTECTED_RESOURCE_NAME": "Fanar",
+    # OIDC_ISS_ENDPOINT and the protected resource's authorization_servers: pinned to MCP_RESOURCE_URI's API
+    # host when it is set, else derived from the request host as before.
+    **oauth_issuer_settings(_MCP_RESOURCE_URI_ENV),
 }
 OAUTH2_PROVIDER["OIDC_RSA_PRIVATE_KEY"] = HEADLESS_JWT_PRIVATE_KEY
 
