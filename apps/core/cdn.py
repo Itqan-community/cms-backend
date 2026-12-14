@@ -3,6 +3,9 @@
 The storage domain caches GETs (4 hours on staging). A served file rewritten under the same
 URL, such as a recitation quality's JSON export, would keep serving its old content until the
 cache expires, so the writer purges its URL after the commit.
+
+The purge is optional: without a token it is skipped (logged at info) and such a file can
+stay stale for up to the cache's 4 hours, unless someone purges it by hand in Cloudflare.
 """
 
 from __future__ import annotations
@@ -23,14 +26,16 @@ PURGE_TIMEOUT_SECONDS = 10
 def purge_cdn_urls(urls: list[str]) -> None:
     """Purge ``urls`` from the edge cache. Best effort: failures are logged, never raised.
 
-    A no-op when ``CLOUDFLARE_ZONE_ID`` / ``CLOUDFLARE_CACHE_PURGE_TOKEN`` are not set.
+    Skipped, with an info log, when ``CLOUDFLARE_ZONE_ID`` / ``CLOUDFLARE_CACHE_PURGE_TOKEN``
+    are not set.
     """
     urls = [url for url in dict.fromkeys(urls) if url]
     if not urls:
         return
-    zone, token = settings.CLOUDFLARE_ZONE_ID, settings.CLOUDFLARE_CACHE_PURGE_TOKEN
+    zone = getattr(settings, "CLOUDFLARE_ZONE_ID", "")
+    token = getattr(settings, "CLOUDFLARE_CACHE_PURGE_TOKEN", "")
     if not zone or not token:
-        logger.debug(f"CDN purge skipped: not configured [urls={len(urls)}]")
+        logger.info(f"CDN purge skipped: not configured [urls={len(urls)}]")
         return
     for start in range(0, len(urls), PURGE_BATCH_SIZE):
         batch = urls[start : start + PURGE_BATCH_SIZE]
