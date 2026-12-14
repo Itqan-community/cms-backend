@@ -453,11 +453,18 @@ Tools do not re-implement portal logic. Each one calls a `/portal/` endpoint in-
 | `list_access_requests` | `GET /portal/access-requests/`, always filtered to the connection's publisher (that list ignores `X-Tenant`) |
 | `get_usage_summary` / `get_usage_timeseries` | `GET /portal/usage/summary/`, `GET /portal/usage/timeseries/` |
 
+The write tools (`mcp:write`, annotated `readOnlyHint: false`, `destructiveHint: false`, `openWorldHint: false`) each change one object; a read-only connection calling one gets 403 `insufficient_scope`. There are no delete, publish, upload or bulk tools. The change is attributed to the connection's user in the model's history, and the result is the changed object, shaped like the read tools' output:
+
+| Tool | Portal endpoint |
+|---|---|
+| `update_issue_report` (`status`, `reply`; `idempotentHint: false`) | `PATCH /portal/issue-reports/{id}/` for the status (the portal lets only staff change it; the tool reports an error when the portal keeps the old one), then `POST /portal/issue-reports/{id}/comments/` for the reply |
+| `decide_access_request` (`accept`, or `reject` with a reason) | `POST /portal/access-requests/{id}/accept/` or `.../reject/`. These ignore `X-Tenant`, so the tool first checks that the request is for an asset of the connection's publisher and otherwise answers as for an id that does not exist |
+
 - **Arguments** are the endpoint's own filters plus `page` / `page_size` (default 20; above 50 is capped at 50), never a publisher. Unknown arguments are refused. Slugs must be Django slugs, so a slug cannot route the call to another endpoint.
 - **Results** come as `structuredContent` and the same JSON in a text block. They keep ids, slugs, names, status, dates and counts; file and thumbnail URLs, e-mail addresses and the publisher block are dropped. Text written by others (report descriptions, locations and comments, reporter, developer and app names, access-request reasons, asset descriptions, version summaries) is wrapped as `{"untrusted_text": ..., "truncated": bool}` and cut at 2,000 characters.
 - **Errors** never become JSON-RPC errors: an unknown tool, invalid arguments (with each field's message), a portal answer outside 2xx (its own message, status and `error_name`, plus field errors for a validation error) or a crash come back as a result with `isError: true`.
 - **Audit.** Each tool call writes one `McpToolCall` row after it runs: tool, `ok`, status (the portal's; 404 for an unknown tool, 422 for invalid arguments, 500 for a crash), duration and the SHA-256 of the validated arguments' canonical JSON. The arguments themselves are never stored or logged. A failed audit write is logged and does not fail the call. In Sentry the `/mcp/` transaction is named `mcp:<method>`, or `mcp:tools/call:<tool>`.
-- **Cost.** A tool call runs its portal endpoint's queries plus 3: the token and connection lookups and the audit insert.
+- **Cost.** A tool call runs its portal endpoint's queries plus 3: the token and connection lookups and the audit insert. `decide_access_request` adds one more for its publisher check.
 
 ---
 
