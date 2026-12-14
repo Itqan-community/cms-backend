@@ -27,7 +27,6 @@ def _build_recitations_json(asset: Asset, quality: RecitationQuality) -> tuple[s
             "audio_file",
             "duration_ms",
             "size_bytes",
-            "generated_from",
             "bitrate_kbps",
             "sha256",
             "sample_rate_hz",
@@ -47,7 +46,7 @@ def _build_recitations_json(asset: Asset, quality: RecitationQuality) -> tuple[s
         surah = QURAN_SURAHS[track.surah_number]
         result.append(
             {
-                **track_audio_fields(track),
+                **track_audio_fields(track, quality),
                 "surah_number": track.surah_number,
                 "surah_name": surah["name"],
                 "surah_name_en": surah["name_en"],

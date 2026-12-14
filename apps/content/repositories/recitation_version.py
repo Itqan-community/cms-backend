@@ -57,6 +57,10 @@ def ayah_sort_key(ayah_key: str) -> tuple:
         return (1, ayah_key)
 
 
+# Measured from the file itself (B43): rows sharing a file share them.
+AUDIO_FIELDS = ("bitrate_kbps", "sha256", "sample_rate_hz", "channels")
+
+
 @dataclass(frozen=True, slots=True)
 class TrackState:
     """The parts of a draft or published surah track that a version freezes or compares."""
@@ -448,6 +452,13 @@ class RecitationVersionRepository:
         if not entries:
             return []
         now = timezone.now()
+        # The file's measured audio fields (B43), from any row that points at the same file.
+        measured = {
+            row["audio_file"]: row
+            for row in RecitationSurahTrack.objects.filter(audio_file__in=[e.audio_name for e in entries])
+            .filter(Q(sha256__gt="") | Q(bitrate_kbps__isnull=False))
+            .values(*AUDIO_FIELDS, "audio_file")
+        }
         tracks = bulk_create_with_history(
             [
                 RecitationSurahTrack(
@@ -460,6 +471,7 @@ class RecitationVersionRepository:
                     original_filename=e.original_filename,
                     upload_finished_at=now,
                     is_published=True,
+                    **{f: measured[e.audio_name][f] for f in AUDIO_FIELDS if e.audio_name in measured},
                 )
                 for e in entries
             ],

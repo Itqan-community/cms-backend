@@ -27,6 +27,7 @@ from apps.content.models import (
 from apps.content.repositories.generation_state import GENERATION_STALE_AFTER
 from apps.content.repositories.recitation_generated_track import RecitationGeneratedTrackRepository
 from apps.content.repositories.recitation_quality import RecitationQualityRepository
+from apps.content.tests.served_tracks import baker_served_track
 from apps.core.permissions import PermissionChoice
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
@@ -447,8 +448,18 @@ class GeneratedQualitiesAPITest(GeneratedQualitiesFixtures):
 
 class GeneratedQualityExportTest(GeneratedQualitiesFixtures):
     def test_sync_json_where_quality_generated_should_export_the_tracks_audio_fields(self):
-        # Arrange
-        RecitationSurahTrack.objects.filter(pk=self.copy.pk).update(sha256="c" * 64, sample_rate_hz=44_100, channels=2)
+        # Arrange: the export holds the published rows (B40), which carry no link to the source track.
+        baker_served_track(
+            asset=self.asset,
+            quality=self.generated_quality,
+            surah_number=1,
+            duration_ms=5_000,
+            audio_file=self.copy.audio_file.name,
+            bitrate_kbps=64,
+            sha256="c" * 64,
+            sample_rate_hz=44_100,
+            channels=2,
+        )
 
         # Act
         version, _filename = sync_asset_recitations_json_file(

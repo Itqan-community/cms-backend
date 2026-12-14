@@ -6,6 +6,7 @@ from model_bakery import baker
 from oauth2_provider.models import Application
 
 from apps.content.models import Asset, CategoryChoice, RecitationQuality, RecitationSurahTrack, StatusChoice
+from apps.content.tests.served_tracks import served_track
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
 from apps.users.models import User
@@ -33,7 +34,9 @@ class GeneratedQualityFieldsTest(BaseTestCase):
         self.small = RecitationQuality.objects.create(
             asset=self.asset, name="64 kbps", name_en="64 kbps", generated_from=self.default, generated_bitrate_kbps=64
         )
-        self.source = RecitationSurahTrack.objects.create(
+        # Consumers read the published rows (B40), which keep no link to their source track:
+        # "generated" comes from the quality.
+        self.source = served_track(
             asset=self.asset,
             quality=self.default,
             surah_number=1,
@@ -45,14 +48,13 @@ class GeneratedQualityFieldsTest(BaseTestCase):
             sample_rate_hz=44_100,
             channels=2,
         )
-        RecitationSurahTrack.objects.create(
+        served_track(
             asset=self.asset,
             quality=self.small,
             surah_number=1,
             duration_ms=1000,
             size_bytes=256,
             audio_file=SimpleUploadedFile("001-64.mp3", b"copy"),
-            generated_from=self.source,
             bitrate_kbps=64,
             sha256="cd" * 32,
             sample_rate_hz=44_100,
