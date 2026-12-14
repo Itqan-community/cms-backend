@@ -1,6 +1,7 @@
 """OAuth hardening for MCP clients: PKCE S256, `iss`, CIMD allowlist and 1 h MCP tokens (spec S3, S6, S7)."""
 
 import base64
+import secrets
 from unittest.mock import patch
 from urllib.parse import urlencode
 
@@ -276,6 +277,83 @@ class McpOAuthSettingsTests(BaseTestCase):
         self.assertIsNone(token.user)
         self.assertEqual([], token.resource)
         self.assertFalse(is_mcp_resource(token.resource))
+
+    # --- implicit and password grants are off ---
+
+    def test_implicit_grant_refused(self):
+        # Arrange: an application registered for the implicit grant, so only the setting can refuse it.
+        self.client.force_login(self.user)
+        app = Application.objects.create(
+            name="Implicit client",
+            client_id="mcp-test-implicit-client",
+            client_type=Application.CLIENT_PUBLIC,
+            authorization_grant_type=Application.GRANT_IMPLICIT,
+            redirect_uris=_REDIRECT_URI,
+            skip_authorization=True,
+        )
+
+        # Act
+        response = self._authorize(client_id=app.client_id, response_type="token")
+
+        # Assert
+        self.assertEqual(302, response.status_code, response.content)
+        self.assertNotIn("access_token", response["Location"])
+        self.assertEqual(["unauthorized_client"], _query(response)["error"])
+        self.assertFalse(AccessToken.objects.filter(application=app).exists())
+
+    def test_password_grant_refused(self):
+        # Arrange: an application registered for the password grant, so only the setting can refuse it.
+        # Credentials are generated per run (no literal a secret scanner would flag).
+        user_password = secrets.token_urlsafe(16)
+        self.user.set_password(user_password)
+        self.user.save(update_fields=["password"])
+        client_secret = secrets.token_urlsafe(16)
+        app = Application.objects.create(
+            user=self.user,
+            name="Password client",
+            client_id="mcp-test-password-client",
+            client_secret=client_secret,
+            client_type=Application.CLIENT_CONFIDENTIAL,
+            authorization_grant_type=Application.GRANT_PASSWORD,
+        )
+
+        # Act
+        response = self.client.post(
+            "/o/token/",
+            {"grant_type": "password", "username": self.user.email, "password": user_password},
+            **_basic_auth(app.client_id, client_secret),
+        )
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("unauthorized_client", response.json()["error"])
+        self.assertFalse(AccessToken.objects.filter(application=app).exists())
+
+    def test_authorization_code_and_client_credentials_still_work(self):
+        # Arrange
+        self.client.force_login(self.user)
+        verifier, challenge = _pkce_pair()
+        app = Application.objects.create(
+            user=self.user,
+            name="Developer app",
+            client_id="mcp-test-still-works-app",
+            client_secret="still-works-secret",
+            client_type=Application.CLIENT_CONFIDENTIAL,
+            authorization_grant_type=Application.GRANT_CLIENT_CREDENTIALS,
+        )
+
+        # Act
+        code = self._authorization_code(challenge)
+        code_response = self._exchange_code(code, verifier)
+        credentials_response = self.client.post(
+            "/o/token/", {"grant_type": "client_credentials"}, **_basic_auth(app.client_id, "still-works-secret")
+        )
+
+        # Assert
+        self.assertEqual(200, code_response.status_code, code_response.content)
+        self.assertIn("access_token", code_response.json())
+        self.assertEqual(200, credentials_response.status_code, credentials_response.content)
+        self.assertIn("access_token", credentials_response.json())
 
     # --- PKCE and iss (S6) ---
 
