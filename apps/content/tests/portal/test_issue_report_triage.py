@@ -51,7 +51,10 @@ class IssueReportTriageTests(BaseTestCase):
         return user
 
     def _patch(self, report: ContentIssueReport, body: dict, tenant: Publisher):
-        with patch.object(send_issue_status_update_email, send_issue_status_update_email.delay.__name__) as email:
+        with (
+            patch.object(send_issue_status_update_email, send_issue_status_update_email.delay.__name__) as email,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
             response = self.client.patch(
                 f"/portal/issue-reports/{report.id}/", body, format="json", headers={"x-tenant": str(tenant.id)}
             )
@@ -154,3 +157,32 @@ class IssueReportTriageTests(BaseTestCase):
         # Assert
         self.assertEqual(200, response.status_code, response.content)
         self.assertEqual("resolved", response.json()["status"])
+
+    def test_update_issue_report_where_status_email_cannot_be_queued_should_still_save_and_return_200(self):
+        # Arrange
+        editor = self._member("triage-broker@example.com", self.publisher, PermissionChoice.PORTAL_UPDATE_RECITATION)
+        self.authenticate_user(editor)
+
+        # Act
+        with (
+            patch.object(
+                send_issue_status_update_email,
+                send_issue_status_update_email.delay.__name__,
+                side_effect=RuntimeError("broker down"),
+            ) as email,
+            self.assertLogs("django.test", level="ERROR"),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self.client.patch(
+                f"/portal/issue-reports/{self.report.id}/",
+                {"status": "resolved"},
+                format="json",
+                headers={"x-tenant": str(self.publisher.id)},
+            )
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual("resolved", response.json()["status"])
+        self.report.refresh_from_db()
+        self.assertEqual("resolved", self.report.status)
+        email.assert_called_once_with(self.report.id, "pending", "resolved")
