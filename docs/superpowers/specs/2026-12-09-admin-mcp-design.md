@@ -46,7 +46,7 @@ Date: 2026-12-09. Roadmap item: C8 in `cms/TODO.md`. Chosen approach: **A, a rem
 - **Dispatch cost.** The in-process call runs the middleware chain once more (about 1–3 ms locally) with no network hop. `PublicListCacheMiddleware` and `AppTaggingMiddleware` must ignore in-process requests (they carry `fanar.mcp.user`), so usage counts don't change.
 - **Query budget per tool.** Equal to the portal endpoint it wraps plus at most 3. Pinned with `assertNumQueries` tests. Every list tool forwards pagination (`page_size` default 20, max 50).
 - **Payload size.** Responses are trimmed to the fields a model needs. Long text fields are cut at 2,000 chars with a `truncated: true` flag. `tools/list` stays under 15 KB (about 15 tools).
-- **Audit write.** One `McpToolCall` insert per call (about 1 ms). A Celery beat task deletes rows older than 90 days, in batches.
+- **Audit write.** One `McpToolCall` insert per call (about 1 ms). Rows are kept forever (user decision 2026-12-14); they survive deletion of the user, publisher, client or connection (plan Task 12). The table is narrow (no arguments, only a hash) and indexed on `created_at`.
 - **CIMD fetch.** Happens only at consent, is cached for 300 s–24 h by DOT, and is capped at 10 concurrent fetches.
 - **Caching.** `/mcp/` responses send `Cache-Control: no-store`. Cloudflare must not cache or challenge `POST /mcp/` (spike check).
 - **Measure.** Query counts and p50/p95 for `tools/list` and two tools against the base, locally and on staging (staging adds about 300 ms of network per call; see the staging latency profile).
@@ -125,4 +125,4 @@ If claude.ai or Claude Code fails the OAuth path, the fallback is a personal acc
 4. **Implicit and password grants (pre-existing, S14).** Turn them off if production has no application using them? Default: yes, after you run the read-only check in the plan.
 5. **Server-rendered allauth pages at `/accounts/` on the API host (pre-existing, S14).** Leave as is for now? Default: leave, track separately.
 6. **Allowed clients.** claude.ai plus Claude Code at launch; others pre-registered by staff on request. Default: yes.
-7. **Audit retention 90 days.** Default: yes.
+7. **Audit retention 90 days.** Decided 2026-12-14 (user): no, keep audit rows forever. Questions 1–6 were accepted as proposed.
