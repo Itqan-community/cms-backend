@@ -78,8 +78,9 @@ Write (scope `mcp:write`, `readOnlyHint=false`, `destructiveHint=false`, single 
 | Tool | Portal endpoint |
 |---|---|
 | `update_issue_report` (status, reply) | `PATCH /portal/issue-reports/{id}/` |
-| `set_asset_draft` | `POST /portal/content/{category}/{slug}/draft/` |
 | `decide_access_request` (accept/reject) | `POST /portal/access-requests/{id}/accept/` or `…/reject/` |
+
+`set_asset_draft` was dropped on 2026-12-14. Setting draft=false publishes the asset, and question 217 rules out publish tools. Setting draft=true hides it from every consumer, which is high impact under prompt injection (S9). The `.../draft/` endpoint opens an editing draft version, which is a different operation. `update_issue_report` can change `status` only for Itqan staff (portal rule); publishers can reply. `decide_access_request` first checks that the request belongs to the connection's publisher, because the portal's access-request endpoints ignore `X-Tenant`.
 
 ## 6. Spike (go/no-go before the real build)
 
