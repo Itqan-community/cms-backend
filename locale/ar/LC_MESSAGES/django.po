@@ -1398,8 +1398,9 @@ msgstr "طلب التطبيق نوع استجابة دخول لا يدعمه ف�
 msgid "Publisher not found."
 msgstr "الناشر غير موجود."
 
-msgid "This app was just connected in another tab. Try again."
-msgstr "تم ربط هذا التطبيق للتو من نافذة أخرى. حاول مرة أخرى."
+#, python-format
+msgid "You have %(count)d connected apps. Revoke one in your profile to connect another."
+msgstr "لديك %(count)d تطبيقات مربوطة. ألغِ ربط أحدها من ملفك الشخصي لتربط تطبيقًا آخر."
 
 msgid "Connection not found."
 msgstr "الربط غير موجود."
@@ -2371,6 +2372,9 @@ msgstr[2] "مدخلان"
 msgstr[3] "مدخلات"
 msgstr[4] "مدخلاً"
 msgstr[5] "مدخل"
+
+#~ msgid "This app was just connected in another tab. Try again."
+#~ msgstr "تم ربط هذا التطبيق للتو من نافذة أخرى. حاول مرة أخرى."
 
 #~ msgid "API key has expired."
 #~ msgstr "انتهت صلاحية مفتاح API."

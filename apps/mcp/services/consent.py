@@ -9,6 +9,9 @@ that, Fanar requires:
   token), and the user grants a subset of what was requested that includes ``mcp:read``;
 - resource: exactly ``MCP_RESOURCE_URI``, which the code then carries;
 - one publisher the user can access in the portal (staff: any), recorded on an ``McpConnection``.
+
+Every approval creates its own connection (one per sign-in), bound to the code DOT mints for it; reconnecting
+revokes nothing. A user holds at most ``MCP_MAX_ACTIVE_CONNECTIONS`` active connections.
 """
 
 from dataclasses import dataclass
@@ -16,13 +19,13 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from django.conf import settings
-from django.db import IntegrityError, transaction
+from django.db import transaction
 from django.db.models import QuerySet
 from django.http import HttpRequest, QueryDict
 from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
 from oauth2_provider.exceptions import FatalClientError, OAuthToolkitError
-from oauth2_provider.models import Application
+from oauth2_provider.models import Application, Grant
 from oauth2_provider.settings import oauth2_settings
 from oauth2_provider.views.mixins import OAuthLibMixin
 from oauthlib.common import add_params_to_uri
@@ -30,8 +33,9 @@ from oauthlib.oauth2 import OAuth2Error
 from oauthlib.oauth2.rfc6749 import errors as oauth_errors
 
 from apps.core.ninja_utils.errors import ItqanError
-from apps.mcp.constants import MCP_SCOPE_PREFIX, MCP_SCOPE_READ
+from apps.mcp.constants import MCP_MAX_ACTIVE_CONNECTIONS, MCP_SCOPE_PREFIX, MCP_SCOPE_READ
 from apps.mcp.models import McpConnection
+from apps.mcp.oauth_validator import MCP_GRANT_CALLBACK
 from apps.mcp.repositories.connection import McpConnectionRepository
 from apps.publishers.middlewares.publisher_middleware import portal_publisher_q
 from apps.publishers.models import Publisher
@@ -123,9 +127,10 @@ def decide_authorization(
 ) -> str:
     """Record the user's decision and return the URL to send the browser to (the client's callback).
 
-    On allow, the user's active connection to this client (and its tokens and unused codes) is replaced by
-    a new one for the chosen publisher and scopes, and DOT mints a code bound to ``MCP_RESOURCE_URI``.
-    ``http_request`` is as in :func:`describe_authorization`.
+    On allow, DOT mints a code bound to ``MCP_RESOURCE_URI`` and a new connection for the chosen publisher and
+    scopes is bound to it; the user's other connections, to this client or any other, are left as they are.
+    409 once the user has ``MCP_MAX_ACTIVE_CONNECTIONS`` active ones. ``http_request`` is as in
+    :func:`describe_authorization`.
     """
     validated = _validate(user, query, http_request)
     oauthlib = _ConsentOAuthLib()
@@ -147,30 +152,43 @@ def decide_authorization(
 
     credentials["resource"] = [settings.MCP_RESOURCE_URI]
     repository = McpConnectionRepository()
-    try:
-        with transaction.atomic():
-            existing = repository.lock_active(user=user, application=validated.application)
-            if existing is not None:
-                existing.revoke()
-            repository.delete_pending_codes(user=user, application=validated.application)
+    connected: list[McpConnection] = []
+
+    def connect(grant: Grant) -> None:
+        # DOT calls this as it saves the code, inside the transaction below.
+        connected.append(
             repository.create(
-                user=user, application=validated.application, publisher=publisher, scope=" ".join(granted)
+                user=user,
+                application=validated.application,
+                publisher=publisher,
+                scope=" ".join(granted),
+                grant=grant,
             )
-            try:
-                redirect_to, _headers, _body, _status = oauthlib.create_authorization_response(
-                    validated.oauth_request, " ".join(granted), credentials, allow=True
-                )
-            except FatalClientError as error:
-                raise _invalid_client() from error
-            except OAuthToolkitError as error:
-                raise _redirectable_error(
-                    validated.oauth_request, validated.credentials["redirect_uri"], error.oauthlib_error
-                ) from error
-    except IntegrityError as error:
-        # Another approval for the same user and client committed first.
-        raise ItqanError(
-            "connection_conflict", _("This app was just connected in another tab. Try again."), status_code=409
-        ) from error
+        )
+
+    credentials[MCP_GRANT_CALLBACK] = connect
+    with transaction.atomic():
+        # Locking the user serializes their approvals, so two tabs cannot both take the last free slot.
+        repository.lock_user(user=user)
+        if repository.count_active(user=user) >= MCP_MAX_ACTIVE_CONNECTIONS:
+            raise ItqanError(
+                "connection_limit_reached",
+                _("You have %(count)d connected apps. Revoke one in your profile to connect another.")
+                % {"count": MCP_MAX_ACTIVE_CONNECTIONS},
+                status_code=409,
+            )
+        try:
+            redirect_to, _headers, _body, _status = oauthlib.create_authorization_response(
+                validated.oauth_request, " ".join(granted), credentials, allow=True
+            )
+        except FatalClientError as error:
+            raise _invalid_client() from error
+        except OAuthToolkitError as error:
+            raise _redirectable_error(
+                validated.oauth_request, validated.credentials["redirect_uri"], error.oauthlib_error
+            ) from error
+        if not connected:
+            raise AssertionError("DOT issued a code without saving it")  # pragma: no cover
     return redirect_to
 
 

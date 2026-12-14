@@ -56,13 +56,14 @@ def describe_mcp_authorization(request: Request):
         | NinjaErrorResponse[Literal["read_scope_required"]],
         403: NinjaErrorResponse[Literal["permission_denied"]],
         404: NinjaErrorResponse[Literal["publisher_not_found"]],
-        409: NinjaErrorResponse[Literal["connection_conflict"]],
+        409: NinjaErrorResponse[Literal["connection_limit_reached"]],
     },
 )
 def decide_mcp_authorization(request: Request, data: AuthorizationDecisionIn):
-    """Allow or deny the request. On allow, connects the client to one publisher with the granted scopes
-    (replacing the user's earlier connection to the same client and revoking its tokens). Either way the
-    response says where to send the browser."""
+    """Allow or deny the request. On allow, creates a new connection for this sign-in: the client gets one
+    publisher with the granted scopes. The user's other connections, including earlier ones to the same client
+    (e.g. another device), are kept. `connection_limit_reached` once the user has 10 active connections. Either
+    way the response says where to send the browser."""
     redirect_to = decide_authorization(
         request.user, data.query, data.publisher_id, data.scopes, data.allow, http_request=request
     )
@@ -84,6 +85,7 @@ def list_mcp_connections(request: Request):
     response={204: None, 404: NinjaErrorResponse[Literal["connection_not_found"]]},
 )
 def revoke_mcp_connection(request: Request, connection_id: int):
-    """Disconnect one of the user's own apps. Its access and refresh tokens stop working at once."""
+    """Disconnect one of the user's own connections. Its access and refresh tokens stop working at once; the
+    user's other connections, to the same client or not, keep working."""
     revoke_connection(request.user, connection_id)
     return 204, None

@@ -395,9 +395,9 @@ The web app's consent page calls the portal API with the session token:
 | Endpoint | What it does |
 |----------|--------------|
 | `GET /portal/mcp/authorize/?<authorize query>` | Validates the request through DOT (which fetches the CIMD document, bounded by its 5 s timeout) and returns `client_host` (the verified host of the CIMD `client_id` URL, e.g. `claude.ai`; `null` with `preregistered: true` for a client staff registered), `client_name` (secondary), the requested `scopes`, the `publishers` the user may connect (active memberships; every publisher for staff) and `redirect_host`. |
-| `POST /portal/mcp/authorize/` | Body `{query, publisher_id, scopes, allow}`. Returns `{redirect_to}`: the client's callback with `code`, `state` and `iss`, or with `error=access_denied` when `allow` is false. On allow it creates the user's `McpConnection` to that client for the chosen publisher, replacing (and revoking the tokens of) any earlier one, and DOT mints a code bound to `MCP_RESOURCE_URI` with only the granted scopes. |
-| `GET /portal/mcp/connections/` | The user's active connections (`client_host`, `client_name`, `publisher_name`, `scopes`, `created_at`, `last_used_at`). |
-| `DELETE /portal/mcp/connections/{id}/` | Revokes one of the user's own connections and deletes its tokens (204; `connection_not_found` for anyone else's). |
+| `POST /portal/mcp/authorize/` | Body `{query, publisher_id, scopes, allow}`. Returns `{redirect_to}`: the client's callback with `code`, `state` and `iss`, or with `error=access_denied` when `allow` is false. On allow DOT mints a code bound to `MCP_RESOURCE_URI` with only the granted scopes, and a new `McpConnection` for the chosen publisher is bound to that code. Each approval is its own connection: earlier ones, to the same client or not, are kept (two devices on one client each have their own publisher, scopes and revocation). |
+| `GET /portal/mcp/connections/` | The user's active connections, one row per sign-in, newest first (`client_host`, `client_name`, `publisher_name`, `scopes`, `created_at`, `last_used_at`). |
+| `DELETE /portal/mcp/connections/{id}/` | Revokes one of the user's own connections: deletes its access tokens, revokes their refresh tokens and voids its code if it was not exchanged yet. Other connections keep working (204; `connection_not_found` for anyone else's or one already revoked). |
 
 Rules: only `mcp:` scopes (no `scope` means `mcp:read`; DOT's default `read` never reaches an MCP token), `resource` exactly `MCP_RESOURCE_URI`, `response_type=code`. The user grants a subset of the requested scopes that includes `mcp:read`, so `mcp:read` alone can be granted when `mcp:read mcp:write` was requested. Errors (400 unless noted):
 
@@ -407,7 +407,9 @@ Rules: only `mcp:` scopes (no `scope` means `mcp:read`; DOT's default `read` nev
 | `invalid_request`, `invalid_scope`, `invalid_target`, `unauthorized_client`, `unsupported_response_type` | The OAuth error of that name (e.g. PKCE missing, a non-`mcp:` scope, a missing or other `resource`). `extra.redirect_to` returns the user to the client with the error and `iss`. |
 | `scope_not_requested` / `read_scope_required` | The decision grants a scope that was not requested, or leaves out `mcp:read`. |
 | `permission_denied` (403) / `publisher_not_found` (404) | The user may not connect that publisher / it does not exist (staff). |
-| `connection_conflict` (409) | Two approvals for the same client raced; try again. |
+| `connection_limit_reached` (409) | The user already has 10 active connections (`MCP_MAX_ACTIVE_CONNECTIONS`); they revoke one in their profile first. |
+
+**Tokens and connections.** Every MCP access token is tied to the connection it was issued for (`McpTokenLink`), written by Fanar's OAuth validator (`apps.mcp.oauth_validator.McpOAuth2Validator`, set as DOT's `OAUTH2_VALIDATOR_CLASS`) in the same transaction as the token: on the code exchange from the connection consent bound to the code, and on each refresh from the refreshed token's connection. If that write fails, no token is issued and the code or refresh token can be used again. A token issued any other way (DOT's own authorize page, password or client-credentials grants) has no link and is refused at `/mcp/`. Developer tokens are not touched.
 
 ### Discovery
 
@@ -415,7 +417,7 @@ The protected-resource metadata (RFC 9728) is served at `/.well-known/oauth-prot
 
 ### Calling `/mcp/`
 
-`POST /mcp/` (also `/mcp`) is a stateless, JSON-only MCP endpoint; it returns 404 while `MCP_ENABLED` is off. The global OAuth middleware skips it, and it checks the bearer token itself. A token is accepted only when it has not expired, its `resource` is `MCP_RESOURCE_URI` (an unrestricted token is refused), it carries `mcp:read`, it has a user (client-credentials tokens are refused), and that user has an active `McpConnection` for the token's client. The scopes in effect are the token's scopes that the connection also granted. Responses:
+`POST /mcp/` (also `/mcp`) is a stateless, JSON-only MCP endpoint; it returns 404 while `MCP_ENABLED` is off. The global OAuth middleware skips it, and it checks the bearer token itself. A token is accepted only when it has not expired, its `resource` is `MCP_RESOURCE_URI` (an unrestricted token is refused), it carries `mcp:read`, it has a user (client-credentials tokens are refused), and it is linked to an active `McpConnection` of that user and client (see "Tokens and connections" above). The scopes in effect are the token's scopes that the connection also granted. Responses:
 
 | Status | When |
 |---|---|
@@ -464,7 +466,7 @@ The write tools (`mcp:write`, annotated `readOnlyHint: false`, `destructiveHint:
 - **Results** come as `structuredContent` and the same JSON in a text block. They keep ids, slugs, names, status, dates and counts; file and thumbnail URLs, e-mail addresses and the publisher block are dropped. Text written by others (report descriptions, locations and comments, reporter, developer and app names, access-request reasons, asset descriptions, version summaries) is wrapped as `{"untrusted_text": ..., "truncated": bool}` and cut at 2,000 characters.
 - **Errors** never become JSON-RPC errors: an unknown tool, invalid arguments (with each field's message), a portal answer outside 2xx (its own message, status and `error_name`, plus field errors for a validation error) or a crash come back as a result with `isError: true`.
 - **Audit.** Each tool call writes one `McpToolCall` row after it runs: tool, `ok`, status (the portal's; 404 for an unknown tool, 422 for invalid arguments, 500 for a crash), duration and the SHA-256 of the validated arguments' canonical JSON. The arguments themselves are never stored or logged. A failed audit write is logged and does not fail the call. In Sentry the `/mcp/` transaction is named `mcp:<method>`, or `mcp:tools/call:<tool>`.
-- **Cost.** A tool call runs its portal endpoint's queries plus 3: the token and connection lookups and the audit insert. `decide_access_request` adds one more for its publisher check.
+- **Cost.** A tool call runs its portal endpoint's queries plus 3: the token lookup, the link lookup (with connection and publisher) and the audit insert. `decide_access_request` adds one more for its publisher check.
 
 ---
 

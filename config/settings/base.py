@@ -478,11 +478,15 @@ MCP_CONSENT_URL = config("MCP_CONSENT_URL", default=f"{FRONTEND_BASE_URL}/oauth/
 CIMD_ALLOWED_HOSTS = config("CIMD_ALLOWED_HOSTS", cast=Csv(), default="claude.ai")
 
 # Django Oauth2 Toolkit: OAuth2 Provider Configuration
-# Swappable model name; makemigrations needs it to write FKs to oauth2_provider.Application.
+# Swappable model names (DOT's defaults); migrations name them when they write FKs to these models.
 OAUTH2_PROVIDER_APPLICATION_MODEL = "oauth2_provider.Application"
+OAUTH2_PROVIDER_ACCESS_TOKEN_MODEL = "oauth2_provider.AccessToken"
+OAUTH2_PROVIDER_GRANT_MODEL = "oauth2_provider.Grant"
 OAUTH2_PROVIDER: dict[str, Any] = {
     # oauthlib calls this per token: 1 h for MCP tokens (resource = MCP_RESOURCE_URI), 24 h otherwise.
     "ACCESS_TOKEN_EXPIRE_SECONDS": token_expires_in,
+    # DOT's validator, plus binding consent's code and each MCP token to their McpConnection.
+    "OAUTH2_VALIDATOR_CLASS": "apps.mcp.oauth_validator.McpOAuth2Validator",
     "OIDC_ENABLED": True,
     "SCOPES": {
         "read": "Reading scope",
