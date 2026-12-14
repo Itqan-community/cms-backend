@@ -4,10 +4,11 @@ import datetime
 import secrets
 
 from django.conf import settings
-from django.test import override_settings
+from django.test import RequestFactory, override_settings
 from django.utils import timezone
 from oauth2_provider.models import AccessToken, Application
 
+from apps.core.auth_backends import FanarOAuth2Backend
 from apps.core.tests.base import BaseTestCase
 from apps.users.models import User
 
@@ -95,3 +96,30 @@ class McpTokenIsolationTests(BaseTestCase):
         response = self._get("/django-admin/", token)
 
         self.assertEqual(200, response.status_code)
+
+    def test_backend_skips_token_lookup_on_mcp_endpoint(self) -> None:
+        # Arrange: /mcp/ authenticates its own bearer, so the global backend must not spend a query on it.
+        token = self._token(None)
+        factory = RequestFactory()
+
+        for path in ("/mcp", "/mcp/"):
+            with self.subTest(path=path):
+                request = factory.post(path, headers={"authorization": f"Bearer {token}"})
+
+                # Act
+                with self.assertNumQueries(0):
+                    user = FanarOAuth2Backend().authenticate(request=request)
+
+                # Assert
+                self.assertIsNone(user)
+
+    def test_backend_still_authenticates_developer_token_elsewhere(self) -> None:
+        # Arrange
+        token = self._token(None)
+        request = RequestFactory().get("/django-admin/", headers={"authorization": f"Bearer {token}"})
+
+        # Act
+        user = FanarOAuth2Backend().authenticate(request=request)
+
+        # Assert
+        self.assertEqual(self.staff, user)

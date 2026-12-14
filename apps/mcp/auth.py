@@ -1,0 +1,120 @@
+"""Bearer-token authentication for the MCP endpoint (spec §1 step 7, S2, S7).
+
+The global OAuth middleware and ``OAuth2Auth`` refuse MCP-bound tokens (S1), so ``/mcp/`` authenticates the
+bearer itself and never reads ``request.user``. A token is accepted only when every one of these holds:
+
+- DOT finds it (by its checksum) and it has not expired;
+- it is bound to the MCP resource (a non-empty RFC 8707 ``resource``; an unrestricted token is not an MCP token);
+- it carries ``mcp:read``;
+- it belongs to an active user (client-credentials tokens have none);
+- that user has an active ``McpConnection`` for the token's client, i.e. went through Fanar's consent.
+
+Cost: the token lookup (with user and application) and the connection lookup, plus an UPDATE of
+``last_used_at`` at most once a minute per connection.
+"""
+
+from dataclasses import dataclass
+import datetime
+from urllib.parse import urlsplit
+
+from django.conf import settings
+from django.db.models import Q
+from django.http import HttpRequest
+from django.utils import timezone
+from oauth2_provider.settings import oauth2_settings
+from oauth2_provider.utils import parse_bearer_token
+
+from apps.mcp.constants import MCP_SCOPE_READ
+from apps.mcp.models import McpConnection
+from apps.mcp.oauth import is_mcp_resource
+from apps.users.models import User
+
+LAST_USED_RESOLUTION = datetime.timedelta(seconds=60)
+
+
+@dataclass(frozen=True)
+class McpContext:
+    """Who is calling: the token's user, their connection (publisher, granted scope) and the effective scopes."""
+
+    user: User
+    connection: McpConnection
+    scopes: frozenset[str]
+
+
+class McpAuthError(Exception):
+    """Rejects the call with an RFC 6750 ``WWW-Authenticate`` challenge.
+
+    ``error`` is None when no token was sent (RFC 6750 §3.1: then the challenge carries no error code).
+    """
+
+    def __init__(self, error: str | None, status: int = 401, scope: str = MCP_SCOPE_READ) -> None:
+        super().__init__(error or "missing_token")
+        self.error = error
+        self.status = status
+        self.scope = scope
+
+    def www_authenticate(self) -> str:
+        params = [f'scope="{self.scope}"', f'resource_metadata="{resource_metadata_url()}"']
+        if self.error:
+            params.insert(0, f'error="{self.error}"')
+        return "Bearer " + ", ".join(params)
+
+
+def resource_metadata_url() -> str:
+    """RFC 9728 metadata URL for ``MCP_RESOURCE_URI``: the well-known path inserted before the resource path."""
+    resource = urlsplit(settings.MCP_RESOURCE_URI)
+    return f"{resource.scheme}://{resource.netloc}/.well-known/oauth-protected-resource{resource.path.rstrip('/')}"
+
+
+def authenticate_mcp_request(request: HttpRequest) -> McpContext:
+    raw_token = parse_bearer_token(request.headers.get("authorization", ""))
+    if not raw_token:
+        raise McpAuthError(None)
+
+    # DOT's own lookup (by token checksum, with user and application), so raw tokens are never compared here.
+    token = oauth2_settings.OAUTH2_VALIDATOR_CLASS()._load_access_token(raw_token)
+    if (
+        token is None
+        or token.is_expired()
+        or not token.resource
+        or not is_mcp_resource(token.resource)
+        or not token.allow_scopes([MCP_SCOPE_READ])
+        or token.user_id is None
+        or token.application_id is None
+        or not token.user.is_active
+    ):
+        raise McpAuthError("invalid_token")
+
+    connection = (
+        McpConnection.objects.select_related("publisher")
+        .filter(user_id=token.user_id, application_id=token.application_id, revoked_at__isnull=True)
+        .first()
+    )
+    if connection is None:
+        raise McpAuthError("invalid_token")
+
+    # Effective scopes: what the token carries, capped by what the user granted at consent.
+    scopes = frozenset(token.scope.split()) & frozenset(connection.scope.split())
+    if MCP_SCOPE_READ not in scopes:
+        raise McpAuthError("invalid_token")
+
+    _touch(connection)
+    return McpContext(user=token.user, connection=connection, scopes=scopes)
+
+
+def require_scope(ctx: McpContext, scope: str) -> None:
+    """403 ``insufficient_scope`` when the call needs a scope the connection lacks (e.g. ``mcp:write``)."""
+    if scope not in ctx.scopes:
+        raise McpAuthError("insufficient_scope", status=403, scope=scope)
+
+
+def _touch(connection: McpConnection) -> None:
+    """Record use at most once a minute, with a bare UPDATE: ``save()`` would also move ``updated_at``."""
+    now = timezone.now()
+    cutoff = now - LAST_USED_RESOLUTION
+    if connection.last_used_at is not None and connection.last_used_at >= cutoff:
+        return
+    McpConnection.objects.filter(Q(last_used_at__isnull=True) | Q(last_used_at__lt=cutoff), pk=connection.pk).update(
+        last_used_at=now
+    )
+    connection.last_used_at = now
