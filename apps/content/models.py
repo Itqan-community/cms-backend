@@ -654,7 +654,21 @@ def consumer_visible_q() -> models.Q:
         status=StatusChoice.READY,
         published_version__isnull=False,
     )
-    return ~models.Q(category__in=PUBLISHED_VERSION_CATEGORIES) | models.Q(models.Exists(visible_language))
+    return (
+        ~models.Q(category__in=PUBLISHED_VERSION_CATEGORIES) | models.Q(models.Exists(visible_language))
+    ) & served_recitation_q()
+
+
+def served_recitation_q() -> models.Q:
+    """Recitations are listed to consumers only once a visible quality has a published
+    version: until its first publish a recitation serves nothing (B40). Other categories
+    are unaffected."""
+    served_quality = RecitationQuality.objects.filter(
+        asset=models.OuterRef("pk"),
+        is_visible=True,
+        published_version__isnull=False,
+    )
+    return ~models.Q(category=CategoryChoice.RECITATION) | models.Q(models.Exists(served_quality))
 
 
 class AssetVersion(DeleteFilesOnDeleteMixin, BaseModel):

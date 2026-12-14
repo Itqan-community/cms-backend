@@ -18,6 +18,7 @@ from apps.content.models import (
     Reciter,
     Riwayah,
     StatusChoice,
+    served_recitation_q,
 )
 from apps.content.repositories.base import BaseRecitationRepository
 from apps.content.repositories.bulk_history import bulk_create_deletion_history
@@ -47,6 +48,7 @@ class RecitationRepository(BaseRecitationRepository):
             # Qualities are serialized on every list row, so prefetch them: the list is
             # paginated and resolving them lazily would be one extra query per row.
             .prefetch_related("recitation_qualities").filter(
+                served_recitation_q(),
                 category=CategoryChoice.RECITATION,
                 status=StatusChoice.READY,
             )
