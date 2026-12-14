@@ -44,7 +44,7 @@ def describe_mcp_authorization(request: Request):
     could not be fetched within 5 s, or the redirect URI is not one it registered): show the message only.
     Other errors carry `extra.redirect_to`, which returns the user to the client with the OAuth error.
     """
-    return describe_authorization(request.user, request.META.get("QUERY_STRING", ""))
+    return describe_authorization(request.user, request.META.get("QUERY_STRING", ""), http_request=request)
 
 
 @router.post(
@@ -63,7 +63,9 @@ def decide_mcp_authorization(request: Request, data: AuthorizationDecisionIn):
     """Allow or deny the request. On allow, connects the client to one publisher with the granted scopes
     (replacing the user's earlier connection to the same client and revoking its tokens). Either way the
     response says where to send the browser."""
-    redirect_to = decide_authorization(request.user, data.query, data.publisher_id, data.scopes, data.allow)
+    redirect_to = decide_authorization(
+        request.user, data.query, data.publisher_id, data.scopes, data.allow, http_request=request
+    )
     return {"redirect_to": redirect_to}
 
 

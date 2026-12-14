@@ -23,6 +23,7 @@ from apps.mcp.tests.oauth_helpers import (
     CLAUDE_CODE_REDIRECT_URI,
     claude_ai_document,
     claude_code_document,
+    issuer_mode,
     pkce_pair,
     url_query,
 )
@@ -33,6 +34,8 @@ from apps.users.models import User
 _AUTHORIZE_URL = "/portal/mcp/authorize/"
 _CONNECTIONS_URL = "/portal/mcp/connections/"
 _PREREGISTERED_REDIRECT_URI = "https://client.example/callback"
+# A deployment's configured MCP_RESOURCE_URI (pins the issuer to its API host).
+_CONFIGURED_RESOURCE_URI = "https://api.fanar.example/mcp"
 
 
 def _fetch_documents(client_id: str) -> tuple[dict, int]:
@@ -779,6 +782,7 @@ class OAuthMetadataTests(_ConsentTestCase):
             self.assertIn(MCP_SCOPE_READ, body["scopes_supported"])
             self.assertIn(MCP_SCOPE_WRITE, body["scopes_supported"])
 
+    @issuer_mode(_CONFIGURED_RESOURCE_URI)
     def test_as_metadata_at_rfc8414_path_insertion(self):
         # Arrange
         resource = urlsplit(settings.MCP_RESOURCE_URI)
@@ -797,9 +801,10 @@ class OAuthMetadataTests(_ConsentTestCase):
         self.assertTrue(body["client_id_metadata_document_supported"])
         self.assertTrue(body["authorization_response_iss_parameter_supported"])
 
+    @issuer_mode(_CONFIGURED_RESOURCE_URI)
     def test_issuer_where_request_host_differs_should_match_protected_resource_authorization_server(self):
         # Arrange: the portal may be reached through the web app's proxy, so the host of the request
-        # that mints the code is not the API host. The issuer must not depend on it.
+        # that mints the code is not the API host. With MCP_RESOURCE_URI set the issuer must not depend on it.
         hosts = ["testserver", "staging.cms.itqan.dev"]
         self.authenticate_user(self.user)
 
@@ -817,8 +822,32 @@ class OAuthMetadataTests(_ConsentTestCase):
             authorization_server = resource_metadata["authorization_servers"][0]
             self.assertEqual(authorization_server, as_metadata["issuer"], host)
             self.assertEqual([authorization_server], url_query(decision)["iss"], host)
-            resource = urlsplit(settings.MCP_RESOURCE_URI)
-            self.assertEqual(f"{resource.scheme}://{resource.netloc}/o", authorization_server, host)
+            self.assertEqual("https://api.fanar.example/o", authorization_server, host)
+
+    @issuer_mode(None)
+    def test_issuer_where_resource_uri_unset_should_follow_request_host(self):
+        # Arrange: a deployment that never set MCP_RESOURCE_URI keeps DOT's request-derived issuer, so
+        # developer/OIDC clients never see a localhost issuer from the MCP default.
+        hosts = ["testserver", "api.cms.itqan.dev"]
+        self.authenticate_user(self.user)
+
+        # Act
+        results = []
+        for host in hosts:
+            with self.settings(ALLOWED_HOSTS=["*"]):
+                resource_metadata = self.client.get("/.well-known/oauth-protected-resource/mcp", headers={"host": host})
+                as_metadata = self.client.get("/.well-known/oauth-authorization-server/o", headers={"host": host})
+                discovery = self.client.get("/o/.well-known/openid-configuration", headers={"host": host})
+                decision = self._decide_on_host(host)
+            results.append((resource_metadata.json(), as_metadata.json(), discovery.json(), decision))
+
+        # Assert
+        for host, (resource_metadata, as_metadata, discovery, decision) in zip(hosts, results, strict=True):
+            issuer = f"http://{host}/o"
+            self.assertEqual(issuer, as_metadata["issuer"], host)
+            self.assertEqual(issuer, discovery["issuer"], host)
+            self.assertEqual([issuer], resource_metadata["authorization_servers"], host)
+            self.assertEqual([issuer], url_query(decision)["iss"], host)
 
     def _decide_on_host(self, host: str) -> str:
         body = {"query": self._query(), "publisher_id": self.publisher.id, "scopes": [MCP_SCOPE_READ], "allow": True}

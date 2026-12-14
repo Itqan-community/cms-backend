@@ -4,7 +4,8 @@
 models or settings at import time.
 """
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from oauthlib.common import Request
@@ -16,6 +17,30 @@ if TYPE_CHECKING:
 
 # Lifetime of every non-MCP access token (developer apps, OIDC).
 DEFAULT_ACCESS_TOKEN_SECONDS = 86400
+
+# Hosts that can never be a deployment's public API host.
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def mcp_authorization_server(resource_uri: str) -> str:
+    """The OAuth server for an MCP resource: the same API host, mounted at /o."""
+    resource = urlsplit(resource_uri)
+    return f"{resource.scheme}://{resource.netloc}/o"
+
+
+def oauth_issuer_settings(configured_resource_uri: str | None) -> dict[str, Any]:
+    """DOT settings that pin the issuer, for ``OAUTH2_PROVIDER`` (spec S6, ruling 4).
+
+    With ``MCP_RESOURCE_URI`` configured, the issuer is ``<its API host>/o``. Pinned, the RFC 8414 ``issuer``,
+    the RFC 9207 ``iss`` and the protected-resource ``authorization_servers`` agree whichever host a request
+    arrives on (the staging web app proxies /portal/, where consent mints codes). Not configured, both stay
+    unset and DOT derives them from the request host, as it always did: an unset MCP-only variable must never
+    move every OAuth/OIDC client's issuer to a localhost default.
+    """
+    if not configured_resource_uri:
+        return {"OIDC_ISS_ENDPOINT": "", "OAUTH2_PROTECTED_RESOURCE_AUTHORIZATION_SERVERS": []}
+    issuer = mcp_authorization_server(configured_resource_uri)
+    return {"OIDC_ISS_ENDPOINT": issuer, "OAUTH2_PROTECTED_RESOURCE_AUTHORIZATION_SERVERS": [issuer]}
 
 
 def is_mcp_resource(resource: list[str] | str | None) -> bool:
