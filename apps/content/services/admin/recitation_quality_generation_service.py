@@ -110,9 +110,11 @@ def generated_quality_names(source: RecitationQuality, bitrate_kbps: int) -> tup
     """(name_ar, name_en) of the quality generated from ``source`` at ``bitrate_kbps``."""
     if source.is_default:
         return f"{bitrate_kbps} كيلوبت/ث", f"{bitrate_kbps} kbps"
-    name_ar = source.name_ar or source.name
-    name_en = source.name_en or source.name
-    return f"{name_ar} · {bitrate_kbps} كيلوبت/ث", f"{name_en} · {bitrate_kbps} kbps"
+    limit = RecitationQuality._meta.get_field("name").max_length
+    suffix_ar, suffix_en = f" · {bitrate_kbps} كيلوبت/ث", f" · {bitrate_kbps} kbps"
+    name_ar = (source.name_ar or source.name)[: limit - len(suffix_ar)]
+    name_en = (source.name_en or source.name)[: limit - len(suffix_en)]
+    return f"{name_ar}{suffix_ar}", f"{name_en}{suffix_en}"
 
 
 def best_envelope_shift(reference: list[float], other: list[float], max_shift: int) -> tuple[int, float]:

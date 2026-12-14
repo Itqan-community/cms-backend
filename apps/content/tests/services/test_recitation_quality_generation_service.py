@@ -37,6 +37,7 @@ from apps.content.services.admin.recitation_quality_generation_service import (
     DEFAULT_GENERATED_BITRATES_KBPS,
     RecitationQualityGenerationService,
     best_envelope_shift,
+    generated_quality_names,
     generation_error_message,
     measure_offset_ms,
     probe_audio,
@@ -174,6 +175,32 @@ class TestGenerationErrorMessage(BaseTestCase):
 
         # Assert
         self.assertEqual("", message)
+
+
+class TestGeneratedQualityNames(BaseTestCase):
+    def test_generated_quality_names_where_source_name_at_max_length_should_fit_the_column(self):
+        # Arrange
+        limit = RecitationQuality._meta.get_field("name").max_length
+        source = RecitationQuality(name="x" * limit, name_ar="ص" * limit, name_en="E" * limit, is_default=False)
+
+        # Act
+        name_ar, name_en = generated_quality_names(source, 64)
+
+        # Assert
+        self.assertEqual(limit, len(name_ar))
+        self.assertEqual(limit, len(name_en))
+        self.assertTrue(name_ar.endswith("ص · 64 كيلوبت/ث"))
+        self.assertTrue(name_en.endswith("E · 64 kbps"))
+
+    def test_generated_quality_names_where_source_name_short_should_keep_it_whole(self):
+        # Arrange
+        source = RecitationQuality(name="Echo", name_ar="صدى", name_en="Echo", is_default=False)
+
+        # Act
+        names = generated_quality_names(source, 32)
+
+        # Assert
+        self.assertEqual(("صدى · 32 كيلوبت/ث", "Echo · 32 kbps"), names)
 
 
 class TestBestEnvelopeShift(BaseTestCase):
