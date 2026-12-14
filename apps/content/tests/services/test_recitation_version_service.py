@@ -415,6 +415,80 @@ class RecitationVersionPublishTest(RecitationVersionTestMixin, BaseTestCase):
         self.assertEqual(ctx.exception.error_name, "version_already_published")
 
 
+class RecitationVersionUnpublishTest(RecitationVersionTestMixin, BaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.make_recitation()
+        self.service = RecitationVersionService()
+
+    def unpublish(self, reason="Wrong reciter"):
+        with (
+            mock.patch("apps.content.tasks.notify_asset_version_created.delay") as notify_delay,
+            mock.patch("apps.content.tasks.delete_recitation_track_files_task.delay"),
+            mock.patch("apps.content.tasks.sync_recitations_json_task.delay") as sync_delay,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            self.service.unpublish(self.quality, user=self.user, reason=reason)
+        return notify_delay, sync_delay
+
+    def test_unpublish_where_published_should_serve_nothing_and_record_the_reason(self):
+        # Arrange
+        self.make_track(1)
+        version = self.create_and_publish()
+
+        # Act
+        notify_delay, sync_delay = self.unpublish()
+
+        # Assert
+        self.quality.refresh_from_db()
+        self.assertIsNone(self.quality.published_version_id)
+        self.assertFalse(RecitationSurahTrack.objects.filter(quality=self.quality, is_published=True).exists())
+        self.assertTrue(RecitationSurahTrack.objects.filter(quality=self.quality, is_published=False).exists())
+        version.refresh_from_db()
+        self.assertEqual(version.withdrawal_reason, "Wrong reciter")
+        notify_delay.assert_not_called()
+        sync_delay.assert_called_once_with(asset_id=self.asset.id, quality_id=self.quality.id)
+
+    def test_unpublish_where_nothing_published_should_raise_not_published(self):
+        # Arrange
+        self.make_track(1)
+
+        # Act / Assert
+        with self.assertRaises(ItqanError) as ctx:
+            self.service.unpublish(self.quality, user=self.user, reason="x")
+        self.assertEqual(ctx.exception.error_name, "not_published")
+
+    def test_unpublish_where_reason_blank_should_raise_reason_required(self):
+        # Arrange
+        self.make_track(1)
+        self.create_and_publish()
+
+        # Act / Assert
+        with self.assertRaises(ItqanError) as ctx:
+            self.service.unpublish(self.quality, user=self.user, reason="  ")
+        self.assertEqual(ctx.exception.error_name, "reason_required")
+
+    def test_publish_where_quality_was_unpublished_should_serve_the_version_again_without_a_reason(self):
+        # Arrange
+        self.make_track(1)
+        version = self.create_and_publish()
+        self.unpublish()
+
+        # Act
+        with (
+            mock.patch("apps.content.tasks.slice_recitation_track_task.delay"),
+            self.captureOnCommitCallbacks(execute=False),
+        ):
+            self.service.publish(version, user=self.user)
+
+        # Assert
+        self.quality.refresh_from_db()
+        self.assertEqual(self.quality.published_version_id, version.id)
+        self.assertEqual(RecitationSurahTrack.objects.filter(quality=self.quality, is_published=True).count(), 1)
+        version.refresh_from_db()
+        self.assertEqual(version.withdrawal_reason, "")
+
+
 class RecitationVersionDeleteRestoreTest(RecitationVersionTestMixin, BaseTestCase):
     def setUp(self):
         super().setUp()

@@ -127,6 +127,10 @@ class ReviewChangeIn(Schema):
     comment: str = ""
 
 
+class UnpublishIn(Schema):
+    reason: str = Field(max_length=500, description="Why apps stop getting this quality; required")
+
+
 class PublishVersionIn(Schema):
     reason: str = Field(default="", max_length=500, description="Required when publishing an older version")
 
@@ -346,6 +350,23 @@ def publish_recitation_version(
     version = _get_version_or_404(quality, version_id)
     version = RecitationVersionService().publish(version, user=request.user, reason=data.reason)
     return _one(version, quality)
+
+
+@router.post(
+    f"{BASE}unpublish/",
+    response={
+        204: None,
+        400: NinjaErrorResponse[Literal["not_published"]] | NinjaErrorResponse[Literal["reason_required"]],
+        **_AUTH,
+        404: _NOT_FOUND,
+    },
+)
+@permission_required([permission_class(PermissionChoice.PORTAL_PUBLISH_CONTENT)])
+def unpublish_recitation_quality(request: Request, recitation_slug: str, quality_slug: str, data: UnpublishIn):
+    """Stop serving the quality: apps get nothing from it until a version is published again."""
+    quality = _resolve(request, recitation_slug, quality_slug)
+    RecitationVersionService().unpublish(quality, user=request.user, reason=data.reason)
+    return 204, None
 
 
 @router.patch(f"{BASE}{{version_id}}/", response={200: RecitationVersionOut, **_AUTH, 404: _NOT_FOUND})

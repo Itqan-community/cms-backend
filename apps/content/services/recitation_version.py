@@ -414,6 +414,59 @@ class RecitationVersionService:
             # Subscribers hear about updates, not a quality's first release (as for text assets).
             transaction.on_commit(lambda: notify_asset_version_created.delay(version_id), robust=True)
 
+    def unpublish(self, quality: RecitationQuality, *, user, reason: str) -> None:
+        """Stop serving the quality: apps get nothing from it until a version is published again.
+
+        The published rows go (files reference-checked, replaced ayah MP3s kept for a while);
+        the draft and every version stay, and the version that was served records ``reason``.
+        No email: subscribers hear about new versions, not withdrawals.
+        """
+        from apps.content.repositories.recitation_track import RecitationTrackRepository
+
+        reason = (reason or "").strip()
+        if not reason:
+            raise ItqanError(
+                error_name="reason_required",
+                message=_("Give a reason for unpublishing this quality."),
+                status_code=400,
+            )
+        with transaction.atomic():
+            quality = self.repo.lock_quality(quality.id)
+            previous = quality.published_version
+            if previous is None:
+                raise ItqanError(
+                    error_name="not_published",
+                    message=_("This quality has no published version."),
+                    status_code=400,
+                )
+            published = self.repo.quality_tracks(quality.id, published=True, lock=True)
+            cleanup = RecitationTrackRepository().delete_recitation_tracks(
+                self.repo.tracks_by_ids([t.id for t in published])
+            )
+            self.repo.unpublish(quality, previous, reason=reason)
+            self._after_unpublish_commit(quality, cleanup)
+        logger.info(
+            f"Recitation quality unpublished [quality_id={quality.id}, version_id={previous.id}, "
+            f"user_id={getattr(user, 'pk', None)}]"
+        )
+
+    @staticmethod
+    def _after_unpublish_commit(quality: RecitationQuality, cleanup: list[str]) -> None:
+        from apps.content.cache import invalidate_recitation_quality_cache, invalidate_recitation_tracks_cache
+        from apps.content.tasks import queue_recitation_track_files_cleanup, sync_recitations_json_task
+
+        asset_id, quality_id = quality.asset_id, quality.id
+        queue_recitation_track_files_cleanup(cleanup)
+        transaction.on_commit(
+            lambda: sync_recitations_json_task.delay(asset_id=asset_id, quality_id=quality_id), robust=True
+        )
+
+        def _invalidate() -> None:
+            invalidate_recitation_tracks_cache(asset_id=asset_id)
+            invalidate_recitation_quality_cache(asset_id, quality)
+
+        transaction.on_commit(_invalidate, robust=True)
+
     # ---- edit / delete --------------------------------------------------------------------
 
     def update(self, version: AssetVersion, **fields: str | None) -> AssetVersion:
