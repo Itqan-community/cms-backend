@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from array import array
+from datetime import timedelta
 from io import StringIO
 import json
 import math
@@ -13,7 +14,7 @@ from unittest.mock import patch
 
 from django.core.files.base import ContentFile
 from django.core.management import call_command
-from django.utils import translation
+from django.utils import timezone, translation
 from model_bakery import baker
 
 from apps.content.models import (
@@ -28,6 +29,7 @@ from apps.content.models import (
     Reciter,
     Riwayah,
 )
+from apps.content.repositories.generation_state import GENERATION_STALE_AFTER
 from apps.content.services.admin import (
     audio_probe as audio_probe_module,
     recitation_quality_generation_service as generation_module,
@@ -576,6 +578,24 @@ class TestGenerateLowerQualitiesCommand(BaseTestCase):
         self.tracks[0].refresh_from_db()
         self.assertEqual(RecitationSurahTrack.GenerationStatus.FAILED, self.tracks[0].generation_status)
         self.assertEqual("queue_unavailable", self.tracks[0].generation_error)
+
+    def test_generate_lower_qualities_where_running_job_interrupted_should_queue_it_with_all(self):
+        # Arrange
+        out = StringIO()
+        RecitationSurahTrack.objects.filter(pk=self.tracks[1].pk).update(
+            generation_status=RecitationSurahTrack.GenerationStatus.RUNNING,
+            updated_at=timezone.now() - GENERATION_STALE_AFTER - timedelta(minutes=1),
+        )
+        RecitationSurahTrack.objects.filter(pk=self.tracks[0].pk).update(
+            generation_status=RecitationSurahTrack.GenerationStatus.RUNNING
+        )
+
+        # Act
+        with patch.object(generate_track_qualities_task, "delay") as delay:
+            call_command("generate_lower_qualities", "--asset", str(self.asset.id), "--all", stdout=out)
+
+        # Assert
+        delay.assert_called_once_with(self.tracks[1].id)
 
     def test_generate_lower_qualities_where_dry_run_should_queue_nothing(self):
         # Arrange

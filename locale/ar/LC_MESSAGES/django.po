@@ -457,6 +457,10 @@ msgid "The copies of {surah} could not be queued. Try again."
 msgstr "تعذّرت جدولة إنشاء نسخ سورة {surah}. حاول مرة أخرى."
 
 #, python-brace-format
+msgid "Making the copies of {surah} was interrupted. Try again."
+msgstr "توقّف إنشاء نسخ سورة {surah} قبل اكتماله. حاول مرة أخرى."
+
+#, python-brace-format
 msgid "Making the copies of {surah} failed."
 msgstr "فشل إنشاء نسخ سورة {surah}."
 
