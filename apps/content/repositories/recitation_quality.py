@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 from django.db.models import Count, OuterRef, Q
 
 from apps.content.models import RecitationQuality, RecitationSurahTrack
+from apps.content.repositories.generation_state import generation_in_progress_q, generation_interrupted_q
 from apps.content.timing_coverage import timing_coverage_subqueries
 
 if TYPE_CHECKING:
@@ -28,17 +29,11 @@ class RecitationQualityRepository:
             qs = qs.annotate(
                 tracks_count=Count("tracks", filter=Q(tracks__is_published=False)),
                 # Source tracks whose lower-bitrate copies are still being made, and those that failed.
-                generating_tracks_count=Count(
-                    "tracks",
-                    filter=Q(
-                        tracks__generation_status__in=[
-                            RecitationSurahTrack.GenerationStatus.PENDING,
-                            RecitationSurahTrack.GenerationStatus.RUNNING,
-                        ]
-                    ),
-                ),
+                generating_tracks_count=Count("tracks", filter=generation_in_progress_q("tracks__")),
                 failed_generation_tracks_count=Count(
-                    "tracks", filter=Q(tracks__generation_status=RecitationSurahTrack.GenerationStatus.FAILED)
+                    "tracks",
+                    filter=Q(tracks__generation_status=RecitationSurahTrack.GenerationStatus.FAILED)
+                    | generation_interrupted_q("tracks__"),
                 ),
                 **timing_coverage_subqueries(Q(quality=OuterRef("pk"))),
             )

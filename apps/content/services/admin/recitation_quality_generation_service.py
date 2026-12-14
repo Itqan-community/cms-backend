@@ -28,6 +28,7 @@ from django.db.models import Q
 from django.utils.translation import get_language, gettext_lazy as _
 
 from apps.content.models import Asset, RecitationQuality, RecitationSurahTrack
+from apps.content.repositories.generation_state import INTERRUPTED_ERROR, generation_in_progress
 from apps.content.repositories.recitation_generated_track import RecitationGeneratedTrackRepository, TimingsCopy
 from apps.content.services.admin.audio_probe import _run, file_sha256, probe_audio
 from apps.content.services.admin.recitation_waveform_peaks_service import RecitationWaveformPeaksService
@@ -103,6 +104,7 @@ def generation_error_message(error_name: str, surah_number: int) -> str:
         "ffmpeg_unavailable": _("ffmpeg is not installed on the server, so the copies of {surah} could not be made."),
         "storage_error": _("The copies of {surah} could not be saved. Try again."),
         "queue_unavailable": _("The copies of {surah} could not be queued. Try again."),
+        INTERRUPTED_ERROR: _("Making the copies of {surah} was interrupted. Try again."),
     }
     return str(messages.get(error_name, _("Making the copies of {surah} failed."))).format(surah=surah)
 
@@ -364,11 +366,10 @@ class RecitationQualityGenerationService:
                     message=_("Some track IDs are invalid, generated copies, or do not exist."),
                     status_code=400,
                 )
-            in_progress = {RecitationSurahTrack.GenerationStatus.PENDING, RecitationSurahTrack.GenerationStatus.RUNNING}
             by_bitrates: dict[tuple[int, ...], list[int]] = {}
             skipped = 0
             for track in tracks:
-                if track.generation_status in in_progress:
+                if generation_in_progress(track.generation_status, track.updated_at):
                     skipped += 1
                     continue
                 chosen = bitrates_kbps if bitrates_kbps is not None else track.asset.generated_bitrates_kbps
@@ -402,7 +403,6 @@ class RecitationQualityGenerationService:
             )
         refuse_generated_quality(quality)
 
-        in_progress = {RecitationSurahTrack.GenerationStatus.PENDING, RecitationSurahTrack.GenerationStatus.RUNNING}
         counts = {"queued": 0, "skipped_in_progress": 0, "skipped_existing": 0, "skipped_upscale": 0}
         with transaction.atomic():
             sources = RecitationSurahTrack.objects.filter(quality=quality, generated_from__isnull=True).exclude(
@@ -410,15 +410,17 @@ class RecitationQualityGenerationService:
             )
             if not dry_run:
                 sources = sources.select_for_update()
-            rows = list(sources.order_by("surah_number").values_list("id", "bitrate_kbps", "generation_status"))
+            rows = list(
+                sources.order_by("surah_number").values_list("id", "bitrate_kbps", "generation_status", "updated_at")
+            )
             existing = set(
                 RecitationSurahTrack.objects.filter(
                     generated_from__quality=quality, quality__generated_bitrate_kbps__in=bitrates
                 ).values_list("generated_from_id", "quality__generated_bitrate_kbps")
             )
             by_bitrates: dict[tuple[int, ...], list[int]] = {}
-            for track_id, track_bitrate, status in rows:
-                if status in in_progress:
+            for track_id, track_bitrate, status, updated_at in rows:
+                if generation_in_progress(status, updated_at):
                     counts["skipped_in_progress"] += 1
                     continue
                 missing = [b for b in bitrates if (track_id, b) not in existing]

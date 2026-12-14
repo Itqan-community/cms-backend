@@ -5,7 +5,7 @@ or before a recitation turned it on.
     python manage.py generate_lower_qualities                    # recitations with the default on, tracks never processed
     python manage.py generate_lower_qualities --asset 166        # one recitation (whether or not its default is on)
     python manage.py generate_lower_qualities --track 526 --bitrates 64,32
-    python manage.py generate_lower_qualities --asset 166 --all  # also tracks already done, skipped or failed
+    python manage.py generate_lower_qualities --asset 166 --all  # also tracks already done, skipped, failed or interrupted
     python manage.py generate_lower_qualities --dry-run
 
 Jobs go to the "transcode" queue, consumed one at a time by the celery-transcode-worker, so
@@ -21,6 +21,7 @@ from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.db import transaction
 
 from apps.content.models import RecitationSurahTrack
+from apps.content.repositories.generation_state import generation_in_progress_q
 from apps.content.repositories.recitation_generated_track import RecitationGeneratedTrackRepository
 from apps.content.services.admin.recitation_quality_generation_service import (
     DEFAULT_GENERATED_BITRATES_KBPS,
@@ -28,8 +29,6 @@ from apps.content.services.admin.recitation_quality_generation_service import (
     validate_bitrates,
 )
 from apps.core.ninja_utils.errors import ItqanError
-
-_IN_PROGRESS = (RecitationSurahTrack.GenerationStatus.PENDING, RecitationSurahTrack.GenerationStatus.RUNNING)
 
 
 class Command(BaseCommand):
@@ -39,7 +38,9 @@ class Command(BaseCommand):
         parser.add_argument("--asset", action="append", type=int, dest="asset_ids", help="Recitation asset id.")
         parser.add_argument("--track", action="append", type=int, dest="track_ids", help="Track id.")
         parser.add_argument("--bitrates", help="Comma-separated kbps, e.g. 128,64. Default: each recitation's own.")
-        parser.add_argument("--all", action="store_true", help="Include tracks already done, skipped or failed.")
+        parser.add_argument(
+            "--all", action="store_true", help="Include tracks already done, skipped, failed or interrupted."
+        )
         parser.add_argument("--dry-run", action="store_true", help="Only print how many tracks would be queued.")
 
     def handle(self, *args: Any, **options: Any) -> None:
@@ -59,7 +60,7 @@ class Command(BaseCommand):
             qs = qs.filter(asset_id__in=options["asset_ids"])
         else:
             qs = qs.filter(asset__generate_lower_qualities=True)
-        qs = qs.exclude(generation_status__in=_IN_PROGRESS)
+        qs = qs.exclude(generation_in_progress_q())
         if not options["all"]:
             qs = qs.filter(generation_status=RecitationSurahTrack.GenerationStatus.NONE)
 

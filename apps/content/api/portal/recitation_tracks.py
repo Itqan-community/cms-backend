@@ -6,6 +6,7 @@ from ninja.pagination import paginate
 
 from apps.content.cache import invalidate_recitation_quality_cache
 from apps.content.models import Asset, CategoryChoice, RecitationSurahTrack
+from apps.content.repositories.generation_state import INTERRUPTED_ERROR, generation_interrupted
 from apps.content.services.admin.recitation_quality_generation_service import (
     RecitationQualityGenerationService,
     generation_error_message,
@@ -69,8 +70,16 @@ class RecitationTrackOut(TimingCoverageOut):
         return obj.original_filename
 
     @staticmethod
+    def resolve_generation_status(obj: RecitationSurahTrack) -> str:
+        if generation_interrupted(obj.generation_status, obj.updated_at):
+            return RecitationSurahTrack.GenerationStatus.FAILED
+        return obj.generation_status
+
+    @staticmethod
     def resolve_generation_error(obj: RecitationSurahTrack) -> str:
         # Stored as an error code by the worker; worded here in the reader's language.
+        if generation_interrupted(obj.generation_status, obj.updated_at):
+            return generation_error_message(INTERRUPTED_ERROR, obj.surah_number)
         return generation_error_message(obj.generation_error, obj.surah_number)
 
 
