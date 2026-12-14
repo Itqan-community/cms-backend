@@ -15,6 +15,7 @@ import re
 from django.conf import settings
 from django.http import HttpRequest, HttpResponse
 
+from apps.mcp.constants import INPROCESS_USER_ENVIRON_KEY
 from apps.usage_tracking.services.usage_apps import slug_for_key
 from apps.users.models import APIKey
 
@@ -42,6 +43,9 @@ class AppTaggingMiddleware:
         self.get_response = get_response
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
+        # The MCP dispatcher's in-process portal calls are not public traffic (apps.mcp.dispatch).
+        if INPROCESS_USER_ENVIRON_KEY in request.META:
+            return self.get_response(request)
         response = self.get_response(request)
         api_key = getattr(request, "auth", None)
         if not isinstance(api_key, APIKey):
