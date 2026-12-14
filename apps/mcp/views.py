@@ -5,7 +5,7 @@ Order of checks: enabled (404), Origin (403, S10), HTTP method (405), bearer tok
 S12), then the method itself. Every response is ``Cache-Control: no-store``. Never log the token or the raw arguments (S13).
 
 Each ``tools/call`` that reaches a tool leaves one ``McpToolCall`` row: tool, outcome, status, duration and an
-args digest. It is written after the call in its own statement (no atomic block around both), and failing to
+args digest, plus the connection, user, publisher and client it was made for (kept forever, so copied in). It is written after the call in its own statement (no atomic block around both), and failing to
 write it is logged, never turned into an error for a call that worked.
 """
 
@@ -122,8 +122,13 @@ def _record_tool_call(ctx: McpContext, name: str, result: ToolResult, started: f
     """One audit row per tool call (S13): never the arguments, only their digest."""
     tool = name[: McpToolCall._meta.get_field("tool").max_length]
     try:
+        connection = ctx.connection
         McpToolCall.objects.create(
-            connection=ctx.connection,
+            connection=connection,
+            user_id=connection.user_id,
+            publisher_id=connection.publisher_id,
+            # Loaded with the token by authenticate_mcp_request, so this reads no row.
+            client_id=connection.application.client_id,
             tool=tool,
             ok=not result.is_error,
             status=result.status,
