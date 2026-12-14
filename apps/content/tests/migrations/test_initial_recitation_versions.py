@@ -76,3 +76,23 @@ class InitialRecitationVersionsMigrationTests(RecitationVersionTestMixin, BaseTe
         # Assert
         self.assertEqual(AssetVersion.objects.filter(recitation_quality=self.quality).count(), 1)
         self.assertEqual(RecitationSurahTrack.objects.filter(quality=self.quality).count(), 2)
+
+    def test_create_initial_versions_where_an_export_row_exists_should_keep_it_the_newest_for_old_processes(self):
+        # Arrange: the per-quality JSON export row that the previous release serves newest-wins
+        from model_bakery import baker
+
+        from apps.content.models import VersionStateChoice
+
+        self.make_track(1)
+        export = baker.make(AssetVersion, asset=self.asset, name="default", state=VersionStateChoice.PUBLISHED)
+
+        # Act
+        migration.create_initial_versions(django_apps, None)
+
+        # Assert: the previous release's query, which knows nothing of numbered versions
+        newest = (
+            AssetVersion.objects.filter(asset=self.asset, state=VersionStateChoice.PUBLISHED)
+            .order_by("-created_at")
+            .first()
+        )
+        self.assertEqual(newest.pk, export.pk)
