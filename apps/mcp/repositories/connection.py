@@ -1,3 +1,6 @@
+import datetime
+
+from django.db.models.functions import Coalesce
 from oauth2_provider.models import Application, Grant
 
 from apps.mcp.models import McpConnection
@@ -25,4 +28,15 @@ class McpConnectionRepository:
     ) -> McpConnection:
         return self.model.objects.create(
             user=user, application=application, publisher=publisher, scope=scope, grant=grant
+        )
+
+    def lock_idle_batch(self, *, cutoff: datetime.datetime, limit: int) -> list[McpConnection]:
+        """Up to ``limit`` active connections last used before ``cutoff`` (never used: created before it), in one
+        query, locked for the rest of the transaction. A connection used meanwhile is re-read under the lock and
+        left out."""
+        return list(
+            self.model.objects.select_for_update()
+            .alias(last_active_at=Coalesce("last_used_at", "created_at"))
+            .filter(revoked_at=None, last_active_at__lt=cutoff)
+            .order_by("pk")[:limit]
         )
