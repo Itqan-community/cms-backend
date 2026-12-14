@@ -21,7 +21,7 @@ from apps.content.services.admin.recitation_waveform_peaks_service import (
     RecitationWaveformPeaksService,
     reduce_pcm_to_peaks,
 )
-from apps.content.tasks import compute_track_waveform_peaks_task
+from apps.content.tasks import compute_track_waveform_peaks_task, sync_recitations_json_task
 from apps.content.tests.ffmpeg import ffmpeg_failing_with_non_utf8_stderr
 from apps.core.ninja_utils.errors import ItqanError
 from apps.core.tests.base import BaseTestCase
@@ -125,6 +125,34 @@ class TestRecitationWaveformPeaksService(BaseTestCase):
         self.assertEqual(2, self.track.channels)
         self.assertEqual(hashlib.sha256(b"source-mp3").hexdigest(), self.track.sha256)
         self.assertTrue(self.track.waveform_peaks.name)
+
+    def test_compute_for_track_where_audio_fields_change_should_rebuild_the_quality_export(self):
+        # Act
+        with (
+            self._patch_ffmpeg(side_effect=self._fake_ffmpeg([256] * 80)),
+            patch.object(sync_recitations_json_task, "delay") as rebuild,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            self.service.compute_for_track(self.track.id, audio_fields_only=True)
+
+        # Assert
+        rebuild.assert_called_once_with(asset_id=self.asset.id, quality_id=self.quality.id)
+
+    def test_compute_for_track_where_audio_fields_unchanged_should_not_rebuild_the_export(self):
+        # Arrange
+        with self._patch_ffmpeg(side_effect=self._fake_ffmpeg([256] * 80)):
+            self.service.compute_for_track(self.track.id, audio_fields_only=True)
+
+        # Act
+        with (
+            self._patch_ffmpeg(side_effect=self._fake_ffmpeg([256] * 80)),
+            patch.object(sync_recitations_json_task, "delay") as rebuild,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            self.service.compute_for_track(self.track.id, audio_fields_only=True)
+
+        # Assert
+        rebuild.assert_not_called()
 
     def test_compute_for_track_where_ffprobe_fails_should_still_store_the_peaks(self):
         # Act
