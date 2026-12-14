@@ -22,6 +22,7 @@ import tempfile
 from typing import Any, BinaryIO
 
 from botocore.exceptions import BotoCoreError, ClientError
+from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 
 from apps.content.models import RecitationSurahTrack
@@ -74,6 +75,16 @@ def _append_bucket_extremes(peaks: array, data: bytes, samples_per_bucket: int) 
         # >> 8 maps int16 [-32768, 32767] onto int8 [-128, 127] exactly.
         peaks.append(min(min(bucket), 0) >> 8)
         peaks.append(max(max(bucket), 0) >> 8)
+
+
+def schedule_export_rebuild(track: RecitationSurahTrack) -> None:
+    """After commit, rebuild the recitations JSON of the track's quality: it carries the audio fields."""
+    from apps.content.tasks import sync_recitations_json_task
+
+    asset_id, quality_id = track.asset_id, track.quality_id
+    transaction.on_commit(
+        lambda: sync_recitations_json_task.delay(asset_id=asset_id, quality_id=quality_id), robust=True
+    )
 
 
 class RecitationWaveformPeaksService:
@@ -134,7 +145,8 @@ class RecitationWaveformPeaksService:
         except ItqanError:
             logger.warning("Audio fields not stored for track %s: ffprobe failed", track.id, exc_info=True)
             return
-        self.repository.save_audio_fields(track.id, probe, file_sha256(source))
+        if self.repository.save_audio_fields(track.id, probe, file_sha256(source)):
+            schedule_export_rebuild(track)
 
     @staticmethod
     def _download_audio(track: RecitationSurahTrack, target: Path) -> None:

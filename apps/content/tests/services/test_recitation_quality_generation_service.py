@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import tempfile
 from unittest import skipUnless
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from django.core.files.base import ContentFile
 from django.core.management import call_command
@@ -50,7 +50,7 @@ from apps.content.services.admin.recitation_quality_generation_service import (
 )
 from apps.content.services.recitation import RecitationService
 from apps.content.services.recitation_quality_resolution import resolve_quality_for_asset
-from apps.content.tasks import generate_track_qualities_task
+from apps.content.tasks import generate_track_qualities_task, sync_recitations_json_task
 from apps.core.ninja_utils.errors import ItqanError
 from apps.core.tests.base import BaseTestCase
 
@@ -380,6 +380,18 @@ class TestRecitationQualityGenerationService(BaseTestCase):
         self.assertEqual(RecitationSurahTrack.GenerationStatus.FAILED, self.track.generation_status)
         self.assertEqual("unexpected_error", self.track.generation_error)
 
+    def test_generate_for_track_where_source_fields_measured_should_rebuild_the_source_export(self):
+        # Act
+        with (
+            self._patch_run(side_effect=_fake_ffmpeg()),
+            patch.object(sync_recitations_json_task, "delay") as rebuild,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            self.service.generate_for_track(self.track.id)
+
+        # Assert
+        self.assertIn(call(asset_id=self.asset.id, quality_id=self.quality.id), rebuild.call_args_list)
+
     def test_generate_for_track_where_offset_measured_should_shift_and_clamp_copied_timings(self):
         # Arrange
         offset_ms = 30
@@ -470,7 +482,14 @@ class TestRecitationQualityGenerationService(BaseTestCase):
 
         # Assert
         copy = RecitationSurahTrack.objects.get(generated_from=self.track)
-        sync_json.assert_called_once_with(asset_id=self.asset.id, quality_id=copy.quality_id)
+        # The source's export too: the job measured the source's audio fields.
+        self.assertCountEqual(
+            [
+                call(asset_id=self.asset.id, quality_id=self.quality.id),
+                call(asset_id=self.asset.id, quality_id=copy.quality_id),
+            ],
+            sync_json.call_args_list,
+        )
         peaks.assert_called_once_with(copy.id)
 
     def test_sync_timings_where_source_timings_changed_should_update_the_copy(self):
