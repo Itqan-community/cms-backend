@@ -1014,9 +1014,15 @@ msgstr "انتهت مهلة تجهيز المقطع الصوتي لنطاق ال
 msgid "Failed to build ayah-range audio with ffmpeg."
 msgstr "تعذر إنشاء المقطع الصوتي لنطاق الآيات باستخدام ffmpeg."
 
+msgid "A generated quality is versioned and published together with its source quality. Use the source quality's versions."
+msgstr "تُرقَّم الجودة المولّدة وتُنشر مع جودتها الأصلية. استخدم نسخ الجودة الأصلية."
+
 #, python-brace-format
 msgid "Version {name} not found for this quality."
 msgstr "لم يُعثر على الإصدار {name} في هذه الجودة."
+
+msgid "Lower-quality copies of this quality are still being made. Create the version once they are done, so they are published with it."
+msgstr "ما زالت النسخ الأقل جودة من هذه الجودة قيد الإنشاء. أنشئ النسخة بعد اكتمالها لتُنشر معها."
 
 msgid "Nothing changed since the latest version of this quality."
 msgstr "لم يتغير شيء منذ آخر إصدار لهذه الجودة."
@@ -1029,6 +1035,10 @@ msgstr "اكتب تعليقًا يوضح ما يحتاج إلى إصلاح."
 
 msgid "This version was already published; its review can't change."
 msgstr "نُشر هذا الإصدار من قبل، فلا يمكن تغيير مراجعته."
+
+#, python-brace-format
+msgid "Version {name} of the source quality has no copy at this bitrate."
+msgstr "النسخة {name} من الجودة الأصلية ليس لها نسخة بمعدل البت هذا."
 
 msgid "Give a reason for unpublishing this quality."
 msgstr "اذكر سبب إلغاء نشر هذه الجودة."
