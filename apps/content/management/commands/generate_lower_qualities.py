@@ -64,17 +64,21 @@ class Command(BaseCommand):
         if not options["all"]:
             qs = qs.filter(generation_status=RecitationSurahTrack.GenerationStatus.NONE)
 
-        rows = list(qs.order_by("id").values_list("id", "asset__generated_bitrates_kbps"))
         if options["dry_run"]:
-            self.stdout.write(f"Would queue {len(rows)} track(s).")
+            self.stdout.write(f"Would queue {qs.count()} track(s).")
             return
 
         repo = RecitationGeneratedTrackRepository()
         by_bitrates: dict[tuple[int, ...], list[int]] = {}
-        for track_id, asset_bitrates in rows:
-            chosen = bitrates or validate_bitrates(asset_bitrates or list(DEFAULT_GENERATED_BITRATES_KBPS))
-            by_bitrates.setdefault(tuple(chosen), []).append(track_id)
         with transaction.atomic():
+            # Claim the tracks under a row lock: one the portal queued meanwhile no longer matches
+            # (Postgres rechecks the filter on the locked row) and keeps the portal's bitrates.
+            rows = list(
+                qs.select_for_update(of=("self",)).order_by("id").values_list("id", "asset__generated_bitrates_kbps")
+            )
+            for track_id, asset_bitrates in rows:
+                chosen = bitrates or validate_bitrates(asset_bitrates or list(DEFAULT_GENERATED_BITRATES_KBPS))
+                by_bitrates.setdefault(tuple(chosen), []).append(track_id)
             for chosen, ids in by_bitrates.items():
                 repo.request_generation(ids, list(chosen))
         for ids in by_bitrates.values():
