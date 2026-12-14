@@ -42,7 +42,9 @@ def quality_rows(asset: Asset, qualities: list[RecitationQuality]) -> list[dict[
 
 
 class TrackAudioFieldsOut(Schema):
-    generated: bool = Field(False, description="True when the file is a server-made copy of another quality's.")
+    generated: bool = Field(
+        False, description="True when the file is a server-made copy of another quality's (a generated quality)."
+    )
     bitrate_kbps: int | None = Field(None, description="Bitrate of the file in kbps; null until it is measured.")
     sha256: str | None = Field(None, description="SHA-256 of the file (hex); null until it is measured.")
     sample_rate_hz: int | None = Field(None, description="Sample rate of the file in Hz; null until measured.")
@@ -50,17 +52,23 @@ class TrackAudioFieldsOut(Schema):
 
     @staticmethod
     def resolve_generated(obj: RecitationSurahTrack) -> bool:
-        return obj.generated_from_id is not None
+        # The quality, not the row: published rows are rebuilt from a version and keep no
+        # link to their source track (B40). Served track queries select_related the quality.
+        return obj.quality.generated_from_id is not None
 
     @staticmethod
     def resolve_sha256(obj: RecitationSurahTrack) -> str | None:
         return obj.sha256 or None
 
 
-def track_audio_fields(track: RecitationSurahTrack) -> dict[str, Any]:
-    """The TrackAudioFieldsOut values of a track, for views that build their JSON by hand."""
+def track_audio_fields(track: RecitationSurahTrack, quality: RecitationQuality | None = None) -> dict[str, Any]:
+    """The TrackAudioFieldsOut values of a track, for views that build their JSON by hand.
+
+    Pass ``quality`` when the track's quality isn't loaded with it.
+    """
+    quality = quality or track.quality
     return {
-        "generated": track.generated_from_id is not None,
+        "generated": quality.generated_from_id is not None,
         "bitrate_kbps": track.bitrate_kbps,
         "sha256": track.sha256 or None,
         "sample_rate_hz": track.sample_rate_hz,
