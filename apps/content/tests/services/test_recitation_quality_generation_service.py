@@ -327,6 +327,30 @@ class TestRecitationQualityGenerationService(BaseTestCase):
         self.assertEqual(limit, len(copy.original_filename))
         self.assertTrue(copy.original_filename.endswith("a_64kbps.mp3"))
 
+    def test_generate_for_track_where_edge_ayah_shorter_than_offset_should_keep_its_length(self):
+        # Arrange: the last ayah (9_400..9_490) would be shifted past the 9_500 ms copy's end.
+        RecitationAyahTiming.objects.filter(track=self.track, ayah_key="112:2").update(start_ms=9_400, end_ms=9_490)
+
+        # Act
+        self._generate(offset_ms=150)
+
+        # Assert
+        copy = RecitationSurahTrack.objects.get(generated_from=self.track)
+        last = RecitationAyahTiming.objects.get(track=copy, ayah_key="112:2")
+        self.assertEqual((9_410, 9_500), (last.start_ms, last.end_ms))
+
+    def test_generate_for_track_where_first_ayah_shorter_than_negative_offset_should_keep_its_length(self):
+        # Arrange
+        RecitationAyahTiming.objects.filter(track=self.track, ayah_key="112:1").update(start_ms=0, end_ms=80)
+
+        # Act
+        self._generate(offset_ms=-150)
+
+        # Assert
+        copy = RecitationSurahTrack.objects.get(generated_from=self.track)
+        first = RecitationAyahTiming.objects.get(track=copy, ayah_key="112:1")
+        self.assertEqual((0, 80), (first.start_ms, first.end_ms))
+
     def test_generate_for_track_where_temp_dir_cannot_be_made_should_mark_failed(self):
         # Arrange
         disk_full = OSError(28, "No space left on device")
