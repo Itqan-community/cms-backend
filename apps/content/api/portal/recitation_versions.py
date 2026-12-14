@@ -97,6 +97,10 @@ class PendingChangesOut(Schema):
     next_minor: str
     next_major: str
     changes: list[SurahChangeOut] = Field(description="Draft changes since the latest version")
+    copies_changed: bool = Field(
+        False,
+        description="New or remade lower-quality copies (generated qualities) the next version would publish",
+    )
 
 
 class CreateVersionIn(Schema):
@@ -142,6 +146,8 @@ _NOT_FOUND = (
     | NinjaErrorResponse[Literal["quality_not_found"]]
     | NinjaErrorResponse[Literal["version_not_found"]]
 )
+# Generated (lower-bitrate) qualities are versioned and published with their source quality (B43).
+_GENERATED = NinjaErrorResponse[Literal["generated_quality_read_only"]]
 _AUTH = {
     401: NinjaErrorResponse[Literal["authentication_error"]],
     403: NinjaErrorResponse[Literal["permission_denied"]],
@@ -234,6 +240,7 @@ def _pending_out(quality: RecitationQuality) -> dict:
         "next_minor": next_version_number(names, start=FIRST_VERSION_NUMBER, bump="minor"),
         "next_major": next_version_number(names, start=FIRST_VERSION_NUMBER, bump="major"),
         "changes": _changes_out(service.pending_changes(quality)),
+        "copies_changed": service.copies_changed(quality),
     }
 
 
@@ -268,7 +275,15 @@ def pending_recitation_version_changes(request: Request, recitation_slug: str, q
 
 
 @router.post(
-    BASE, response={201: RecitationVersionOut, 400: NinjaErrorResponse[Literal["no_changes"]], **_AUTH, 404: _NOT_FOUND}
+    BASE,
+    response={
+        201: RecitationVersionOut,
+        400: NinjaErrorResponse[Literal["no_changes"]]
+        | NinjaErrorResponse[Literal["generation_in_progress"]]
+        | _GENERATED,
+        **_AUTH,
+        404: _NOT_FOUND,
+    },
 )
 @permission_required([permission_class(PermissionChoice.PORTAL_UPDATE_RECITATION)])
 def create_recitation_version(request: Request, recitation_slug: str, quality_slug: str, data: CreateVersionIn):
@@ -291,7 +306,7 @@ def recitation_version_changes(request: Request, recitation_slug: str, quality_s
     f"{BASE}{{version_id}}/changes/approve/",
     response={
         200: ApproveChangesOut,
-        400: NinjaErrorResponse[Literal["version_already_published"]],
+        400: NinjaErrorResponse[Literal["version_already_published"]] | _GENERATED,
         **_AUTH,
         404: _NOT_FOUND,
     },
@@ -311,7 +326,9 @@ def approve_recitation_version_changes(
     f"{BASE}{{version_id}}/changes/{{change_id}}/",
     response={
         200: SurahChangeOut,
-        400: NinjaErrorResponse[Literal["version_already_published"]] | NinjaErrorResponse[Literal["comment_required"]],
+        400: NinjaErrorResponse[Literal["version_already_published"]]
+        | NinjaErrorResponse[Literal["comment_required"]]
+        | _GENERATED,
         **_AUTH,
         404: _NOT_FOUND | NinjaErrorResponse[Literal["change_not_found"]],
     },
@@ -336,7 +353,8 @@ def review_recitation_version_change(
         200: RecitationVersionOut,
         400: NinjaErrorResponse[Literal["version_not_approved"]]
         | NinjaErrorResponse[Literal["rollback_reason_required"]]
-        | NinjaErrorResponse[Literal["version_removed"]],
+        | NinjaErrorResponse[Literal["version_removed"]]
+        | _GENERATED,
         **_AUTH,
         404: _NOT_FOUND,
     },
@@ -356,7 +374,7 @@ def publish_recitation_version(
     f"{BASE}unpublish/",
     response={
         204: None,
-        400: NinjaErrorResponse[Literal["not_published"]] | NinjaErrorResponse[Literal["reason_required"]],
+        400: NinjaErrorResponse[Literal["not_published"]] | NinjaErrorResponse[Literal["reason_required"]] | _GENERATED,
         **_AUTH,
         404: _NOT_FOUND,
     },
@@ -369,7 +387,7 @@ def unpublish_recitation_quality(request: Request, recitation_slug: str, quality
     return 204, None
 
 
-@router.patch(f"{BASE}{{version_id}}/", response={200: RecitationVersionOut, **_AUTH, 404: _NOT_FOUND})
+@router.patch(f"{BASE}{{version_id}}/", response={200: RecitationVersionOut, 400: _GENERATED, **_AUTH, 404: _NOT_FOUND})
 @permission_required([permission_class(PermissionChoice.PORTAL_UPDATE_RECITATION)])
 def update_recitation_version(
     request: Request, recitation_slug: str, quality_slug: str, version_id: int, data: UpdateVersionIn
@@ -384,7 +402,9 @@ def update_recitation_version(
     f"{BASE}{{version_id}}/",
     response={
         204: None,
-        400: NinjaErrorResponse[Literal["version_not_latest"]] | NinjaErrorResponse[Literal["version_published"]],
+        400: NinjaErrorResponse[Literal["version_not_latest"]]
+        | NinjaErrorResponse[Literal["version_published"]]
+        | _GENERATED,
         **_AUTH,
         404: _NOT_FOUND,
     },
@@ -398,7 +418,9 @@ def delete_recitation_version(request: Request, recitation_slug: str, quality_sl
     return 204, None
 
 
-@router.post(f"{BASE}{{version_id}}/restore/", response={200: PendingChangesOut, **_AUTH, 404: _NOT_FOUND})
+@router.post(
+    f"{BASE}{{version_id}}/restore/", response={200: PendingChangesOut, 400: _GENERATED, **_AUTH, 404: _NOT_FOUND}
+)
 @permission_required([permission_class(PermissionChoice.PORTAL_UPDATE_RECITATION)])
 def restore_recitation_version(request: Request, recitation_slug: str, quality_slug: str, version_id: int):
     """Load this version into the draft (nothing is published); returns the draft's changes."""
