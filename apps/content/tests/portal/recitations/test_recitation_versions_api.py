@@ -269,6 +269,42 @@ class RecitationVersionsApiTest(RecitationVersionTestMixin, BaseTestCase):
         # Assert
         self.assertEqual(response.status_code, 403)
 
+    def test_unpublish_where_publisher_should_stop_serving_the_quality(self):
+        # Arrange
+        self._login(PermissionChoice.PORTAL_PUBLISH_CONTENT)
+        self._two_versions()
+
+        # Act
+        response = self.client.post(f"{self.base}unpublish/", {"reason": "Wrong reciter"}, format="json")
+
+        # Assert
+        self.assertEqual(response.status_code, 204)
+        self.quality.refresh_from_db()
+        self.assertIsNone(self.quality.published_version_id)
+
+    def test_unpublish_where_only_update_permission_should_return_403(self):
+        # Arrange
+        self._login(PermissionChoice.PORTAL_UPDATE_RECITATION, PermissionChoice.PORTAL_READ_RECITATION)
+        self._two_versions()
+
+        # Act
+        response = self.client.post(f"{self.base}unpublish/", {"reason": "x"}, format="json")
+
+        # Assert
+        self.assertEqual(response.status_code, 403)
+
+    def test_unpublish_where_nothing_published_should_return_not_published(self):
+        # Arrange
+        self._login(PermissionChoice.PORTAL_PUBLISH_CONTENT)
+        self.make_track(1)
+
+        # Act
+        response = self.client.post(f"{self.base}unpublish/", {"reason": "x"}, format="json")
+
+        # Assert
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error_name"], "not_published")
+
     def test_update_version_where_summary_given_should_save_it(self):
         # Arrange
         self._login(PermissionChoice.PORTAL_UPDATE_RECITATION)
