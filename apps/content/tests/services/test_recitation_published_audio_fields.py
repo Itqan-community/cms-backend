@@ -48,3 +48,17 @@ class GeneratedQualityAudioFieldsTest(RecitationVersionTestMixin, BaseTestCase):
         other.refresh_from_db()
         self.assertEqual((96, "cd" * 32), (published.bitrate_kbps, published.sha256))
         self.assertIsNone(other.bitrate_kbps)
+
+    def test_track_ids_missing_audio_fields_should_list_each_file_once(self):
+        # Arrange: the draft and the published row of surah 1 share a file.
+        draft = self.make_track(1)
+        self.create_and_publish()
+        other = self.make_track(2)
+
+        # Act
+        ids = RecitationTrackRepository().get_track_ids_missing_audio_fields()
+
+        # Assert
+        self.assertEqual([draft.id, other.id], [i for i in ids if i in {draft.id, other.id}])
+        published = RecitationSurahTrack.objects.get(quality=self.quality, is_published=True, surah_number=1)
+        self.assertNotIn(published.id, ids)
