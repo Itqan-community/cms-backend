@@ -16,6 +16,7 @@ The SQL and the snapshot shape are frozen copies of ``RecitationVersionRepositor
 migration, so the fingerprints match what the service computes for the live tracks.
 """
 
+from datetime import timedelta
 import hashlib
 import json
 
@@ -219,6 +220,17 @@ def create_initial_versions(apps, schema_editor):
             state="published",
             first_published_at=now,
         )
+        # The previous release serves a recitation's newest published AssetVersion as the
+        # gallery download until its processes are replaced: date 1.0 before the asset's JSON
+        # export rows so that stays the export.
+        oldest_export = (
+            AssetVersion.objects.filter(asset_id=asset.id, recitation_quality__isnull=True)
+            .order_by("created_at")
+            .values_list("created_at", flat=True)
+            .first()
+        )
+        if oldest_export is not None:
+            AssetVersion.objects.filter(pk=version.id).update(created_at=oldest_export - timedelta(seconds=1))
         RecitationVersionTrack.objects.bulk_create(
             [
                 RecitationVersionTrack(
