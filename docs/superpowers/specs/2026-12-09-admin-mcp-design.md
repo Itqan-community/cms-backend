@@ -117,6 +117,8 @@ If claude.ai or Claude Code fails the OAuth path, the fallback is a personal acc
 
 ## 7. Questions for the user (defaults chosen)
 
+- **Decided 2026-12-14 (user):** one connection per sign-in, not per (user, client). Each approval creates its own connection bound to that sign-in's tokens, so two devices with the same client (e.g. two Claude Code installs) pick their own publisher/scope and are revoked separately. At most 10 active connections per user; connections unused for 90 days are revoked automatically. Plan Task 12.
+
 1. **One publisher per connection.** A staff member or multi-publisher user connects again for another publisher. Default: yes.
 2. **No delete, publish or bulk tools in v1** (prompt-injection risk, S9). Default: yes; revisit after v1 is used.
 3. **MCP access token 1 h, refresh rotating; other OAuth tokens keep 24 h.** Default: yes.
