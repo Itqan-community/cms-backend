@@ -20,7 +20,7 @@ from apps.mcp.constants import (
     MCP_SCOPE_WRITE,
     SUPPORTED_PROTOCOL_VERSIONS,
 )
-from apps.mcp.models import McpConnection
+from apps.mcp.models import McpConnection, McpTokenLink
 from apps.mcp.tools import get_tools
 from apps.publishers.models import Publisher
 from apps.users.models import User
@@ -59,15 +59,22 @@ class McpEndpointTests(BaseTestCase):
         scope: str = MCP_SCOPE_READ,
         resource: list[str] | None | object = _DEFAULT,
         expires_in: datetime.timedelta = datetime.timedelta(hours=1),
+        connection: McpConnection | None | object = _DEFAULT,
     ) -> str:
-        return AccessToken.objects.create(
+        """A token as the token endpoint issues it: linked to ``self.connection`` unless ``connection`` says
+        otherwise (None: unlinked, as any token issued outside Fanar's consent)."""
+        token = AccessToken.objects.create(
             user=self.user if user is _DEFAULT else user,
             application=application or self.app,
             token=secrets.token_urlsafe(32),
             expires=timezone.now() + expires_in,
             scope=scope,
             resource=[RESOURCE_URI] if resource is _DEFAULT else resource,
-        ).token
+        )
+        link_to = self.connection if connection is _DEFAULT else connection
+        if link_to is not None:
+            McpTokenLink.objects.create(access_token=token, connection=link_to)
+        return token.token
 
     def _post(
         self,
@@ -148,7 +155,8 @@ class McpEndpointTests(BaseTestCase):
         self._assert_challenge(response)
 
     def test_connection_for_another_client_401(self) -> None:
-        # Arrange: the user's only connection is for self.app; the token belongs to another client.
+        # Arrange: the user's only connection is for self.app; the token belongs to another client (a link
+        # across clients is never written by the token endpoint, and is refused all the same).
         other_app = Application.objects.create(
             user=None,
             name="Other client",
@@ -235,7 +243,7 @@ class McpEndpointTests(BaseTestCase):
     def test_token_without_consent_connection_401(self) -> None:
         # Arrange: a valid MCP token for a user who never went through consent (e.g. password/device grant).
         stranger = User.objects.create_user(email="mcp-stranger@example.com", password="pass123", name="Stranger")
-        token = self._token(user=stranger)
+        token = self._token(user=stranger, connection=None)
 
         # Act
         response = self._post(self._request("tools/list"), token)
@@ -724,8 +732,10 @@ class McpEndpointTests(BaseTestCase):
         # Arrange
         token = self._token()
         other = User.objects.create_user(email="mcp-other-conn@example.com", password="pass123", name="Other")
-        McpConnection.objects.create(user=other, application=self.app, publisher=self.publisher, scope=MCP_SCOPE_READ)
-        other_token = self._token(user=other)
+        other_connection = McpConnection.objects.create(
+            user=other, application=self.app, publisher=self.publisher, scope=MCP_SCOPE_READ
+        )
+        other_token = self._token(user=other, connection=other_connection)
 
         # Act
         with patch.object(throttle, "MCP_RATE_PER_MIN", 1):
@@ -837,7 +847,7 @@ class McpEndpointTests(BaseTestCase):
         token = self._token()
         McpConnection.objects.filter(pk=self.connection.pk).update(last_used_at=timezone.now())
 
-        # Act / Assert: token (with user and application) + active connection.
+        # Act / Assert: token (with user and application) + its link (with connection and publisher).
         with self.assertNumQueries(2):
             response = self._post(self._request("tools/list"), token)
         self.assertEqual(200, response.status_code, response.content)
@@ -849,7 +859,7 @@ class McpEndpointTests(BaseTestCase):
             last_used_at=timezone.now() - datetime.timedelta(minutes=5)
         )
 
-        # Act / Assert: token + connection + the conditional last_used_at UPDATE.
+        # Act / Assert: token + link + the conditional last_used_at UPDATE.
         with self.assertNumQueries(3):
             response = self._post(self._request("tools/list"), token)
         self.assertEqual(200, response.status_code, response.content)

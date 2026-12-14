@@ -7,10 +7,11 @@ bearer itself and never reads ``request.user``. A token is accepted only when ev
 - it is bound to the MCP resource (a non-empty RFC 8707 ``resource``; an unrestricted token is not an MCP token);
 - it carries ``mcp:read``;
 - it belongs to an active user (client-credentials tokens have none);
-- that user has an active ``McpConnection`` for the token's client, i.e. went through Fanar's consent.
+- it is linked to an active ``McpConnection`` of that user and client (``McpTokenLink``), i.e. it was issued
+  from a code Fanar's consent minted, or refreshed from such a token. An unlinked token is refused.
 
-Cost: the token lookup (with user and application) and the connection lookup, plus an UPDATE of
-``last_used_at`` at most once a minute per connection.
+Cost: the token lookup (with user and application) and the link lookup (with connection and publisher), plus
+an UPDATE of ``last_used_at`` at most once a minute per connection.
 """
 
 from dataclasses import dataclass
@@ -25,7 +26,7 @@ from oauth2_provider.settings import oauth2_settings
 from oauth2_provider.utils import parse_bearer_token
 
 from apps.mcp.constants import MCP_SCOPE_READ
-from apps.mcp.models import McpConnection
+from apps.mcp.models import McpConnection, McpTokenLink
 from apps.mcp.oauth import is_mcp_resource
 from apps.users.models import User
 
@@ -85,13 +86,20 @@ def authenticate_mcp_request(request: HttpRequest) -> McpContext:
     ):
         raise McpAuthError("invalid_token")
 
-    connection = (
-        McpConnection.objects.select_related("publisher")
-        .filter(user_id=token.user_id, application_id=token.application_id, revoked_at__isnull=True)
+    link = (
+        McpTokenLink.objects.select_related("connection__publisher")
+        .filter(access_token_id=token.pk, connection__revoked_at__isnull=True)
         .first()
     )
-    if connection is None:
+    if link is None:
         raise McpAuthError("invalid_token")
+    connection = link.connection
+    # The token endpoint only links a token to its own user's connection for its own client; check anyway.
+    if connection.user_id != token.user_id or connection.application_id != token.application_id:
+        raise McpAuthError("invalid_token")
+    # Already loaded with the token: spares a query for anything that reads them off the connection.
+    connection.user = token.user
+    connection.application = token.application
 
     # Effective scopes: what the token carries, capped by what the user granted at consent.
     scopes = frozenset(token.scope.split()) & frozenset(connection.scope.split())

@@ -34,7 +34,7 @@ from apps.mcp import tools, views
 from apps.mcp.auth import McpContext
 from apps.mcp.constants import MCP_PAGE_SIZE_MAX, MCP_SCOPE_READ, MCP_SCOPE_WRITE, MCP_TEXT_MAX_CHARS
 from apps.mcp.dispatch import PortalResponse, call_portal
-from apps.mcp.models import McpConnection, McpToolCall
+from apps.mcp.models import McpConnection, McpTokenLink, McpToolCall
 from apps.mcp.tools import Tool, args_sha256, get_tools, read
 from apps.mcp.tools.shaping import shape_text
 from apps.publishers.models import Publisher, PublisherMember
@@ -108,14 +108,16 @@ class ReadToolsTests(BaseTestCase):
             scope=MCP_SCOPE_READ,
             last_used_at=timezone.now(),
         )
-        self.token = AccessToken.objects.create(
+        access_token = AccessToken.objects.create(
             user=self.user,
             application=self.application,
             token=secrets.token_urlsafe(32),
             expires=timezone.now() + datetime.timedelta(hours=1),
             scope=MCP_SCOPE_READ,
             resource=[RESOURCE_URI],
-        ).token
+        )
+        McpTokenLink.objects.create(access_token=access_token, connection=self.connection)
+        self.token = access_token.token
 
         self.reciter = baker.make(Reciter, name="Reciter")
         self.qiraah = baker.make(Qiraah, name="Qiraah")

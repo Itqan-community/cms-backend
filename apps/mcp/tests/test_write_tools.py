@@ -27,7 +27,7 @@ from apps.mcp import throttle
 from apps.mcp.auth import McpContext
 from apps.mcp.constants import MCP_SCOPE_READ, MCP_SCOPE_WRITE
 from apps.mcp.dispatch import call_portal
-from apps.mcp.models import McpConnection, McpToolCall
+from apps.mcp.models import McpConnection, McpTokenLink, McpToolCall
 from apps.publishers.models import Publisher, PublisherMember
 from apps.publishers.tests.group_helpers import admin_group
 from apps.users.models import User
@@ -90,14 +90,17 @@ class WriteToolsTests(BaseTestCase):
     # ---- helpers -------------------------------------------------------------------------------------------
 
     def _token(self, scope: str) -> str:
-        return AccessToken.objects.create(
+        """A token as the token endpoint issues it: linked to the connection."""
+        access_token = AccessToken.objects.create(
             user=self.user,
             application=self.application,
             token=secrets.token_urlsafe(32),
             expires=timezone.now() + datetime.timedelta(hours=1),
             scope=scope,
             resource=[RESOURCE_URI],
-        ).token
+        )
+        McpTokenLink.objects.create(access_token=access_token, connection=self.connection)
+        return access_token.token
 
     def _mushaf(self, publisher: Publisher) -> Asset:
         return baker.make(Asset, category=CategoryChoice.MUSHAF, publisher=publisher, status=StatusChoice.READY)
