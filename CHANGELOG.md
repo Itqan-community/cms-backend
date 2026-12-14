@@ -1,3 +1,24 @@
+## v3.5.0 (2026-12-14)
+
+### Feat
+
+- **dependabot**: list every skipped version's release notes in bump PRs
+- **package_manager**: add POST /packages/changelog/ for update release notes
+
+### Fix
+
+- **content**: lock fixed storage keys between file cleanup and writers
+- **dependabot**: keep the bump PR on database errors and keep the new version's withdrawn mark
+- **package_manager**: reject an empty from_version in the changelog request
+
+### Refactor
+
+- **content**: share the bulk deletion-history writer
+
+### Perf
+
+- **portal**: delete recitation tracks in bulk without per-row signals
+
 ## v3.4.0 (2026-12-07)
 
 ### Feat
