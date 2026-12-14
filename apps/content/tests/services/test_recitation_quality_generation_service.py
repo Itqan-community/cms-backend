@@ -36,6 +36,7 @@ from apps.content.services.admin.recitation_quality_generation_service import (
     DEFAULT_GENERATED_BITRATES_KBPS,
     RecitationQualityGenerationService,
     best_envelope_shift,
+    file_sha256,
     generated_quality_names,
     generation_error_message,
     measure_offset_ms,
@@ -321,6 +322,35 @@ class TestRecitationQualityGenerationService(BaseTestCase):
         copy = RecitationSurahTrack.objects.get(generated_from=self.track)
         self.assertEqual(limit, len(copy.original_filename))
         self.assertTrue(copy.original_filename.endswith("a_64kbps.mp3"))
+
+    def test_generate_for_track_where_temp_dir_cannot_be_made_should_mark_failed(self):
+        # Arrange
+        disk_full = OSError(28, "No space left on device")
+
+        # Act
+        with (
+            patch.object(generation_module.tempfile, tempfile.mkdtemp.__name__, side_effect=disk_full),
+            self.assertRaises(OSError),
+        ):
+            self._generate()
+
+        # Assert
+        self.track.refresh_from_db()
+        self.assertEqual(RecitationSurahTrack.GenerationStatus.FAILED, self.track.generation_status)
+        self.assertEqual("unexpected_error", self.track.generation_error)
+
+    def test_generate_for_track_where_hashing_fails_unexpectedly_should_mark_failed(self):
+        # Act
+        with (
+            patch.object(generation_module, file_sha256.__name__, side_effect=ValueError("bad read")),
+            self.assertRaises(ValueError),
+        ):
+            self._generate()
+
+        # Assert
+        self.track.refresh_from_db()
+        self.assertEqual(RecitationSurahTrack.GenerationStatus.FAILED, self.track.generation_status)
+        self.assertEqual("unexpected_error", self.track.generation_error)
 
     def test_generate_for_track_where_offset_measured_should_shift_and_clamp_copied_timings(self):
         # Arrange
