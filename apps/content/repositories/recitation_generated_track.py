@@ -41,6 +41,14 @@ def generated_track_key(asset_id: int, quality_id: int, surah_number: int) -> st
     return f"uploads/assets/{asset_id}/recitations/{quality_id}/{surah_number:03}.mp3"
 
 
+def generated_filename(source: RecitationSurahTrack, bitrate_kbps: int) -> str:
+    """``<source stem>_<bitrate>kbps.mp3``, the stem cut short to fit ``original_filename``."""
+    suffix = f"_{bitrate_kbps}kbps.mp3"
+    limit = RecitationSurahTrack._meta.get_field("original_filename").max_length
+    stem = (source.original_filename or f"{source.surah_number:03}.mp3").rsplit(".", 1)[0]
+    return stem[: limit - len(suffix)] + suffix
+
+
 def _shift(value: int, offset_ms: int, limit: int | None) -> int:
     shifted = max(0, value + offset_ms)
     return min(shifted, limit) if limit else shifted
@@ -127,10 +135,9 @@ class RecitationGeneratedTrackRepository:
         with open(file_path, "rb") as fh:
             name = storage.save(key, File(fh, name=key))
 
-        stem = (source.original_filename or f"{source.surah_number:03}.mp3").rsplit(".", 1)[0]
         values = {
             "audio_file": name,
-            "original_filename": f"{stem}_{bitrate_kbps}kbps.mp3",
+            "original_filename": generated_filename(source, bitrate_kbps),
             "duration_ms": probe.duration_ms or source.duration_ms,
             "size_bytes": file_path.stat().st_size,
             "upload_finished_at": timezone.now(),
