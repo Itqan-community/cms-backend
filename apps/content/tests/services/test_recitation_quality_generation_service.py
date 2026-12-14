@@ -16,7 +16,6 @@ from django.core.management import call_command
 from django.utils import translation
 from model_bakery import baker
 
-from apps.content.management.commands import generate_lower_qualities
 from apps.content.models import (
     Asset,
     CategoryChoice,
@@ -509,7 +508,7 @@ class TestGenerateLowerQualitiesCommand(BaseTestCase):
         out = StringIO()
 
         # Act
-        with patch.object(generate_lower_qualities.generate_track_qualities_task, "delay") as delay:
+        with patch.object(generate_track_qualities_task, "delay") as delay:
             call_command("generate_lower_qualities", stdout=out)
 
         # Assert
@@ -523,7 +522,7 @@ class TestGenerateLowerQualitiesCommand(BaseTestCase):
         out = StringIO()
 
         # Act
-        with patch.object(generate_lower_qualities.generate_track_qualities_task, "delay") as delay:
+        with patch.object(generate_track_qualities_task, "delay") as delay:
             call_command(
                 "generate_lower_qualities", "--asset", str(self.asset.id), "--all", "--bitrates", "48,32", stdout=out
             )
@@ -535,12 +534,25 @@ class TestGenerateLowerQualitiesCommand(BaseTestCase):
             {tuple(t.generation_bitrates_kbps) for t in RecitationSurahTrack.objects.filter(asset=self.asset)},
         )
 
+    def test_generate_lower_qualities_where_queue_unavailable_should_mark_failed_for_a_retry(self):
+        # Arrange
+        out = StringIO()
+
+        # Act
+        with patch.object(generate_track_qualities_task, "delay", side_effect=ConnectionError("broker down")):
+            call_command("generate_lower_qualities", stdout=out)
+
+        # Assert
+        self.tracks[0].refresh_from_db()
+        self.assertEqual(RecitationSurahTrack.GenerationStatus.FAILED, self.tracks[0].generation_status)
+        self.assertEqual("queue_unavailable", self.tracks[0].generation_error)
+
     def test_generate_lower_qualities_where_dry_run_should_queue_nothing(self):
         # Arrange
         out = StringIO()
 
         # Act
-        with patch.object(generate_lower_qualities.generate_track_qualities_task, "delay") as delay:
+        with patch.object(generate_track_qualities_task, "delay") as delay:
             call_command("generate_lower_qualities", "--dry-run", stdout=out)
 
         # Assert

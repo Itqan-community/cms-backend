@@ -24,9 +24,9 @@ from apps.content.models import RecitationSurahTrack
 from apps.content.repositories.recitation_generated_track import RecitationGeneratedTrackRepository
 from apps.content.services.admin.recitation_quality_generation_service import (
     DEFAULT_GENERATED_BITRATES_KBPS,
+    dispatch_generation,
     validate_bitrates,
 )
-from apps.content.tasks import generate_track_qualities_task
 from apps.core.ninja_utils.errors import ItqanError
 
 _IN_PROGRESS = (RecitationSurahTrack.GenerationStatus.PENDING, RecitationSurahTrack.GenerationStatus.RUNNING)
@@ -78,6 +78,6 @@ class Command(BaseCommand):
                 repo.request_generation(ids, list(chosen))
         for ids in by_bitrates.values():
             for track_id in ids:
-                generate_track_qualities_task.delay(track_id)
+                dispatch_generation(track_id)
 
         self.stdout.write(self.style.SUCCESS(f"Queued lower qualities for {len(rows)} track(s)."))

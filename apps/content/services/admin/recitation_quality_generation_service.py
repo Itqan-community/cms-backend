@@ -102,8 +102,24 @@ def generation_error_message(error_name: str, surah_number: int) -> str:
         "transcode_failed": _("ffmpeg could not process the audio file of {surah}."),
         "ffmpeg_unavailable": _("ffmpeg is not installed on the server, so the copies of {surah} could not be made."),
         "storage_error": _("The copies of {surah} could not be saved. Try again."),
+        "queue_unavailable": _("The copies of {surah} could not be queued. Try again."),
     }
     return str(messages.get(error_name, _("Making the copies of {surah} failed."))).format(surah=surah)
+
+
+def dispatch_generation(track_id: int) -> None:
+    """Queue the generation job of one track.
+
+    When the queue can't take it, a track still waiting for that job is marked failed
+    ("queue_unavailable"), so the portal offers a retry instead of showing it pending forever.
+    """
+    from apps.content.tasks import generate_track_qualities_task
+
+    try:
+        generate_track_qualities_task.delay(track_id)
+    except Exception:
+        logger.exception(f"Failed to queue generate_track_qualities_task [track_id={track_id}]")
+        RecitationGeneratedTrackRepository().fail_pending_generation(track_id, "queue_unavailable")
 
 
 def generated_quality_names(source: RecitationQuality, bitrate_kbps: int) -> tuple[str, str]:
@@ -326,8 +342,6 @@ class RecitationQualityGenerationService:
         queued. ``bitrates_kbps`` None uses each recitation's default. Tracks whose job is already
         pending or running are left alone.
         """
-        from apps.content.tasks import generate_track_qualities_task
-
         unique_ids = list(dict.fromkeys(track_ids))
         with transaction.atomic():
             tracks = list(
@@ -357,7 +371,7 @@ class RecitationQualityGenerationService:
                 self.repository.request_generation(ids, list(bitrates))
                 queued_ids.extend(ids)
             for track_id in queued_ids:
-                transaction.on_commit(lambda t=track_id: generate_track_qualities_task.delay(t), robust=True)
+                transaction.on_commit(lambda t=track_id: dispatch_generation(t), robust=True)
         return {"queued": len(queued_ids), "skipped_in_progress": skipped}
 
     def request_for_quality(
@@ -370,8 +384,6 @@ class RecitationQualityGenerationService:
         is pending or running are left alone, so running this twice queues nothing new.
         ``dry_run`` returns the same counts without queuing, for the portal's confirmation.
         """
-        from apps.content.tasks import generate_track_qualities_task
-
         bitrates = validate_bitrates(bitrates_kbps)
         quality = RecitationQuality.objects.filter(asset_id=asset_id, slug=quality_slug).first()
         if quality is None:
@@ -416,7 +428,7 @@ class RecitationQualityGenerationService:
                 for wanted, ids in by_bitrates.items():
                     self.repository.request_generation(ids, list(wanted))
                 for track_id in queued_ids:
-                    transaction.on_commit(lambda t=track_id: generate_track_qualities_task.delay(t), robust=True)
+                    transaction.on_commit(lambda t=track_id: dispatch_generation(t), robust=True)
         return {**counts, "dry_run": dry_run}
 
     def mark_failed(self, track_id: int, error_name: str) -> None:

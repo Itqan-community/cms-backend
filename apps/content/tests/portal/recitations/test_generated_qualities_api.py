@@ -252,6 +252,28 @@ class GeneratedQualitiesAPITest(GeneratedQualitiesFixtures):
         self.assertEqual(RecitationSurahTrack.GenerationStatus.PENDING, self.source.generation_status)
         self.assertEqual("", self.source.generation_error)
 
+    def test_generate_qualities_where_queue_unavailable_should_mark_failed_for_a_retry(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPDATE_RECITATION)
+
+        # Act
+        with (
+            patch.object(tasks.generate_track_qualities_task, "delay", side_effect=ConnectionError("broker down")),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self.client.post(
+                "/portal/recitation-tracks/generate-qualities/",
+                {"track_ids": [self.source.id], "bitrates_kbps": [64]},
+                format="json",
+            )
+
+        # Assert
+        self.assertEqual(202, response.status_code, response.content)
+        self.source.refresh_from_db()
+        self.assertEqual(RecitationSurahTrack.GenerationStatus.FAILED, self.source.generation_status)
+        self.assertEqual("queue_unavailable", self.source.generation_error)
+
     def test_generate_qualities_where_track_is_a_copy_should_return_track_not_found(self):
         # Arrange
         self.authenticate_user(self.staff_user)
