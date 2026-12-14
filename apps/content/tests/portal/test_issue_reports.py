@@ -219,7 +219,8 @@ class IssueReportPortalApiTests(BaseTestCase):
         report = self._create_report()
         self.authenticate_user(self.staff_user)
 
-        with patch(_NOTIFY) as mock_notify:
+        # The email is queued once the status change commits.
+        with patch(_NOTIFY) as mock_notify, self.captureOnCommitCallbacks(execute=True):
             response = self.client.patch(f"/portal/issue-reports/{report.id}/", {"status": "resolved"}, format="json")
 
         self.assertEqual(200, response.status_code)

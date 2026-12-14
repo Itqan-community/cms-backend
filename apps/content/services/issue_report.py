@@ -254,7 +254,11 @@ class IssueReportService:
         if status is not None and status != old_status:
             from apps.content.tasks import send_issue_status_update_email
 
-            send_issue_status_update_email.delay(report_id, old_status, status)
+            # The status is saved by now: a broker that cannot take the email must not turn the
+            # saved change into a 500 (a retry would see no change and send nothing).
+            transaction.on_commit(
+                lambda: send_issue_status_update_email.delay(report_id, old_status, status), robust=True
+            )
 
         return updated
 
