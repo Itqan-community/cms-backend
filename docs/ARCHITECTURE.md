@@ -1397,12 +1397,13 @@ audio fields (`bitrate_kbps`, `sha256`, `sample_rate_hz`, `channels`), then for 
 below the source's own (never upscaled) encodes a CBR copy with LAME, measures its shift
 against the source (encoder padding: the first 60 s of both are decoded and their per-ms
 loudness envelopes cross-correlated within ±200 ms; 0 when the match is weak) and stores it
-as a track of the generated quality for that bitrate (`RecitationQuality.generated_from` +
-`generated_bitrate_kbps`, created on first use, key layout as uploads). The copy has
-`generated_from` = the source track and `timing_offset_ms`; the source's ayah, word and
-sentence timings (and timing source) are copied with the offset added, clamped to the copy's
-duration, and its peaks, the generated quality's JSON, caches and (when the source has sliced
-ayahs) slices are rebuilt after commit. The source ends `done`, `skipped` (nothing below its
+as a draft track of the generated quality for that bitrate (`RecitationQuality.generated_from` +
+`generated_bitrate_kbps`, created on first use; a new storage key per copy, as for uploads, so a
+file a published row or a version still serves is never overwritten). The job reads the draft
+upload only. The copy has `generated_from` = the source track and `timing_offset_ms`; the
+source's draft ayah, word and sentence timings (and timing source) are copied with the offset
+added, clamped to the copy's duration, and its peaks are computed after commit. Drafts are not
+sliced and not served, so nothing else changes until a publish. The source ends `done`, `skipped` (nothing below its
 bitrate) or `failed` with `generation_error`; storage errors retry three times.
 
 Generated qualities are read-only: track uploads, timing uploads/deletes and timing edits into
@@ -1422,6 +1423,23 @@ The Marqoom audio fields (`bitrate_kbps`, `sha256`, `sample_rate_hz`, `channels`
 every upload by the waveform peaks job (ffprobe and a hash of the file it already downloads; best
 effort, so an unreadable file still gets its waveform). `manage.py compute_waveform_peaks
 --audio-fields` backfills them for tracks still missing them, without decoding a waveform.
+They belong to the file, so measuring one row updates every row pointing at that file, and a
+publish copies them onto the published rows it builds. Consumer track rows say `generated` from
+their quality (`quality.generated_from`): published rows keep no link to a source track.
+
+Generated qualities follow their source quality's versions (B40). Creating a version of a source
+quality also freezes each generated quality's draft into a version of the same name (even when
+unchanged; it records no surah changes, so it needs no review); it is refused with 400
+`generation_in_progress` while copies are pending or running, and allowed when only the copies
+changed (`copies_changed` in the pending-changes response), which is how copies made for an
+already published quality get published. Publishing the source version publishes those versions
+in the same transaction (no email; a generated quality with no version of that name, made after
+it, is unpublished instead); unpublishing the source unpublishes them with the same reason;
+deleting the source's newest version deletes theirs. Restoring a source version deletes the copies
+of the draft audio it replaced or removed, queues new copies of the restored audio, and re-syncs
+the copies' timings where only timings changed. Version actions on a generated quality answer
+400 `generated_quality_read_only`. Apps therefore only ever get published copies, and a generated
+quality is listed only while its source's published version has a copy at its bitrate.
 
 
 ---
