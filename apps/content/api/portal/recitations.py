@@ -495,6 +495,7 @@ def update_recitation_patch(
     "recitations/{recitation_slug}/",
     response={
         204: None,
+        400: NinjaErrorResponse[Literal["related_objects_exist"]],
         404: NinjaErrorResponse[Literal["recitation_not_found"]],
     },
 )

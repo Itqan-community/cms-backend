@@ -1179,6 +1179,11 @@ timings only once a version is **approved and published**. Design:
   kept where an ayah's times are unchanged). Draft changes not in any version are first saved as
   their own version. **Delete** is allowed only for the newest version, and never for one that
   was published.
+- **Deleting a recitation** is allowed only while none of its versions was ever published
+  (`first_published_at`): its draft tracks go in bulk (files reference-checked after commit),
+  then its versions and the timing snapshots only they used. Once anything was published (the
+  migrated 1.0 included, and also after an unpublish) it is refused with 400
+  `related_objects_exist`, telling the publisher to unpublish or hide it instead.
 - **Migration.** Every quality with tracks became published version `1.0`. The existing rows
   became the published rows (same ids, files and slices), and draft copies were made with INSERT …
   SELECT.
