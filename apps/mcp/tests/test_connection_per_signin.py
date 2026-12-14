@@ -12,6 +12,7 @@ from django.db import DatabaseError
 from django.test import RequestFactory, override_settings
 from django.utils import timezone
 from oauth2_provider.models import AccessToken, Grant, RefreshToken
+from oauth2_provider.settings import oauth2_settings
 
 from apps.mcp.auth import McpAuthError, authenticate_mcp_request
 from apps.mcp.constants import MCP_MAX_ACTIVE_CONNECTIONS, MCP_SCOPE_READ, MCP_SCOPE_WRITE
@@ -263,6 +264,80 @@ class ConnectionPerSignInTests(_ConsentTestCase):
         self.assertEqual("connection_limit_reached", response.json()["error_name"])
         self.assertIn("10", response.json()["message"])
         self.assertNotIn("connected apps", response.json()["message"])
+
+    # --- approvals whose code is never exchanged ---
+
+    def _backdate(self, connection: McpConnection, seconds: int) -> None:
+        McpConnection.objects.filter(pk=connection.pk).update(
+            created_at=timezone.now() - datetime.timedelta(seconds=seconds)
+        )
+
+    def _fill_with_fresh_approvals(self, count: int) -> None:
+        application = McpConnection.objects.filter(user=self.user).first().application
+        for _ in range(count):
+            McpConnection.objects.create(
+                user=self.user, application=application, publisher=self.publisher, scope=MCP_SCOPE_READ
+            )
+
+    def test_decide_authorization_where_approval_abandoned_should_not_count_and_revoke_it(self):
+        # Arrange: one device signed in, 8 fresh approvals, and one approval whose code expired unexchanged.
+        self._sign_in(self.publisher)
+        self._approve(self.publisher)
+        abandoned = McpConnection.objects.get(user=self.user, token_links__isnull=True)
+        self._backdate(abandoned, oauth2_settings.AUTHORIZATION_CODE_EXPIRE_SECONDS + 1)
+        self._fill_with_fresh_approvals(MCP_MAX_ACTIVE_CONNECTIONS - 2)
+        self.assertEqual(
+            MCP_MAX_ACTIVE_CONNECTIONS, McpConnection.objects.filter(user=self.user, revoked_at=None).count()
+        )
+
+        # Act
+        code = self._approve(self.other_publisher)
+
+        # Assert
+        self.assertTrue(McpConnection.objects.filter(grant__code=code, revoked_at=None).exists())
+        abandoned.refresh_from_db()
+        self.assertIsNotNone(abandoned.revoked_at)
+        self.assertIsNone(abandoned.grant_id)
+        self.assertEqual(
+            MCP_MAX_ACTIVE_CONNECTIONS, McpConnection.objects.filter(user=self.user, revoked_at=None).count()
+        )
+
+    def test_decide_authorization_where_approval_unexchanged_within_code_lifetime_should_count(self):
+        # Arrange: one device signed in, 8 fresh approvals, and one real approval whose code is still valid.
+        self._sign_in(self.publisher)
+        pending_code = self._approve(self.publisher)
+        pending = McpConnection.objects.get(grant__code=pending_code)
+        self._backdate(pending, oauth2_settings.AUTHORIZATION_CODE_EXPIRE_SECONDS - 5)
+        self._fill_with_fresh_approvals(MCP_MAX_ACTIVE_CONNECTIONS - 2)
+        self.authenticate_user(self.user)
+        query = self._query(client_id=CLAUDE_CODE_CIMD_URL, redirect_uri=CLAUDE_CODE_REDIRECT_URI)
+
+        # Act
+        response = self._decide(query, self.publisher.id, [MCP_SCOPE_READ])
+
+        # Assert
+        self.assertEqual(409, response.status_code, response.content)
+        self.assertEqual("connection_limit_reached", response.json()["error_name"])
+        pending.refresh_from_db()
+        self.assertIsNone(pending.revoked_at)
+        self.assertTrue(Grant.objects.filter(code=pending_code).exists())
+
+    def test_list_connections_where_approval_abandoned_should_hide_it(self):
+        # Arrange: a signed-in device, a fresh unexchanged approval and an abandoned one.
+        self._sign_in(self.publisher)
+        linked = McpConnection.objects.get(user=self.user)
+        fresh = McpConnection.objects.get(grant__code=self._approve(self.publisher))
+        abandoned = McpConnection.objects.get(grant__code=self._approve(self.other_publisher))
+        self._backdate(abandoned, oauth2_settings.AUTHORIZATION_CODE_EXPIRE_SECONDS + 1)
+        self._backdate(linked, oauth2_settings.AUTHORIZATION_CODE_EXPIRE_SECONDS * 10)
+        self.authenticate_user(self.user)
+
+        # Act
+        response = self.client.get("/portal/mcp/connections/")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual([fresh.id, linked.id], [row["id"] for row in response.json()])
 
     def test_revoke_is_idempotent(self):
         # Arrange
