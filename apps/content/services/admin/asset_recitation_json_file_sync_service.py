@@ -7,7 +7,7 @@ from django.core.files.base import ContentFile
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 
-from apps.content.api.public.recitation_track_list import RecitationAyahTimingOut, RecitationSurahTrackOut
+from apps.content.api.recitation_audio_schemas import track_audio_fields
 from apps.content.models import Asset, AssetVersion, RecitationQuality, RecitationSurahTrack
 from apps.core.cdn import purge_cdn_urls
 from apps.core.mixins.constants import QURAN_SURAHS
@@ -22,41 +22,49 @@ def _build_recitations_json(asset: Asset, quality: RecitationQuality) -> tuple[s
         RecitationSurahTrack.objects.filter(asset=asset, quality=quality, is_published=True)
         .prefetch_related("ayah_timings")
         .order_by("surah_number")
-        .only("surah_number", "audio_file", "duration_ms", "size_bytes")
+        .only(
+            "surah_number",
+            "audio_file",
+            "duration_ms",
+            "size_bytes",
+            "generated_from",
+            "bitrate_kbps",
+            "sha256",
+            "sample_rate_hz",
+            "channels",
+        )
     )
 
-    result: list[RecitationSurahTrackOut] = []
+    # Plain dicts in RecitationSurahTrackOut's field order: built from keywords, the schema's
+    # resolvers would replace the audio fields with their defaults.
+    result: list[dict] = []
     for track in tracks:
         url = f"{CLOUDFLARE_R2_PUBLIC_BASE_URL}/media/{track.audio_file.name}"
         sorted_ayah_timings_qs = sorted(
             track.ayah_timings.all(),
             key=lambda a: (int(a.ayah_key.split(":")[0]), int(a.ayah_key.split(":")[1])),
         )
-        ayahs_timings = [
-            RecitationAyahTimingOut(
-                ayah_key=t.ayah_key,
-                start_ms=t.start_ms,
-                end_ms=t.end_ms,
-                duration_ms=t.duration_ms,
-            )
-            for t in sorted_ayah_timings_qs
-        ]
+        surah = QURAN_SURAHS[track.surah_number]
         result.append(
-            RecitationSurahTrackOut(
-                surah_number=track.surah_number,
-                surah_name=QURAN_SURAHS[track.surah_number]["name"],
-                surah_name_en=QURAN_SURAHS[track.surah_number]["name_en"],
-                audio_url=url,
-                duration_ms=track.duration_ms,
-                size_bytes=track.size_bytes,
-                revelation_order=QURAN_SURAHS[track.surah_number]["revelation_order"],
-                revelation_place=QURAN_SURAHS[track.surah_number]["revelation_place"],
-                ayahs_count=QURAN_SURAHS[track.surah_number]["ayahs_count"],
-                ayahs_timings=ayahs_timings,
-            )
+            {
+                **track_audio_fields(track),
+                "surah_number": track.surah_number,
+                "surah_name": surah["name"],
+                "surah_name_en": surah["name_en"],
+                "audio_url": url,
+                "duration_ms": track.duration_ms,
+                "size_bytes": track.size_bytes,
+                "revelation_order": surah["revelation_order"],
+                "revelation_place": surah["revelation_place"],
+                "ayahs_count": surah["ayahs_count"],
+                "ayahs_timings": [
+                    {"ayah_key": t.ayah_key, "start_ms": t.start_ms, "end_ms": t.end_ms, "duration_ms": t.duration_ms}
+                    for t in sorted_ayah_timings_qs
+                ],
+            }
         )
 
-    payload = json.dumps([i.model_dump() for i in result], ensure_ascii=False, indent=2)
+    payload = json.dumps(result, ensure_ascii=False, indent=2)
     reciter_slug = asset.reciter.slug if getattr(asset, "reciter", None) else ""
     # The quality slug is part of the filename so variants (clear, with-echo, ...)
     # each get their own export instead of overwriting one another.
