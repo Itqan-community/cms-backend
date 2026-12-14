@@ -1,8 +1,8 @@
 """``POST /mcp/``: the MCP Streamable HTTP endpoint, stateless and JSON-only (spec §1, §4).
 
-Order of checks: enabled (404), Origin (403, S10), HTTP method (405), bearer token (401, S2), JSON-RPC
-envelope (400), ``MCP-Protocol-Version`` (400), scope for the call (403), rate limit (429, S12), then the
-method itself. Every response is ``Cache-Control: no-store``. Never log the token or the raw arguments (S13).
+Order of checks: enabled (404), Origin (403, S10), HTTP method (405), bearer token (401, S2), body size
+(413), JSON-RPC envelope (400), ``MCP-Protocol-Version`` (400), scope for the call (403), rate limit (429,
+S12), then the method itself. Every response is ``Cache-Control: no-store``. Never log the token or the raw arguments (S13).
 """
 
 import json
@@ -14,7 +14,7 @@ from django.views.decorators.csrf import csrf_exempt
 
 from apps.mcp import protocol
 from apps.mcp.auth import McpAuthError, authenticate_mcp_request, require_scope
-from apps.mcp.constants import MCP_SCOPE_WRITE, SUPPORTED_PROTOCOL_VERSIONS
+from apps.mcp.constants import MCP_MAX_BODY_BYTES, MCP_SCOPE_WRITE, SUPPORTED_PROTOCOL_VERSIONS
 from apps.mcp.throttle import allow_call
 
 PROTOCOL_VERSION_HEADER = "MCP-Protocol-Version"
@@ -41,6 +41,10 @@ def mcp_endpoint(request: HttpRequest) -> HttpResponse:
         ctx = authenticate_mcp_request(request)
     except McpAuthError as error:
         return _challenge(error)
+
+    # Django reads at most Content-Length bytes (none without it, e.g. a chunked body), so this bounds the read.
+    if _content_length(request) > MCP_MAX_BODY_BYTES:
+        return _json(protocol.error_response(None, protocol.INVALID_REQUEST, "Request body too large"), 413)
 
     # JSONDecodeError and UnicodeDecodeError are ValueErrors; deeply nested arrays raise RecursionError.
     try:
@@ -80,6 +84,14 @@ def mcp_endpoint(request: HttpRequest) -> HttpResponse:
     if reply is None:
         return _no_store(HttpResponse(status=202))
     return _json(reply, 200)
+
+
+def _content_length(request: HttpRequest) -> int:
+    """Content-Length as Django reads it: a missing or invalid header means an empty body."""
+    try:
+        return int(request.headers.get("content-length") or 0)
+    except ValueError:
+        return 0
 
 
 def _challenge(error: McpAuthError) -> HttpResponse:
