@@ -52,12 +52,15 @@ class PurgeCdnUrlsTests(BaseTestCase):
 
     @override_settings(CLOUDFLARE_ZONE_ID="", CLOUDFLARE_CACHE_PURGE_TOKEN="")
     @patch("apps.core.cdn.httpx.post")
-    def test_purge_cdn_urls_where_not_configured_should_do_nothing(self, post):
+    def test_purge_cdn_urls_where_not_configured_should_skip_with_an_info_log(self, post):
         # Act
-        purge_cdn_urls(["https://storage.example/media/a.json"])
+        with self.assertLogs("apps.core.cdn", level="INFO") as logs:
+            purge_cdn_urls(["https://storage.example/media/a.json"])
 
         # Assert
         post.assert_not_called()
+        self.assertIn("CDN purge skipped", logs.output[0])
+        self.assertTrue(logs.output[0].startswith("INFO:"))
 
     @patch("apps.core.cdn.httpx.post")
     def test_purge_cdn_urls_where_no_urls_should_do_nothing(self, post):

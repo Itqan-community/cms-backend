@@ -1154,7 +1154,10 @@ timings only once a version is **approved and published**. Design:
   - Publishing keeps the published rows of unchanged surahs and rebuilds changed ones in bulk from
     the snapshots. On commit it then:
     - slices the new rows
-    - rebuilds the quality's JSON export (and purges its CDN URL)
+    - rebuilds the quality's JSON export and purges its CDN URL. The purge is best effort and
+      optional: without `CLOUDFLARE_ZONE_ID` / `CLOUDFLARE_CACHE_PURGE_TOKEN` it is skipped
+      (info log), so the export can be up to 4 hours stale; purge it by hand in Cloudflare if
+      that matters. Publishing never fails on it.
     - clears the caches
     - emails subscribers on updates (not on the first publish)
 - **Storage.** Draft uploads get a unique key, `{quality}/{surah:03}-{token}.mp3`. No writer
