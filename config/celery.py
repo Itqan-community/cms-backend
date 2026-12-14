@@ -56,6 +56,11 @@ app.conf.beat_schedule = {
         "task": "apps.usage_tracking.tasks.usage_maintenance_task",
         "schedule": crontab(minute=30, hour=3),
     },
+    # B40-245: replaced ayah slices are kept 15 days, then deleted if unused.
+    "delete-expired-storage-files": {
+        "task": "apps.content.tasks.delete_expired_storage_files_task",
+        "schedule": crontab(minute=45, hour=3),
+    },
     "notify-publishers-pending-access-requests": {
         "task": "apps.content.tasks.notify_publishers_pending_access_requests",
         "schedule": crontab(minute=0, hour=settings.PENDING_ACCESS_REQUEST_NOTIFICATION_HOUR),

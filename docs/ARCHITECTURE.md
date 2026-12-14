@@ -1164,6 +1164,10 @@ timings only once a version is **approved and published**. Design:
   overwrites a track file, so drafts, published rows and versions share files by name without
   copying. `delete_recitation_track_files_task` deletes a file only when no draft row, published
   row or version track names it.
+  Ayah slices of published rows that a publish replaces or an unpublish withdraws (and a
+  slice the slicer replaces under a new name) are kept for 15 days, since apps may hold their
+  URLs: they are recorded in `StorageDeletion`, and the daily `delete_expired_storage_files_task`
+  (03:45) deletes the due ones that no row names any more. A name in use again is never deleted.
 - **Restore** loads a version into the draft (audio by name, timings from the snapshot, approvals
   kept where an ayah's times are unchanged). Draft changes not in any version are first saved as
   their own version. **Delete** is allowed only for the newest version, and never for one that

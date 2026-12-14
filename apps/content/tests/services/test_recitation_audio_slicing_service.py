@@ -19,6 +19,7 @@ from apps.content.models import (
     RecitationSurahTrack,
     Reciter,
     Riwayah,
+    StorageDeletion,
 )
 from apps.content.services.admin.recitation_audio_slicing_service import RecitationAudioSlicingService
 from apps.content.tests.ffmpeg import ffmpeg_failing_with_non_utf8_stderr
@@ -152,6 +153,19 @@ class TestRecitationAudioSlicingService(BaseTestCase):
         self.assertEqual("audio/mpeg", head["ContentType"])
         body = s3.get_object(Bucket=self.bucket_name, Key=f"media/{expected_keys[0]}")["Body"].read()
         self.assertEqual(b"slice-bytes", body)
+
+    def test_slice_track_where_ayah_had_a_slice_under_another_name_should_keep_it_for_15_days(self):
+        # Arrange
+        self._upload_source_audio()
+        timing = self._add_timing("1:1", start_ms=0, end_ms=1234)
+        RecitationAyahTiming.objects.filter(pk=timing.pk).update(audio_file="old/001_001.mp3")
+
+        # Act
+        with patch("subprocess.run", side_effect=self._fake_ffmpeg(b"slice-bytes")):
+            self.service.slice_track(self.track.id)
+
+        # Assert
+        self.assertTrue(StorageDeletion.objects.filter(name="old/001_001.mp3").exists())
 
     def test_slice_track_where_ayah_keys_given_should_slice_only_those(self):
         # Arrange
