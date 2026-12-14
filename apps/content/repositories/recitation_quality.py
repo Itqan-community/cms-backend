@@ -86,6 +86,10 @@ class RecitationQualityRepository:
         quality.save()
         return quality
 
+    def lock_quality(self, quality_id: int) -> None:
+        """Row-lock a quality until commit (call inside a transaction)."""
+        list(self.model.objects.select_for_update().filter(pk=quality_id).values_list("pk", flat=True))
+
     def copy_state_to_generated(self, source: RecitationQuality) -> list[RecitationQuality]:
         """Give every quality generated from ``source`` the source's state; return the ones changed."""
         changed = []

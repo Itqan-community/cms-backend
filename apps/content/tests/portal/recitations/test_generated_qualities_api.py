@@ -604,3 +604,31 @@ class GeneratedQualityStateAPITest(GeneratedQualitiesFixtures):
 
         # Assert
         self.assertFalse(created.is_visible)
+
+    def test_generated_quality_created_should_lock_its_source_quality(self):
+        # Arrange: a source visibility change takes the same lock, so neither can miss the other.
+        quality_table = RecitationQuality._meta.db_table
+
+        # Act
+        with CaptureQueriesContext(connection) as ctx:
+            RecitationGeneratedTrackRepository().get_or_create_generated_quality(self.echo, 32, ("صدى 32", "Echo 32"))
+
+        # Assert
+        locks = [q["sql"] for q in ctx.captured_queries if "FOR UPDATE" in q["sql"] and quality_table in q["sql"]]
+        self.assertEqual(1, len(locks), locks)
+
+    def test_patch_source_visibility_should_lock_the_source_before_updating_its_copies(self):
+        # Arrange
+        quality_table = RecitationQuality._meta.db_table
+
+        # Act
+        with CaptureQueriesContext(connection) as ctx:
+            response = self._patch(self.echo, {"is_visible": False})
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        sqls = [q["sql"] for q in ctx.captured_queries]
+        lock_at = next((i for i, sql in enumerate(sqls) if "FOR UPDATE" in sql and quality_table in sql), None)
+        update_at = next(i for i, sql in enumerate(sqls) if sql.startswith("UPDATE") and quality_table in sql)
+        self.assertIsNotNone(lock_at, "the source quality was not locked")
+        self.assertLess(lock_at, update_at)
