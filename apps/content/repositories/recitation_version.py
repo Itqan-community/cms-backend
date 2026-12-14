@@ -434,6 +434,12 @@ class RecitationVersionRepository:
         quality.published_version = version
         quality.save(update_fields=["published_version", "updated_at"])
 
+    def unpublish(self, quality: RecitationQuality, version: AssetVersion, *, reason: str) -> None:
+        version.withdrawal_reason = reason
+        version.save(update_fields=["withdrawal_reason", "updated_at"])
+        quality.published_version = None
+        quality.save(update_fields=["published_version", "updated_at"])
+
     def create_published_tracks(self, quality: RecitationQuality, entries: list[RecitationVersionTrack]) -> list[int]:
         """Published rows (track, timings, source) for ``entries``, built from their snapshots
         in bulk. Returns the new track ids."""
