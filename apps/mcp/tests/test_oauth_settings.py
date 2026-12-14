@@ -15,6 +15,7 @@ from oauth2_provider.settings import oauth2_settings
 from apps.core.tests.base import BaseTestCase
 from apps.mcp.cimd import IssuedGrantsMetadataFetcher
 from apps.mcp.constants import MCP_ACCESS_TOKEN_SECONDS, MCP_SCOPE_READ, MCP_SCOPE_WRITE
+from apps.mcp.models import McpTokenLink
 from apps.mcp.oauth import is_mcp_resource, oauth_issuer_settings
 from apps.mcp.services.consent import decide_authorization
 from apps.mcp.tests.oauth_helpers import (
@@ -222,6 +223,7 @@ class McpOAuthSettingsTests(BaseTestCase):
         # Assert
         self.assertEqual(200, response.status_code, response.content)
         self.assertEqual(_ONE_DAY_SECONDS, response.json()["expires_in"])
+        self.assertFalse(McpTokenLink.objects.exists())  # developer tokens never join an MCP connection
 
     def test_other_tokens_keep_24h(self):
         # Arrange

@@ -7,6 +7,11 @@ MCP_SCOPE_PREFIX = "mcp:"
 
 MCP_ACCESS_TOKEN_SECONDS = 3600
 
+# Every approval on the consent page creates its own connection (one per sign-in). A user may hold this many
+# active ones; connections unused for MCP_CONNECTION_IDLE_DAYS are revoked by the daily cleanup.
+MCP_MAX_ACTIVE_CONNECTIONS = 10
+MCP_CONNECTION_IDLE_DAYS = 90
+
 # Per connection: tool calls, write-tool calls (which also count as tool calls), and every other request
 # (initialize, ping, tools/list, notifications...; claude.ai sends several of these per tool call).
 MCP_RATE_PER_MIN = 120

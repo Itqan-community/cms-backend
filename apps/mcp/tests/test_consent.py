@@ -15,7 +15,7 @@ from oauth2_provider.models import AccessToken, Application, Grant, RefreshToken
 
 from apps.core.tests.base import BaseTestCase
 from apps.mcp.constants import MCP_ACCESS_TOKEN_SECONDS, MCP_SCOPE_READ, MCP_SCOPE_WRITE
-from apps.mcp.models import McpConnection
+from apps.mcp.models import McpConnection, McpTokenLink
 from apps.mcp.tests.oauth_helpers import (
     CLAUDE_AI_CIMD_URL,
     CLAUDE_AI_REDIRECT_URI,
@@ -461,6 +461,7 @@ class AuthorizationDecisionTests(_ConsentTestCase):
         self.assertEqual(self.publisher, connection_row.publisher)
         self.assertEqual(grant.application, connection_row.application)
         self.assertEqual(MCP_SCOPE_READ, connection_row.scope)
+        self.assertEqual(grant, connection_row.grant)
         self.assertIsNone(connection_row.revoked_at)
 
         # Act: the client exchanges the code.
@@ -474,6 +475,7 @@ class AuthorizationDecisionTests(_ConsentTestCase):
         token = AccessToken.objects.get(application=grant.application)
         self.assertEqual([settings.MCP_RESOURCE_URI], token.resource)
         self.assertEqual(self.user, token.user)
+        self.assertEqual(connection_row.pk, McpTokenLink.objects.get(access_token=token).connection_id)
 
     def test_decide_authorization_where_no_scope_requested_should_issue_mcp_read_only(self):
         # Arrange
@@ -629,11 +631,12 @@ class AuthorizationDecisionTests(_ConsentTestCase):
         self.assertFalse(McpConnection.objects.exists())
         self.assertFalse(Grant.objects.exists())
 
-    def test_decide_authorization_where_connection_exists_should_revoke_and_replace_it(self):
-        # Arrange: an earlier connection with live tokens and an unused code.
+    def test_decide_authorization_where_connection_exists_should_keep_it_and_add_another(self):
+        # Arrange: an earlier connection (another device on the same client) with live tokens and an unused code.
         self.authenticate_user(self.user)
         first = self._decide(self._query(), self.publisher.id, [MCP_SCOPE_READ])
         self.assertEqual(200, first.status_code, first.content)
+        first_code = url_query(first.json()["redirect_to"])["code"][0]
         old = McpConnection.objects.get(user=self.user)
         access = AccessToken.objects.create(
             user=self.user,
@@ -643,6 +646,7 @@ class AuthorizationDecisionTests(_ConsentTestCase):
             scope=MCP_SCOPE_READ,
             resource=[settings.MCP_RESOURCE_URI],
         )
+        McpTokenLink.objects.create(access_token=access, connection=old)
         RefreshToken.objects.create(
             user=self.user, application=old.application, token=secrets.token_urlsafe(32), access_token=access
         )
@@ -664,15 +668,18 @@ class AuthorizationDecisionTests(_ConsentTestCase):
         # Assert
         self.assertEqual(200, response.status_code, response.content)
         old.refresh_from_db()
-        self.assertIsNotNone(old.revoked_at)
-        self.assertFalse(AccessToken.objects.filter(pk=access.pk).exists())
-        self.assertFalse(RefreshToken.objects.filter(user=self.user).exists())
-        active = McpConnection.objects.get(user=self.user, revoked_at__isnull=True)
-        self.assertEqual(second_publisher, active.publisher)
-        self.assertEqual(f"{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}", active.scope)
-        # Only the new code is left: the earlier, unused one can no longer mint a token.
+        self.assertIsNone(old.revoked_at)
+        self.assertEqual(self.publisher, old.publisher)
+        self.assertTrue(AccessToken.objects.filter(pk=access.pk).exists())
+        self.assertTrue(RefreshToken.objects.filter(user=self.user, revoked__isnull=True).exists())
         code = url_query(response.json()["redirect_to"])["code"][0]
-        self.assertEqual([code], list(Grant.objects.values_list("code", flat=True)))
+        new = McpConnection.objects.get(grant__code=code)
+        self.assertNotEqual(old, new)
+        self.assertIsNone(new.revoked_at)
+        self.assertEqual(second_publisher, new.publisher)
+        self.assertEqual(f"{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}", new.scope)
+        # Each code stays bound to its own connection: the earlier one can still be exchanged, for the earlier one.
+        self.assertEqual(old, McpConnection.objects.get(grant__code=first_code))
 
     def test_decide_authorization_where_client_known_should_cost_fixed_queries(self):
         # Arrange
@@ -686,7 +693,7 @@ class AuthorizationDecisionTests(_ConsentTestCase):
         # Assert
         self.assertEqual(200, response.status_code, response.content)
         # 3 for the session sign-in, the client, the membership check, the publisher, then in one savepoint:
-        # lock the active connection, clear unused codes, insert the connection and the code.
+        # lock the user, count their active connections, insert the code and the connection bound to it.
         self.assertEqual(12, len(queries), "\n".join(q["sql"] for q in queries.captured_queries))
 
 
@@ -745,6 +752,7 @@ class McpConnectionEndpointTests(_ConsentTestCase):
             expires=timezone.now() + datetime.timedelta(hours=1),
             scope=MCP_SCOPE_READ,
         )
+        McpTokenLink.objects.create(access_token=token, connection=mine)
         self.authenticate_user(self.user)
 
         # Act
