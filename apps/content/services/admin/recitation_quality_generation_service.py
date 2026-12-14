@@ -255,7 +255,8 @@ class RecitationQualityGenerationService:
         """Transcode the track into each requested bitrate below its own and store each copy.
 
         Marks the source ``running`` while working, then ``done`` (copies made), ``skipped``
-        (every target was at or above the source bitrate) or ``failed`` with the reason.
+        (every target was at or above the source bitrate) or ``failed`` with the reason
+        (``unexpected_error`` for an exception that is not an ItqanError, re-raised).
         A storage error is re-raised for the task to retry, leaving the status as it is.
         """
         try:
@@ -275,8 +276,9 @@ class RecitationQualityGenerationService:
             return result
 
         self.repository.set_generation_status(track.id, RecitationSurahTrack.GenerationStatus.RUNNING)
-        temp_dir = Path(tempfile.mkdtemp(prefix="generated-qualities-"))
+        temp_dir: Path | None = None
         try:
+            temp_dir = Path(tempfile.mkdtemp(prefix="generated-qualities-"))
             source_path = temp_dir / "source.mp3"
             RecitationWaveformPeaksService._download_audio(track, source_path)
             source_probe = probe_audio(source_path)
@@ -318,8 +320,14 @@ class RecitationQualityGenerationService:
             if exc.error_name != "storage_error":
                 self.mark_failed(track.id, exc.error_name)
             raise
+        except Exception:
+            # Anything unforeseen (a full disk, a time limit): store it, or the track stays
+            # "running" and no retry would take it.
+            self.mark_failed(track.id, "unexpected_error")
+            raise
         finally:
-            shutil.rmtree(temp_dir, ignore_errors=True)
+            if temp_dir is not None:
+                shutil.rmtree(temp_dir, ignore_errors=True)
 
         status = (
             RecitationSurahTrack.GenerationStatus.DONE
