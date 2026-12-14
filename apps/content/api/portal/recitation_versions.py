@@ -186,7 +186,7 @@ def _decorate(versions: list[AssetVersion], quality: RecitationQuality, latest_i
         v.changes_count, v.approved_count = total, approved
         v.status = version_status(v, quality, (total, approved))
         v.is_published = quality.published_version_id == v.id
-        v.publishing_rolls_back = not v.is_published and v.publishing_rolls_back(published)
+        v.publishing_rolls_back = published is not None and not v.is_published and v.publishing_rolls_back(published)
         v.is_latest = v.id == latest_id
         if v.first_published_at is not None:
             v.delete_blocked_reason = "version_published"
