@@ -560,3 +560,45 @@ class RecitationVersionExportRowTest(RecitationVersionTestMixin, BaseTestCase):
 
         # Assert
         self.assertEqual(ids, {export.pk})
+
+
+class RecitationTimingFingerprintTest(RecitationVersionTestMixin, BaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.make_recitation()
+
+    def test_timing_fingerprints_where_text_holds_delimiters_should_not_collide_with_other_rows(self):
+        # Arrange: two sentences vs one sentence whose text spells out the second row
+        a = self.make_track(1)
+        b = self.make_track(2)
+        for track in (a, b):
+            RecitationSentenceTiming.objects.filter(track=track).delete()
+            RecitationAyahTiming.objects.filter(track=track).delete()
+            RecitationWordTiming.objects.filter(track=track).delete()
+            RecitationTimingSource.objects.filter(track=track).delete()
+        RecitationSentenceTiming.objects.create(
+            track=a, index=1, start_ayah=1, end_ayah=1, text="p", start_ms=0, end_ms=1
+        )
+        RecitationSentenceTiming.objects.create(
+            track=a, index=2, start_ayah=1, end_ayah=1, text="q", start_ms=2, end_ms=3
+        )
+        RecitationSentenceTiming.objects.create(
+            track=b, index=1, start_ayah=1, end_ayah=1, text="p|0|1||\n2|1|1|q", start_ms=2, end_ms=3
+        )
+
+        # Act
+        fingerprints = RecitationVersionService().repo.timing_fingerprints([a.id, b.id])
+
+        # Assert
+        self.assertNotEqual(fingerprints[a.id], fingerprints[b.id])
+
+    def test_timing_snapshot_data_where_ayah_key_is_not_numeric_should_not_raise(self):
+        # Arrange
+        track = self.make_track(1)
+        RecitationAyahTiming.objects.create(track=track, ayah_key="1:x", start_ms=5000, end_ms=6000)
+
+        # Act
+        data = RecitationVersionService().repo.timing_snapshot_data([track.id])
+
+        # Assert
+        self.assertEqual([row[0] for row in data[track.id]["ayahs"]], ["1:1", "1:2", "1:x"])
