@@ -467,7 +467,7 @@ class TestRecitationQualityGenerationService(BaseTestCase):
         self.assertEqual([], result["generated"])
         run.assert_not_called()
 
-    def test_generate_for_track_where_copy_stored_should_queue_json_rebuild_and_peaks_after_commit(self):
+    def test_generate_for_track_where_copy_stored_should_queue_source_json_rebuild_and_copy_peaks_after_commit(self):
         # Arrange
         from apps.content import tasks
 
@@ -482,14 +482,9 @@ class TestRecitationQualityGenerationService(BaseTestCase):
 
         # Assert
         copy = RecitationSurahTrack.objects.get(generated_from=self.track)
-        # The source's export too: the job measured the source's audio fields.
-        self.assertCountEqual(
-            [
-                call(asset_id=self.asset.id, quality_id=self.quality.id),
-                call(asset_id=self.asset.id, quality_id=copy.quality_id),
-            ],
-            sync_json.call_args_list,
-        )
+        # Only the source's export: the job measured the source's audio fields, which its published
+        # rows share. The copy is a draft (B40): nothing served changes until it is published.
+        self.assertEqual([call(asset_id=self.asset.id, quality_id=self.quality.id)], sync_json.call_args_list)
         peaks.assert_called_once_with(copy.id)
 
     def test_sync_timings_where_source_timings_changed_should_update_the_copy(self):
