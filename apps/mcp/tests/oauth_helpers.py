@@ -5,6 +5,11 @@ import hashlib
 import secrets
 from urllib.parse import parse_qs, urlsplit
 
+from django.conf import settings
+from django.test import override_settings
+
+from apps.mcp.oauth import oauth_issuer_settings
+
 CLAUDE_AI_CIMD_URL = "https://claude.ai/oauth/mcp-oauth-client-metadata"
 CLAUDE_AI_REDIRECT_URI = "https://claude.ai/api/mcp/auth_callback"
 CLAUDE_CODE_CIMD_URL = "https://claude.ai/oauth/claude-code-client-metadata"
@@ -49,3 +54,17 @@ def claude_code_document() -> dict:
         "response_types": ["code"],
         "token_endpoint_auth_method": "none",
     }
+
+
+def issuer_mode(resource_uri: str | None) -> override_settings:
+    """Settings as loaded with MCP_RESOURCE_URI set to ``resource_uri`` (issuer pinned to its API host), or
+    unset when None (DOT derives the issuer from the request host)."""
+    return override_settings(
+        MCP_RESOURCE_URI=resource_uri or "http://localhost:8000/mcp",
+        MCP_RESOURCE_URI_CONFIGURED=bool(resource_uri),
+        OAUTH2_PROVIDER={
+            **settings.OAUTH2_PROVIDER,
+            "OAUTH2_PROTECTED_RESOURCE_IDENTIFIER": resource_uri or "http://localhost:8000/mcp",
+            **oauth_issuer_settings(resource_uri),
+        },
+    )

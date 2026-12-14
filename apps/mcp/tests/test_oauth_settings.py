@@ -2,12 +2,12 @@
 
 import base64
 from unittest.mock import patch
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 
 from django.conf import settings
 from django.core.cache import cache
 from django.http import HttpResponse
-from django.test import override_settings
+from django.test import RequestFactory, override_settings
 from oauth2_provider.cimd import SafeMetadataFetcher
 from oauth2_provider.models import AccessToken, Application
 from oauth2_provider.settings import oauth2_settings
@@ -15,7 +15,7 @@ from oauth2_provider.settings import oauth2_settings
 from apps.core.tests.base import BaseTestCase
 from apps.mcp.cimd import IssuedGrantsMetadataFetcher
 from apps.mcp.constants import MCP_ACCESS_TOKEN_SECONDS, MCP_SCOPE_READ, MCP_SCOPE_WRITE
-from apps.mcp.oauth import is_mcp_resource
+from apps.mcp.oauth import is_mcp_resource, oauth_issuer_settings
 from apps.mcp.services.consent import decide_authorization
 from apps.mcp.tests.oauth_helpers import (
     CLAUDE_AI_CIMD_URL as _CLAUDE_AI_CIMD_URL,
@@ -42,9 +42,8 @@ def _query(response: HttpResponse) -> dict[str, list[str]]:
 
 
 def _issuer() -> str:
-    # DOT's fixed issuer: the API host of MCP_RESOURCE_URI, mounted at /o.
-    resource = urlsplit(settings.MCP_RESOURCE_URI)
-    return f"{resource.scheme}://{resource.netloc}/o"
+    # DOT's issuer: pinned to MCP_RESOURCE_URI's API host when that is configured, else the request host.
+    return oauth2_settings.OIDC_ISS_ENDPOINT or "http://testserver/o"
 
 
 class McpOAuthSettingsTests(BaseTestCase):
@@ -99,7 +98,9 @@ class McpOAuthSettingsTests(BaseTestCase):
                 "resource": settings.MCP_RESOURCE_URI,
             }
         )
-        redirect_to = decide_authorization(self.user, query, self.publisher.id, [MCP_SCOPE_READ], allow=True)
+        redirect_to = decide_authorization(
+            self.user, query, self.publisher.id, [MCP_SCOPE_READ], allow=True, http_request=RequestFactory().get("/")
+        )
         return url_query(redirect_to)["code"][0]
 
     def _exchange_code(self, code: str, verifier: str, **params: str) -> HttpResponse:
@@ -352,8 +353,13 @@ class McpOAuthSettingsTests(BaseTestCase):
         self.assertEqual(["claude.ai"], allowed_hosts)
         self.assertIn(MCP_SCOPE_READ, oauth2_settings.SCOPES)
         self.assertIn(MCP_SCOPE_WRITE, oauth2_settings.SCOPES)
-        self.assertEqual(["http://localhost:8000/o"], oauth2_settings.OAUTH2_PROTECTED_RESOURCE_AUTHORIZATION_SERVERS)
-        self.assertEqual("http://localhost:8000/o", oauth2_settings.OIDC_ISS_ENDPOINT)
+        configured = settings.MCP_RESOURCE_URI if settings.MCP_RESOURCE_URI_CONFIGURED else None
+        issuer = oauth_issuer_settings(configured)
+        self.assertEqual(issuer["OIDC_ISS_ENDPOINT"], oauth2_settings.OIDC_ISS_ENDPOINT)
+        self.assertEqual(
+            issuer["OAUTH2_PROTECTED_RESOURCE_AUTHORIZATION_SERVERS"],
+            oauth2_settings.OAUTH2_PROTECTED_RESOURCE_AUTHORIZATION_SERVERS,
+        )
         self.assertEqual(settings.MCP_RESOURCE_URI, oauth2_settings.OAUTH2_PROTECTED_RESOURCE_IDENTIFIER)
 
     def test_cimd_host_not_allowlisted_rejected(self):
@@ -401,7 +407,14 @@ class McpOAuthSettingsTests(BaseTestCase):
             SafeMetadataFetcher, SafeMetadataFetcher.fetch.__name__, return_value=(_claude_ai_document(), 3600)
         ):
             authorize = self.client.get(f"/o/authorize/?{query}")
-            redirect_to = decide_authorization(self.user, query, self.publisher.id, [MCP_SCOPE_READ], allow=True)
+            redirect_to = decide_authorization(
+                self.user,
+                query,
+                self.publisher.id,
+                [MCP_SCOPE_READ],
+                allow=True,
+                http_request=RequestFactory().get("/"),
+            )
 
         # Assert
         self.assertEqual(302, authorize.status_code, authorize.content)

@@ -38,6 +38,16 @@ from apps.publishers.models import Publisher
 from apps.publishers.services.membership import enforce_publisher_membership
 from apps.users.models import User
 
+# Portal request META that decides the host and scheme of a URL DOT builds (plus SECURE_PROXY_SSL_HEADER).
+_HOST_META_KEYS = (
+    "HTTP_HOST",
+    "SERVER_NAME",
+    "SERVER_PORT",
+    "wsgi.url_scheme",
+    "HTTP_X_FORWARDED_HOST",
+    "HTTP_X_FORWARDED_PORT",
+)
+
 # OAuth error codes passed through as the portal error_name; anything else is reported as invalid_request.
 _OAUTH_ERROR_MESSAGES = {
     "invalid_request": _("The app sent an invalid sign-in request. Go back to the app and try again."),
@@ -84,10 +94,13 @@ def accessible_publishers(user: User) -> QuerySet[Publisher]:
     return Publisher.objects.filter(portal_publisher_q(user, None, "id")).order_by("name")
 
 
-def describe_authorization(user: User, query: str) -> AuthorizationSummary:
+def describe_authorization(user: User, query: str, http_request: HttpRequest | None = None) -> AuthorizationSummary:
     """Validate an MCP authorization request and say what the consent page should show. Writes nothing
-    except DOT's own CIMD client row on first sight."""
-    validated = _validate(user, query)
+    except DOT's own CIMD client row on first sight.
+
+    ``http_request`` is the portal request; only its host is used, for the issuer when it is not pinned.
+    """
+    validated = _validate(user, query, http_request)
     application = validated.application
     preregistered = application.registration_source != Application.RegistrationSource.CIMD
     return AuthorizationSummary(
@@ -100,13 +113,21 @@ def describe_authorization(user: User, query: str) -> AuthorizationSummary:
     )
 
 
-def decide_authorization(user: User, query: str, publisher_id: int, scopes: list[str], allow: bool) -> str:
+def decide_authorization(
+    user: User,
+    query: str,
+    publisher_id: int,
+    scopes: list[str],
+    allow: bool,
+    http_request: HttpRequest | None = None,
+) -> str:
     """Record the user's decision and return the URL to send the browser to (the client's callback).
 
     On allow, the user's active connection to this client (and its tokens and unused codes) is replaced by
     a new one for the chosen publisher and scopes, and DOT mints a code bound to ``MCP_RESOURCE_URI``.
+    ``http_request`` is as in :func:`describe_authorization`.
     """
-    validated = _validate(user, query)
+    validated = _validate(user, query, http_request)
     oauthlib = _ConsentOAuthLib()
     # Reusing the client DOT already loaded saves a query and a second CIMD freshness check.
     credentials = {**validated.credentials, "client": validated.application}
@@ -115,7 +136,7 @@ def decide_authorization(user: User, query: str, publisher_id: int, scopes: list
         try:
             oauthlib.create_authorization_response(validated.oauth_request, "", credentials, allow=False)
         except OAuthToolkitError as error:
-            return _error_redirect(validated.credentials["redirect_uri"], error.oauthlib_error)
+            return _error_redirect(validated.oauth_request, validated.credentials["redirect_uri"], error.oauthlib_error)
         raise AssertionError("DOT granted a denied authorization")  # pragma: no cover
 
     granted = _granted_scopes(validated.scopes, scopes)
@@ -142,7 +163,9 @@ def decide_authorization(user: User, query: str, publisher_id: int, scopes: list
             except FatalClientError as error:
                 raise _invalid_client() from error
             except OAuthToolkitError as error:
-                raise _redirectable_error(validated.credentials["redirect_uri"], error.oauthlib_error) from error
+                raise _redirectable_error(
+                    validated.oauth_request, validated.credentials["redirect_uri"], error.oauthlib_error
+                ) from error
     except IntegrityError as error:
         # Another approval for the same user and client committed first.
         raise ItqanError(
@@ -170,11 +193,11 @@ def connection_client_host(application: Application) -> str | None:
 # --- validation ---
 
 
-def _validate(user: User, query: str) -> _ValidatedRequest:
+def _validate(user: User, query: str, http_request: HttpRequest | None) -> _ValidatedRequest:
     params = QueryDict(query, mutable=True)
     if not params.get("scope"):
         params["scope"] = MCP_SCOPE_READ
-    oauth_request = _oauth_request(user, params.urlencode())
+    oauth_request = _oauth_request(user, params.urlencode(), http_request)
     try:
         requested, credentials = _ConsentOAuthLib().validate_authorization_request(oauth_request)
     except FatalClientError as error:
@@ -182,7 +205,7 @@ def _validate(user: User, query: str) -> _ValidatedRequest:
         # client never registered: never redirect anywhere.
         raise _invalid_client() from error
     except OAuthToolkitError as error:
-        raise _redirectable_error(error.oauthlib_error.redirect_uri, error.oauthlib_error) from error
+        raise _redirectable_error(oauth_request, error.oauthlib_error.redirect_uri, error.oauthlib_error) from error
 
     oauthlib_request = credentials.pop("request", None)
     application = getattr(oauthlib_request, "client", None) or Application.objects.get(
@@ -193,14 +216,16 @@ def _validate(user: User, query: str) -> _ValidatedRequest:
     scopes = list(dict.fromkeys(requested))
 
     if credentials.get("response_type") != "code":
-        raise _redirectable_error(redirect_uri, oauth_errors.UnsupportedResponseTypeError(state=state))
+        raise _redirectable_error(oauth_request, redirect_uri, oauth_errors.UnsupportedResponseTypeError(state=state))
     if not all(scope.startswith(MCP_SCOPE_PREFIX) for scope in scopes):
         raise _redirectable_error(
+            oauth_request,
             redirect_uri,
             oauth_errors.InvalidScopeError(description="Only mcp: scopes can be requested here.", state=state),
         )
     if params.getlist("resource") != [settings.MCP_RESOURCE_URI]:
         raise _redirectable_error(
+            oauth_request,
             redirect_uri,
             oauth_errors.CustomOAuth2Error(
                 error="invalid_target",
@@ -211,16 +236,20 @@ def _validate(user: User, query: str) -> _ValidatedRequest:
     return _ValidatedRequest(oauth_request, scopes, credentials, application)
 
 
-def _oauth_request(user: User, query: str) -> HttpRequest:
+def _oauth_request(user: User, query: str, http_request: HttpRequest | None) -> HttpRequest:
     """The authorize request as DOT's own view would see it: a GET on ``/o/authorize/`` by ``user``.
 
-    No headers are copied from the portal request, so nothing here depends on the host it came through
-    (the ``iss`` comes from the fixed ``OIDC_ISS_ENDPOINT``).
+    Only the portal request's host and scheme are copied (never its credentials or body). DOT uses them for
+    the issuer when ``OIDC_ISS_ENDPOINT`` is not pinned, exactly as on its own authorize view.
     """
+    meta: dict[str, Any] = {"REQUEST_METHOD": "GET", "QUERY_STRING": query}
+    if http_request is not None:
+        host_keys = {*_HOST_META_KEYS, *(settings.SECURE_PROXY_SSL_HEADER or ())[:1]}
+        meta.update({key: http_request.META[key] for key in host_keys if key in http_request.META})
     request = HttpRequest()
     request.method = "GET"
     request.path = request.path_info = reverse("oauth2_provider:authorize")
-    request.META = {"REQUEST_METHOD": "GET", "QUERY_STRING": query}
+    request.META = meta
     request.GET = QueryDict(query)
     request.user = user
     return request
@@ -246,18 +275,18 @@ def _invalid_client() -> ItqanError:
     )
 
 
-def _redirectable_error(redirect_uri: str | None, error: OAuth2Error) -> ItqanError:
+def _redirectable_error(oauth_request: HttpRequest, redirect_uri: str | None, error: OAuth2Error) -> ItqanError:
     """An OAuth error the client is told about. ``redirect_to`` sends the user back to the client with it."""
     code = error.error if error.error in _OAUTH_ERROR_MESSAGES else "invalid_request"
     extra = {"description": error.description or None}
     if redirect_uri:
-        extra["redirect_to"] = _error_redirect(redirect_uri, error)
+        extra["redirect_to"] = _error_redirect(oauth_request, redirect_uri, error)
     return ItqanError(code, _OAUTH_ERROR_MESSAGES[code], status_code=400, extra=extra)
 
 
-def _error_redirect(redirect_uri: str, error: OAuth2Error) -> str:
+def _error_redirect(oauth_request: HttpRequest, redirect_uri: str, error: OAuth2Error) -> str:
     params = list(error.twotuples)
-    # RFC 9207: error responses carry `iss` too. It is the fixed OIDC_ISS_ENDPOINT, so no request is needed.
-    if oauth2_settings.COMPLIANT_BCP_RFC9700_AUTHZ_RESPONSE_ISS and oauth2_settings.OIDC_ISS_ENDPOINT:
-        params.append(("iss", oauth2_settings.OIDC_ISS_ENDPOINT))
+    # RFC 9207: error responses carry the same `iss` DOT puts on a successful one.
+    if oauth2_settings.COMPLIANT_BCP_RFC9700_AUTHZ_RESPONSE_ISS:
+        params.append(("iss", oauth2_settings.oauth2_authorization_server_issuer(oauth_request)))
     return add_params_to_uri(redirect_uri, params)
