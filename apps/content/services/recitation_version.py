@@ -100,6 +100,19 @@ def version_status(version: AssetVersion, quality: RecitationQuality, counts: tu
     return "approved" if approved >= total else "awaiting_review"
 
 
+def refuse_generated_quality_versions(quality_id: int | None, generated_from_id: int | None) -> None:
+    """Generated (lower-bitrate) qualities are versioned and published with their source quality (B43)."""
+    if generated_from_id:
+        raise ItqanError(
+            error_name="generated_quality_read_only",
+            message=_(
+                "A generated quality is versioned and published together with its source quality. "
+                "Use the source quality's versions."
+            ),
+            status_code=400,
+        )
+
+
 class RecitationVersionService:
     def __init__(self, repo: RecitationVersionRepository | None = None) -> None:
         self.repo = repo or RecitationVersionRepository()
@@ -111,6 +124,16 @@ class RecitationVersionService:
         latest = self.repo.latest_version(quality.id)
         entries = self.repo.entries(latest.id) if latest else []
         return _diff(self.repo.quality_tracks(quality.id, published=False), entries)
+
+    def copies_changed(self, quality: RecitationQuality, *, lock: bool = False) -> bool:
+        """Whether a generated quality's draft differs from its newest version (B43), which the
+        quality's next version would publish."""
+        for generated in self.repo.generated_qualities(quality.id, lock=lock):
+            latest = self.repo.latest_version(generated.id)
+            draft = self.repo.quality_tracks(generated.id, published=False, lock=lock)
+            if _diff(draft, self.repo.entries(latest.id) if latest else []):
+                return True
+        return False
 
     def changes(self, version: AssetVersion) -> list[SurahChange]:
         """What ``version`` changed against the version before it, with each surah's review."""
@@ -193,9 +216,23 @@ class RecitationVersionService:
         summary_en: str = "",
         summary_ar: str = "",
     ) -> AssetVersion:
-        """Freeze the quality's draft into its next version number, to be reviewed and published."""
+        """Freeze the quality's draft into its next version number, to be reviewed and published.
+
+        The quality's generated (lower-bitrate) qualities get a version of the same name from
+        their own drafts, published with it; it can't be created while copies are being made.
+        """
         with transaction.atomic():
             quality = self.repo.lock_quality(quality.id)
+            refuse_generated_quality_versions(quality.id, quality.generated_from_id)
+            if self.repo.copies_in_progress(quality.id):
+                raise ItqanError(
+                    error_name="generation_in_progress",
+                    message=_(
+                        "Lower-quality copies of this quality are still being made. Create the version once "
+                        "they are done, so they are published with it."
+                    ),
+                    status_code=400,
+                )
             version = self._create_locked(
                 quality,
                 user=user,
@@ -225,7 +262,8 @@ class RecitationVersionService:
         draft = self.repo.quality_tracks(quality.id, published=False, lock=True)
         latest = self.repo.latest_version(quality.id)
         changes = _diff(draft, self.repo.entries(latest.id) if latest else [])
-        if not changes:
+        # New or remade lower-quality copies alone are worth a version: it is how they get published.
+        if not changes and not (not quality.generated_from_id and self.copies_changed(quality, lock=True)):
             raise ItqanError(
                 error_name="no_changes",
                 message=_("Nothing changed since the latest version of this quality."),
@@ -244,6 +282,13 @@ class RecitationVersionService:
             created_by=user if getattr(user, "is_authenticated", False) else None,
             state=VersionStateChoice.PUBLISHED,
         )
+        self._freeze(version, draft)
+        self.repo.create_changes(version, [(c.surah_number, c.change) for c in changes])
+        if not quality.generated_from_id:
+            self._mirror_version_locked(quality, version)
+        return version
+
+    def _freeze(self, version: AssetVersion, draft: list[TrackState]) -> None:
         snapshot_ids = self._ensure_snapshots(draft)
         self.repo.create_entries(
             [
@@ -259,8 +304,29 @@ class RecitationVersionService:
                 for track in draft
             ]
         )
-        self.repo.create_changes(version, [(c.surah_number, c.change) for c in changes])
-        return version
+
+    def _mirror_version_locked(self, source: RecitationQuality, version: AssetVersion) -> None:
+        """Freeze each generated quality's draft into a version named like the source's new one.
+
+        It records no surah changes, so there is nothing to review: the copies follow the
+        source's review. Publishing the source version publishes these (B43).
+        """
+        for generated in self.repo.generated_qualities(source.id):
+            draft = self.repo.quality_tracks(generated.id, published=False, lock=True)
+            if not draft and self.repo.latest_version(generated.id) is None:
+                continue
+            mirrored = self.repo.create_version(
+                asset=source.asset,
+                recitation_quality=generated,
+                name=version.name,
+                label_en=version.label_en,
+                label_ar=version.label_ar,
+                summary_en=version.summary_en,
+                summary_ar=version.summary_ar,
+                created_by=version.created_by,
+                state=VersionStateChoice.PUBLISHED,
+            )
+            self._freeze(mirrored, draft)
 
     def _ensure_snapshots(self, tracks: list[TrackState]) -> dict[str, int]:
         """Snapshot ids by timing fingerprint, creating the snapshots that don't exist yet
@@ -290,12 +356,14 @@ class RecitationVersionService:
 
     def approve(self, version: AssetVersion, *, user, change_ids: list[int] | None = None) -> int:
         """Approve the version's surah changes (all of them when ``change_ids`` is None)."""
+        self._refuse_generated_version(version)
         self._refuse_if_published(version)
         approved = self.repo.approve_changes(version.id, change_ids, user)
         logger.info(f"Recitation version changes approved [version_id={version.id}, approved={approved}]")
         return approved
 
     def review(self, version: AssetVersion, change_id: int, *, state: str, comment: str, user) -> SurahChange:
+        self._refuse_generated_version(version)
         self._refuse_if_published(version)
         change = self.repo.change(version.id, change_id)
         if change is None:
@@ -309,6 +377,15 @@ class RecitationVersionService:
             )
         self.repo.set_review(change, state=state, comment=comment, user=user)
         return next(c for c in self.changes(version) if c.change_id == change.id)
+
+    @staticmethod
+    def _refuse_generated_version(version: AssetVersion) -> None:
+        generated_from_id = (
+            RecitationQuality.objects.filter(pk=version.recitation_quality_id)
+            .values_list("generated_from_id", flat=True)
+            .first()
+        )
+        refuse_generated_quality_versions(version.recitation_quality_id, generated_from_id)
 
     @staticmethod
     def _refuse_if_published(version: AssetVersion) -> None:
@@ -326,13 +403,13 @@ class RecitationVersionService:
 
         Surahs whose audio and timings are unchanged keep their published rows (and sliced
         ayah MP3s); changed ones get new rows from the version's snapshots; surahs the
-        version doesn't have stop being served.
+        version doesn't have stop being served. The quality's generated qualities publish
+        their version of the same name with it (B43).
         """
-        from apps.content.repositories.recitation_track import RecitationTrackRepository
-
         reason = (reason or "").strip()
         with transaction.atomic():
             quality = self.repo.lock_quality(version.recitation_quality_id)
+            refuse_generated_quality_versions(quality.id, quality.generated_from_id)
             version = self.repo.version_for_update(version.id)
             if version.removed_at is not None:
                 raise ItqanError(
@@ -360,35 +437,60 @@ class RecitationVersionService:
                     ),
                     status_code=400,
                 )
-
-            entries = self.repo.entries_with_timings(version.id)
-            published = {t.surah_number: t for t in self.repo.quality_tracks(quality.id, published=True, lock=True)}
-            wanted = {e.surah_number: e for e in entries}
-            stale = []
-            to_create = []
-            for surah, entry in wanted.items():
-                row = published.get(surah)
-                if row and row.audio_name == entry.audio_name and row.timings_fingerprint == _entry_fingerprint(entry):
-                    continue
-                if row:
-                    stale.append(row.id)
-                to_create.append(entry)
-            stale += [row.id for surah, row in published.items() if surah not in wanted]
-            track_repo = RecitationTrackRepository()
-            # Replaced rows' ayah slices stay downloadable for a while: apps may hold their URLs.
-            cleanup = (
-                track_repo.delete_recitation_tracks(self.repo.tracks_by_ids(stale), defer_slices=True) if stale else []
-            )
-            new_track_ids = self.repo.create_published_tracks(quality, to_create)
-            self.repo.set_published_version(quality, version, reason=reason)
-
-            self._after_publish_commit(quality, version, new_track_ids, cleanup, first=previous is None)
+            rebuilt, stale = self._publish_locked(quality, version, reason=reason, notify=previous is not None)
+            self._publish_copies_locked(quality, version, reason=reason)
         logger.info(
             f"Recitation version published [quality_id={quality.id}, version_id={version.id}, "
-            f"previous_version_id={previous.id if previous else None}, rebuilt={len(to_create)}, "
-            f"stale_rows={len(stale)}]"
+            f"previous_version_id={previous.id if previous else None}, rebuilt={rebuilt}, "
+            f"stale_rows={stale}]"
         )
         return version
+
+    def _publish_locked(
+        self, quality: RecitationQuality, version: AssetVersion, *, reason: str, notify: bool
+    ) -> tuple[int, int]:
+        """Rebuild the (locked) quality's published rows from ``version`` and make it the served one."""
+        from apps.content.repositories.recitation_track import RecitationTrackRepository
+
+        entries = self.repo.entries_with_timings(version.id)
+        published = {t.surah_number: t for t in self.repo.quality_tracks(quality.id, published=True, lock=True)}
+        wanted = {e.surah_number: e for e in entries}
+        stale = []
+        to_create = []
+        for surah, entry in wanted.items():
+            row = published.get(surah)
+            if row and row.audio_name == entry.audio_name and row.timings_fingerprint == _entry_fingerprint(entry):
+                continue
+            if row:
+                stale.append(row.id)
+            to_create.append(entry)
+        stale += [row.id for surah, row in published.items() if surah not in wanted]
+        track_repo = RecitationTrackRepository()
+        # Replaced rows' ayah slices stay downloadable for a while: apps may hold their URLs.
+        cleanup = (
+            track_repo.delete_recitation_tracks(self.repo.tracks_by_ids(stale), defer_slices=True) if stale else []
+        )
+        new_track_ids = self.repo.create_published_tracks(quality, to_create)
+        self.repo.set_published_version(quality, version, reason=reason)
+
+        self._after_publish_commit(quality, version, new_track_ids, cleanup, first=not notify)
+        return len(to_create), len(stale)
+
+    def _publish_copies_locked(self, source: RecitationQuality, version: AssetVersion, *, reason: str) -> None:
+        """Serve each generated quality's version named like ``version``. A generated quality
+        made after that version has none: it stops being served rather than serve other audio."""
+        for generated in self.repo.generated_qualities(source.id):
+            mirrored = self.repo.version_named(generated.id, version.name)
+            if mirrored is not None:
+                if generated.published_version_id != mirrored.id:
+                    # Subscribers already hear about the source's new version.
+                    self._publish_locked(generated, mirrored, reason=reason, notify=False)
+            elif generated.published_version_id is not None:
+                with override("en"):
+                    why = str(
+                        _("Version {name} of the source quality has no copy at this bitrate.").format(name=version.name)
+                    )
+                self._unpublish_locked(generated, reason=why)
 
     @staticmethod
     def _after_publish_commit(
@@ -423,10 +525,9 @@ class RecitationVersionService:
 
         The published rows go (files reference-checked, replaced ayah MP3s kept for a while);
         the draft and every version stay, and the version that was served records ``reason``.
-        No email: subscribers hear about new versions, not withdrawals.
+        No email: subscribers hear about new versions, not withdrawals. Its generated
+        qualities are unpublished with it (B43).
         """
-        from apps.content.repositories.recitation_track import RecitationTrackRepository
-
         reason = (reason or "").strip()
         if not reason:
             raise ItqanError(
@@ -436,6 +537,7 @@ class RecitationVersionService:
             )
         with transaction.atomic():
             quality = self.repo.lock_quality(quality.id)
+            refuse_generated_quality_versions(quality.id, quality.generated_from_id)
             previous = quality.published_version
             if previous is None:
                 raise ItqanError(
@@ -443,16 +545,24 @@ class RecitationVersionService:
                     message=_("This quality has no published version."),
                     status_code=400,
                 )
-            published = self.repo.quality_tracks(quality.id, published=True, lock=True)
-            cleanup = RecitationTrackRepository().delete_recitation_tracks(
-                self.repo.tracks_by_ids([t.id for t in published]), defer_slices=True
-            )
-            self.repo.unpublish(quality, previous, reason=reason)
-            self._after_unpublish_commit(quality, cleanup)
+            self._unpublish_locked(quality, reason=reason)
+            for generated in self.repo.generated_qualities(quality.id):
+                if generated.published_version_id is not None:
+                    self._unpublish_locked(generated, reason=reason)
         logger.info(
             f"Recitation quality unpublished [quality_id={quality.id}, version_id={previous.id}, "
             f"user_id={getattr(user, 'pk', None)}]"
         )
+
+    def _unpublish_locked(self, quality: RecitationQuality, *, reason: str) -> None:
+        from apps.content.repositories.recitation_track import RecitationTrackRepository
+
+        published = self.repo.quality_tracks(quality.id, published=True, lock=True)
+        cleanup = RecitationTrackRepository().delete_recitation_tracks(
+            self.repo.tracks_by_ids([t.id for t in published]), defer_slices=True
+        )
+        self.repo.unpublish(quality, quality.published_version, reason=reason)
+        self._after_unpublish_commit(quality, cleanup)
 
     @staticmethod
     def _after_unpublish_commit(quality: RecitationQuality, cleanup: list[str]) -> None:
@@ -474,6 +584,7 @@ class RecitationVersionService:
     # ---- edit / delete --------------------------------------------------------------------
 
     def update(self, version: AssetVersion, **fields: str | None) -> AssetVersion:
+        self._refuse_generated_version(version)
         allowed = {"label_en", "label_ar", "summary_en", "summary_ar"}
         changed = [key for key, value in fields.items() if key in allowed and value is not None]
         for key in changed:
@@ -487,7 +598,8 @@ class RecitationVersionService:
         from apps.content.tasks import delete_recitation_track_files_task
 
         with transaction.atomic():
-            self.repo.lock_quality(version.recitation_quality_id)
+            quality = self.repo.lock_quality(version.recitation_quality_id)
+            refuse_generated_quality_versions(quality.id, quality.generated_from_id)
             version = self.repo.version_for_update(version.id)
             if version.first_published_at is not None:
                 raise ItqanError(
@@ -502,11 +614,19 @@ class RecitationVersionService:
                     message=_("Only the newest version of a quality can be deleted."),
                     status_code=400,
                 )
-            entries = self.repo.entries(version.id)
+            # The generated qualities' versions of the same name go with it (B43); never published either.
+            doomed = [version] + [
+                mirrored
+                for generated in self.repo.generated_qualities(quality.id)
+                if (mirrored := self.repo.version_named(generated.id, version.name)) is not None
+                and mirrored.first_published_at is None
+            ]
+            entries = [e for v in doomed for e in self.repo.entries(v.id)]
             names = sorted({e.audio_name for e in entries})
             snapshot_ids = {e.timings_id for e in entries if e.timings_id}
             version_id = version.pk
-            version.delete()
+            for doomed_version in doomed:
+                doomed_version.delete()
             self.repo.delete_unused_snapshots(snapshot_ids)
             # Files only this version still named (a draft upload since replaced) can go now.
             transaction.on_commit(lambda: delete_recitation_track_files_task.delay(names), robust=True)
@@ -523,6 +643,7 @@ class RecitationVersionService:
 
         with transaction.atomic():
             quality = self.repo.lock_quality(version.recitation_quality_id)
+            refuse_generated_quality_versions(quality.id, quality.generated_from_id)
             # Resolved before the lock: a concurrent delete may have removed it since.
             if not AssetVersion.objects.filter(pk=version.pk, recitation_quality_id=quality.id).exists():
                 raise ItqanError(
@@ -536,6 +657,7 @@ class RecitationVersionService:
             wanted = {e.surah_number for e in entries}
             cleanup: list[str] = []
             peaks: list[int] = []
+            timings_only: list[int] = []
 
             for entry in entries:
                 track = draft.get(entry.surah_number)
@@ -572,8 +694,14 @@ class RecitationVersionService:
                         track_id, entry.timings.data if entry.timings_id else None
                     )
                     cleanup.extend(removed_files)
+                    if track_id not in peaks:
+                        timings_only.append(track_id)
 
             gone = [t.id for s, t in draft.items() if s not in wanted]
+            # Copies of audio the restore replaced or removed no longer match their source (B43).
+            cleanup.extend(
+                self._refresh_copies_after_restore(quality, regenerate=peaks, removed=gone, retime=timings_only)
+            )
             if gone:
                 cleanup.extend(RecitationTrackRepository().delete_recitation_tracks(self.repo.tracks_by_ids(gone)))
             if cleanup:
@@ -584,6 +712,40 @@ class RecitationVersionService:
             f"Recitation version restored into the draft [version_id={version.id}, audio={len(peaks)}, "
             f"deleted={len(gone)}]"
         )
+
+    def _refresh_copies_after_restore(
+        self, quality: RecitationQuality, *, regenerate: list[int], removed: list[int], retime: list[int]
+    ) -> list[str]:
+        """Bring the generated qualities' drafts in line with a restored source draft.
+
+        Copies of replaced or removed source audio are deleted (their file names are returned for
+        the reference-checked cleanup); sources with new audio get their copies made again at
+        the generated qualities' bitrates; copies of sources whose timings alone changed get the
+        restored timings. Returns the file names to clean up.
+        """
+        from apps.content.repositories.recitation_generated_track import RecitationGeneratedTrackRepository
+        from apps.content.repositories.recitation_track import RecitationTrackRepository
+        from apps.content.services.admin.recitation_quality_generation_service import (
+            dispatch_generation,
+            schedule_generated_timings_sync,
+        )
+
+        bitrates = sorted(
+            {g.generated_bitrate_kbps for g in self.repo.generated_qualities(quality.id) if g.generated_bitrate_kbps},
+            reverse=True,
+        )
+        if not bitrates:
+            return []
+        track_repo = RecitationTrackRepository()
+        stale = track_repo.get_generated_tracks_of([*regenerate, *removed], exclude_ids=[])
+        cleanup = track_repo.delete_recitation_tracks(stale) if stale else []
+        if regenerate:
+            RecitationGeneratedTrackRepository().request_generation(regenerate, bitrates)
+            for track_id in regenerate:
+                transaction.on_commit(lambda t=track_id: dispatch_generation(t), robust=True)
+        if retime:
+            schedule_generated_timings_sync(track_ids=retime)
+        return cleanup
 
     def _save_draft_before_restore(self, quality: RecitationQuality, version: AssetVersion, user) -> None:
         """Draft changes not in any version would be lost by a restore: save them as a version first."""

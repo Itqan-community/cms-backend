@@ -237,6 +237,28 @@ class RecitationVersionRepository:
             .first()
         )
 
+    def version_named(self, quality_id: int, name: str) -> AssetVersion | None:
+        """The quality's version called ``name`` (published or not), unless an admin removed it."""
+        return self.versions(quality_id).filter(name=name, removed_at__isnull=True).first()
+
+    def generated_qualities(self, quality_id: int, *, lock: bool = True) -> list[RecitationQuality]:
+        """The qualities generated from ``quality_id`` (B43) in id order; ``lock`` row-locks them
+        (call inside a transaction, after locking the source quality)."""
+        qs = RecitationQuality.objects.select_related("asset").filter(generated_from_id=quality_id).order_by("id")
+        if lock:
+            qs = qs.select_for_update(of=("self",))
+        return list(qs)
+
+    def copies_in_progress(self, quality_id: int) -> bool:
+        """Whether lower-quality copies of the quality's draft tracks are still pending or being made."""
+        from apps.content.repositories.generation_state import generation_in_progress_q
+
+        return (
+            RecitationSurahTrack.objects.filter(quality_id=quality_id, is_published=False)
+            .filter(generation_in_progress_q())
+            .exists()
+        )
+
     def public_versions(self, quality_id: int) -> QuerySet[AssetVersion]:
         return (
             self.versions(quality_id)
