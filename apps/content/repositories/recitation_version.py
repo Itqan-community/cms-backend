@@ -62,25 +62,23 @@ class TrackState:
     timings_fingerprint: str | None
 
 
-# Per level: the table, the digest of one row (nullable columns coalesced so a NULL never
-# shifts the other fields), and the order the rows are digested in. md5 is only a change
+# Per level: the table, one row as a JSON array (field and row boundaries survive any text,
+# and NULL stays distinct from ""), and the order the rows are digested in. md5 is only a change
 # detector here; the per-track result is combined into a sha256 in Python.
 _LEVEL_SQL = {
     "ayahs": (
         RecitationAyahTiming,
-        "concat_ws('|', ayah_key, start_ms, end_ms, coalesce(confidence::text, ''))",
+        "json_build_array(ayah_key, start_ms, end_ms, confidence)::text",
         'ayah_key COLLATE "C"',
     ),
     "words": (
         RecitationWordTiming,
-        "concat_ws('|', ayah_key, \"order\", coalesce(position::text, ''), text, start_ms, end_ms, "
-        "coalesce(confidence::text, ''), repetition_type)",
+        'json_build_array(ayah_key, "order", position, text, start_ms, end_ms, confidence, repetition_type)::text',
         'ayah_key COLLATE "C", "order"',
     ),
     "sentences": (
         RecitationSentenceTiming,
-        "concat_ws('|', index, start_ayah, end_ayah, text, start_ms, end_ms, "
-        "coalesce(confidence::text, ''), repetition_type)",
+        "json_build_array(index, start_ayah, end_ayah, text, start_ms, end_ms, confidence, repetition_type)::text",
         "index",
     ),
 }
@@ -126,7 +124,7 @@ class RecitationVersionRepository:
         with connection.cursor() as cursor:
             for level, (model, row_sql, order_sql) in _LEVEL_SQL.items():
                 cursor.execute(
-                    f"SELECT track_id, md5(string_agg({row_sql}, E'\\n' ORDER BY {order_sql})) "  # noqa: S608  # nosec B608 - constant SQL fragments
+                    f"SELECT track_id, md5('[' || string_agg({row_sql}, ',' ORDER BY {order_sql}) || ']') "  # noqa: S608  # nosec B608 - constant SQL fragments
                     f"FROM {model._meta.db_table} WHERE track_id = ANY(%s) GROUP BY track_id",
                     [track_ids],
                 )
