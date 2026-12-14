@@ -17,6 +17,7 @@ from apps.content.models import (
     Reciter,
     StatusChoice,
 )
+from apps.content.tests.served_tracks import ServeNewRecitationsMixin
 from apps.core.ninja_utils.throttle import PublicIssueReportAppRateThrottle, PublicIssueReportEndUserRateThrottle
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
@@ -33,7 +34,7 @@ def _route_throttle(throttle_class: type):
     return next(t for t in operation.throttle_objects if isinstance(t, throttle_class))
 
 
-class PublicIssueReportApiTests(BaseTestCase):
+class PublicIssueReportApiTests(ServeNewRecitationsMixin, BaseTestCase):
     def setUp(self):
         super().setUp()
         cache.clear()

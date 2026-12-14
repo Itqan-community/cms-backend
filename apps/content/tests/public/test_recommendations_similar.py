@@ -6,6 +6,7 @@ import redis as redis_lib
 
 from apps.content.models import Asset, CategoryChoice, StatusChoice
 from apps.content.services.recommendations import compute_similar_recommendations
+from apps.content.tests.served_tracks import ServeNewRecitationsMixin
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
 from apps.users.models import User
@@ -28,7 +29,7 @@ def _test_redis_client() -> redis_lib.Redis:
     return redis_lib.Redis(host=parsed.hostname, port=parsed.port, db=15, decode_responses=True)
 
 
-class SimilarRecommendationsEndpointTest(BaseTestCase):
+class SimilarRecommendationsEndpointTest(ServeNewRecitationsMixin, BaseTestCase):
     def setUp(self):
         super().setUp()
         self.redis_client = _test_redis_client()

@@ -3,12 +3,13 @@ from model_bakery import baker
 import pytest
 
 from apps.content.models import Asset, CategoryChoice, Qiraah, Riwayah, StatusChoice
+from apps.content.tests.served_tracks import ServeNewRecitationsMixin
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
 from apps.users.models import User
 
 
-class RecitationsListTest(BaseTestCase):
+class RecitationsListTest(ServeNewRecitationsMixin, BaseTestCase):
     def setUp(self) -> None:
         super().setUp()
         self.user = baker.make(User, email="test@example.com", is_active=True)

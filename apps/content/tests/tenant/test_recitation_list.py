@@ -11,12 +11,13 @@ from apps.content.models import (
     Riwayah,
     StatusChoice,
 )
+from apps.content.tests.served_tracks import ServeNewRecitationsMixin
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
 from apps.users.models import User
 
 
-class RecitationsListTest(BaseTestCase):
+class RecitationsListTest(ServeNewRecitationsMixin, BaseTestCase):
     def setUp(self):
         super().setUp()
         self.publisher1 = baker.make(Publisher, name="Publisher One")

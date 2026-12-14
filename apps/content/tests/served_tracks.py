@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from django.db.models.signals import post_save
 from django.utils import timezone
 from model_bakery import baker
 
@@ -42,3 +43,21 @@ def baker_served_track(**fields: Any) -> RecitationSurahTrack:
     track = baker.make(RecitationSurahTrack, is_published=True, **fields)
     serve_quality(track.quality)
     return track
+
+
+class ServeNewRecitationsMixin:
+    """For tests of consumer lists that aren't about publishing: every recitation quality the
+    test creates gets a published version, so its recitation is listed (B40-248 hides
+    recitations with nothing published)."""
+
+    def setUp(self):
+        super().setUp()
+        post_save.connect(_serve_created_quality, sender=RecitationQuality, dispatch_uid="serve-new-recitations")
+        self.addCleanup(post_save.disconnect, sender=RecitationQuality, dispatch_uid="serve-new-recitations")
+        for quality in RecitationQuality.objects.filter(published_version__isnull=True):
+            serve_quality(quality)
+
+
+def _serve_created_quality(sender, instance: RecitationQuality, created: bool, raw: bool = False, **kwargs) -> None:
+    if created and not raw:
+        serve_quality(instance)
