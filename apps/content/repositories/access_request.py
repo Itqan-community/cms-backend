@@ -33,6 +33,10 @@ class AssetAccessRequestRepository:
             qs = qs.select_for_update(of=("self",))
         return qs.filter(id=request_id).first()
 
+    def belongs_to_publisher(self, request_id: int, publisher_id: int) -> bool:
+        """Whether the request exists and is for an asset of ``publisher_id`` (one indexed lookup)."""
+        return AssetAccessRequest.objects.filter(id=request_id, asset__publisher_id=publisher_id).exists()
+
     def get_asset_for_update(self, asset_id: int) -> Asset:
         # A stable parent row serializes submissions even before a request exists.
         # NO KEY UPDATE permits FK inserts by a reviewer holding a request lock,

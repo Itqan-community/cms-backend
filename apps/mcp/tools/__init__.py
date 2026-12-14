@@ -15,6 +15,7 @@ from pydantic import ValidationError
 from apps.mcp.tools.base import Tool, ToolError, ToolResult, args_sha256
 from apps.mcp.tools.read import READ_TOOLS
 from apps.mcp.tools.shaping import validation_error_text
+from apps.mcp.tools.write import WRITE_TOOLS
 
 if TYPE_CHECKING:
     from apps.mcp.auth import McpContext
@@ -24,7 +25,7 @@ __all__ = ["REGISTRY", "Tool", "ToolError", "ToolResult", "args_sha256", "call_t
 logger = logging.getLogger(__name__)
 
 # Every tool by name, in the order tools/list shows them.
-REGISTRY: dict[str, Tool] = {tool.name: tool for tool in READ_TOOLS}
+REGISTRY: dict[str, Tool] = {tool.name: tool for tool in (*READ_TOOLS, *WRITE_TOOLS)}
 
 
 def get_tools(scopes: Iterable[str]) -> list[Tool]:
