@@ -96,3 +96,26 @@ class InitialRecitationVersionsMigrationTests(RecitationVersionTestMixin, BaseTe
             .first()
         )
         self.assertEqual(newest.pk, export.pk)
+
+    def test_remove_initial_versions_where_reversed_should_leave_only_the_published_rows(self):
+        # Arrange
+        from apps.content.models import RecitationVersionTrack
+
+        self.make_track(1)
+        self.make_track(2)
+        migration.create_initial_versions(django_apps, None)
+
+        # Act
+        migration.remove_initial_versions(django_apps, None)
+
+        # Assert
+        self.assertFalse(AssetVersion.objects.filter(recitation_quality__isnull=False).exists())
+        self.assertFalse(RecitationVersionTrack.objects.exists())
+        self.assertFalse(RecitationTimingSnapshot.objects.exists())
+        self.assertEqual(
+            list(RecitationSurahTrack.objects.order_by("surah_number").values_list("surah_number", "is_published")),
+            [(1, True), (2, True)],
+        )
+        self.quality.refresh_from_db()
+        self.assertIsNone(self.quality.published_version_id)
+        self.assertEqual(RecitationAyahTiming.objects.count(), 4)
