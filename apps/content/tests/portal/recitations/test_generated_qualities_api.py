@@ -1,7 +1,9 @@
+from datetime import timedelta
 from unittest.mock import patch
 
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 from model_bakery import baker
 
 from apps.content import tasks
@@ -21,6 +23,7 @@ from apps.content.models import (
     Riwayah,
     StatusChoice,
 )
+from apps.content.repositories.generation_state import GENERATION_STALE_AFTER
 from apps.content.repositories.recitation_generated_track import RecitationGeneratedTrackRepository
 from apps.core.permissions import PermissionChoice
 from apps.core.tests.base import BaseTestCase
@@ -306,6 +309,53 @@ class GeneratedQualitiesAPITest(GeneratedQualitiesFixtures):
         self.assertEqual(202, response.status_code, response.content)
         self.assertEqual({"queued": 0, "skipped_in_progress": 1}, response.json())
         generate.assert_not_called()
+
+    def _interrupt_source_job(self):
+        """The source's job has been "running" since before the stale limit: its worker was stopped."""
+        RecitationSurahTrack.objects.filter(pk=self.source.pk).update(
+            generation_status=RecitationSurahTrack.GenerationStatus.RUNNING,
+            generation_error="",
+            updated_at=timezone.now() - GENERATION_STALE_AFTER - timedelta(minutes=1),
+        )
+
+    def test_generate_qualities_where_running_job_interrupted_should_requeue_it(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPDATE_RECITATION)
+        self._interrupt_source_job()
+
+        # Act
+        with (
+            patch.object(tasks.generate_track_qualities_task, "delay") as generate,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self.client.post(
+                "/portal/recitation-tracks/generate-qualities/", {"track_ids": [self.source.id]}, format="json"
+            )
+
+        # Assert
+        self.assertEqual(202, response.status_code, response.content)
+        self.assertEqual({"queued": 1, "skipped_in_progress": 0}, response.json())
+        generate.assert_called_once_with(self.source.id)
+
+    def test_list_tracks_and_qualities_where_running_job_interrupted_should_report_it_failed(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_READ_RECITATION)
+        self._interrupt_source_job()
+
+        # Act
+        tracks = self.client.get(f"/portal/recitations/{self.asset.slug}/recitation-tracks/")
+        qualities = self.client.get(f"/portal/recitations/{self.asset.slug}/qualities/")
+
+        # Assert
+        self.assertEqual(200, tracks.status_code, tracks.content)
+        row = tracks.json()["results"][0]
+        self.assertEqual("failed", row["generation_status"])
+        self.assertEqual("Making the copies of Al-Fatihah was interrupted. Try again.", row["generation_error"])
+        quality_row = next(q for q in qualities.json() if q["id"] == self.quality.id)
+        self.assertEqual(1, quality_row["failed_generation_tracks_count"])
+        self.assertEqual(0, quality_row["generating_tracks_count"])
 
     def test_list_tracks_where_quality_generated_should_return_generation_fields(self):
         # Arrange
