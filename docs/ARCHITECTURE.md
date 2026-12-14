@@ -1139,7 +1139,10 @@ timings only once a version is **approved and published**. Design:
   - Published rows (`true`) are the tracks of `RecitationQuality.published_version`, with their
     own timing rows and sliced ayah MP3s. Every consumer surface reads only these.
 
-  A quality with no published version serves nothing and is treated like a hidden one.
+  A quality with no published version serves nothing and is treated like a hidden one. A
+  recitation with no visible published quality is left off every consumer list (public,
+  tenant, gallery, catalog, recommendations; `served_recitation_q` inside
+  `consumer_visible_q`) until its first publish.
 - **Versions.** A version is an `AssetVersion` with `recitation_quality` set, numbered per
   quality (`1.0`, `1.1`, `2.0`, …). "Create version" freezes the draft into
   `RecitationVersionTrack` rows (surah, `audio_name`, size, duration, original filename) and
@@ -1160,6 +1163,10 @@ timings only once a version is **approved and published**. Design:
       that matters. Publishing never fails on it.
     - clears the caches
     - emails subscribers on updates (not on the first publish)
+  - **Unpublish** ("Publish content", reason required, no email) withdraws the quality:
+    its published rows are deleted (slices kept 15 days), `published_version` is cleared and
+    the version that was served records the reason as `withdrawal_reason`. Apps get nothing
+    from the quality until a version is published again, which works as a first publish.
 - **Storage.** Draft uploads get a unique key, `{quality}/{surah:03}-{token}.mp3`. No writer
   overwrites a track file, so drafts, published rows and versions share files by name without
   copying. `delete_recitation_track_files_task` deletes a file only when no draft row, published
@@ -1181,7 +1188,7 @@ timings only once a version is **approved and published**. Design:
 - **APIs.**
   - Portal: `recitations/{slug}/qualities/{quality}/versions/`. It covers list, `pending/`,
     create, `{id}/changes/`, `{id}/changes/approve/`, `{id}/changes/{change_id}/`,
-    `{id}/publish/`, edit, delete and `{id}/restore/`. Qualities expose `published_version`, and
+    `{id}/publish/`, `unpublish/`, edit, delete and `{id}/restore/`. Qualities expose `published_version`, and
     recitation list rows `is_published`.
   - Public: `GET /recitations/{id}/?version=` and `GET /recitations/{id}/versions/` (published
     versions only).
