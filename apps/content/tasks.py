@@ -324,13 +324,6 @@ def slice_recitation_track_task(self, track_id: int, ayah_keys: list[str] | None
         raise
 
     invalidate_recitation_tracks_cache(asset_id=result["asset_id"])
-    if result["sliced"]:
-        # The generated copies' timings may have been copied before these slices existed, and a
-        # copy is only re-sliced when its source has slices: slice them now from their own audio.
-        from apps.content.repositories.recitation_generated_track import RecitationGeneratedTrackRepository
-
-        for generated_id in RecitationGeneratedTrackRepository().generated_track_ids_of(track_id):
-            slice_recitation_track_task.delay(generated_id, ayah_keys)
     logger.info(
         f"Task completed [task=slice_recitation_track_task, task_id={self.request.id}, track_id={track_id}, "
         f"sliced={result['sliced']}]"

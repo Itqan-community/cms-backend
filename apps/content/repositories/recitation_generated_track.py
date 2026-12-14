@@ -283,11 +283,6 @@ class RecitationGeneratedTrackRepository:
             qs = qs.select_for_update(of=("self",))
         return list(qs.order_by("id"))
 
-    def generated_track_ids_of(self, source_id: int) -> list[int]:
-        return list(
-            RecitationSurahTrack.objects.filter(generated_from_id=source_id).order_by("id").values_list("id", flat=True)
-        )
-
     def source_ids_with_copies(self, *, track_ids: list[int] | None = None, quality_id: int | None = None) -> list[int]:
         """Source track ids (of these tracks, or of this quality) that have generated copies."""
         q = Q()
