@@ -26,6 +26,7 @@ from apps.content.models import (
 )
 from apps.content.repositories.generation_state import GENERATION_STALE_AFTER
 from apps.content.repositories.recitation_generated_track import RecitationGeneratedTrackRepository
+from apps.content.repositories.recitation_quality import RecitationQualityRepository
 from apps.core.permissions import PermissionChoice
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
@@ -686,6 +687,31 @@ class GeneratedQualityStateAPITest(GeneratedQualitiesFixtures):
         # Assert
         self.assertEqual(200, response.status_code, response.content)
         self.assertEqual("Echo, small", response.json()["name_en"])
+
+    def test_rename_where_copy_hidden_meanwhile_should_not_make_it_visible_again(self):
+        # Arrange: the copy was read while visible, then its source was hidden.
+        loaded = RecitationQuality.objects.get(pk=self.echo_64.pk)
+        RecitationQuality.objects.filter(pk=self.echo_64.pk).update(is_visible=False)
+
+        # Act
+        RecitationQualityRepository().update_quality(loaded, {"name": "Echo, small", "name_en": "Echo, small"})
+
+        # Assert
+        self.echo_64.refresh_from_db()
+        self.assertFalse(self.echo_64.is_visible)
+        self.assertEqual("Echo, small", self.echo_64.name_en)
+
+    def test_patch_source_name_and_visibility_together_should_save_and_propagate_both(self):
+        # Act
+        response = self._patch(self.echo, {"name_en": "Echo, renamed", "is_visible": False})
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.echo.refresh_from_db()
+        self.echo_64.refresh_from_db()
+        self.assertEqual("Echo, renamed", self.echo.name_en)
+        self.assertFalse(self.echo.is_visible)
+        self.assertFalse(self.echo_64.is_visible)
 
     def test_generated_quality_created_from_hidden_source_should_start_hidden(self):
         # Arrange

@@ -74,11 +74,21 @@ class RecitationQualityRepository:
             is_default=is_default,
         )
 
-    def update_quality(self, quality: RecitationQuality, fields: dict[str, str | bool | None]) -> RecitationQuality:
-        """Apply field updates to a quality and save it."""
+    def update_quality(
+        self, quality: RecitationQuality, fields: dict[str, str | bool | None], also_save: tuple[str, ...] = ()
+    ) -> RecitationQuality:
+        """Apply field updates to a quality and save only those fields (plus ``also_save``).
+
+        A full save would also write the other loaded values, such as a visibility a source
+        change has updated since this quality was read.
+        """
         for field, value in fields.items():
             setattr(quality, field, value)
-        quality.save()
+        update_fields = list(dict.fromkeys([*fields, *also_save, "updated_at"]))
+        if "name" in fields:
+            # Assigning ``name`` writes the active language's translation field too.
+            update_fields = list(dict.fromkeys([*update_fields, "name_ar", "name_en"]))
+        quality.save(update_fields=update_fields)
         return quality
 
     def lock_quality(self, quality_id: int) -> None:

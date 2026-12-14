@@ -164,7 +164,9 @@ class RecitationQualityService:
             if name_fields:
                 ordered_fields: dict[str, str | None] = {"name": final_name_ar or final_name_en}
                 ordered_fields.update(name_fields)
-                quality = self.repo.update_quality(quality, fields=ordered_fields)
+                quality = self.repo.update_quality(
+                    quality, fields=ordered_fields, also_save=("is_visible",) if visibility_changed else ()
+                )
             elif visibility_changed:
                 quality.save(update_fields=["is_visible", "updated_at"])
             if visibility_changed:
