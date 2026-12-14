@@ -6,11 +6,17 @@ or before a recitation turned it on.
     python manage.py generate_lower_qualities --asset 166        # one recitation (whether or not its default is on)
     python manage.py generate_lower_qualities --track 526 --bitrates 64,32
     python manage.py generate_lower_qualities --asset 166 --all  # also tracks already done, skipped, failed or interrupted
+    python manage.py generate_lower_qualities --asset 166 --pending  # also tracks left pending with no job
     python manage.py generate_lower_qualities --dry-run
 
 Jobs go to the "transcode" queue, consumed one at a time by the celery-transcode-worker, so
 the command returns at once and uploads are never held up. Bitrates at or above a track's own
 are skipped; existing copies are replaced.
+
+A track stays "pending" without a job if this command stops between marking tracks and
+queuing their jobs (or the broker loses them). Nothing can tell such a track from one still
+waiting in the queue, so --pending re-queues them only when asked: run it when the
+transcode queue is empty, or a waiting job runs twice (harmless, but wasted work).
 """
 
 from __future__ import annotations
@@ -19,6 +25,7 @@ from typing import Any
 
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.db import transaction
+from django.db.models import Q
 
 from apps.content.models import RecitationSurahTrack
 from apps.content.repositories.generation_state import generation_in_progress_q
@@ -41,6 +48,11 @@ class Command(BaseCommand):
         parser.add_argument(
             "--all", action="store_true", help="Include tracks already done, skipped, failed or interrupted."
         )
+        parser.add_argument(
+            "--pending",
+            action="store_true",
+            help="Also re-queue tracks left pending with no job. Use only when the transcode queue is empty.",
+        )
         parser.add_argument("--dry-run", action="store_true", help="Only print how many tracks would be queued.")
 
     def handle(self, *args: Any, **options: Any) -> None:
@@ -60,9 +72,15 @@ class Command(BaseCommand):
             qs = qs.filter(asset_id__in=options["asset_ids"])
         else:
             qs = qs.filter(asset__generate_lower_qualities=True)
-        qs = qs.exclude(generation_in_progress_q())
+        in_progress = generation_in_progress_q()
+        if options["pending"]:
+            in_progress &= ~Q(generation_status=RecitationSurahTrack.GenerationStatus.PENDING)
+        qs = qs.exclude(in_progress)
         if not options["all"]:
-            qs = qs.filter(generation_status=RecitationSurahTrack.GenerationStatus.NONE)
+            statuses = [RecitationSurahTrack.GenerationStatus.NONE]
+            if options["pending"]:
+                statuses.append(RecitationSurahTrack.GenerationStatus.PENDING)
+            qs = qs.filter(generation_status__in=statuses)
 
         if options["dry_run"]:
             self.stdout.write(f"Would queue {qs.count()} track(s).")
