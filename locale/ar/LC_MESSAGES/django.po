@@ -860,6 +860,9 @@ msgstr "لم يتم العثور على القراءة بالمعرّف {id}."
 msgid "Riwayah with id {id} not found."
 msgstr "لم يتم العثور على الرواية بالمعرّف {id}."
 
+msgid "This recitation has been published, so it can't be deleted. Unpublish its qualities or hide it instead."
+msgstr "نُشرت هذه التلاوة من قبل، فلا يمكن حذفها. ألغِ نشر جوداتها أو أخفِها بدلًا من ذلك."
+
 msgid "Cannot delete Recitation because they are referenced through other objects"
 msgstr "لا يمكن حذف التلاوة لأن هناك بيانات أخرى مرتبطة بها"
 

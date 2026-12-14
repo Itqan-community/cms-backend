@@ -295,6 +295,16 @@ class RecitationService:
         Business Logic: Delete a recitation and its resource.
         """
         asset = self._get_recitation_or_404(recitation_slug, publisher_q=publisher_q)
+        # Once apps got any version (the migrated 1.0 included) a recitation stays: apps and
+        # projects may pin it. Unpublishing or hiding it is the way out (B40 decision B).
+        if self.repo.was_ever_published(asset):
+            raise ItqanError(
+                error_name="related_objects_exist",
+                message=_(
+                    "This recitation has been published, so it can't be deleted. Unpublish its qualities or hide it instead."
+                ),
+                status_code=400,
+            )
         try:
             self.repo.delete_recitation(asset)
             logger.info(f"Recitation deleted [asset_id={asset.pk}, slug={recitation_slug}]")
