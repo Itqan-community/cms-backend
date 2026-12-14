@@ -292,11 +292,53 @@ def _copy_published_rows_as_drafts(apps, connection):
         cursor.execute(f"UPDATE {track_table} SET waveform_peaks = '' WHERE is_published")  # noqa: S608  # nosec B608
 
 
+def remove_initial_versions(apps, schema_editor):
+    """Undo the split before 0024 drops ``is_published``: the published rows stay the live ones
+    (getting their peaks back), and drafts, numbered versions and snapshots are removed.
+    Draft edits not yet published are lost, as a rollback to the previous release must."""
+    connection = schema_editor.connection if schema_editor is not None else default_connection
+    Track = apps.get_model("content", "RecitationSurahTrack")
+    track_table = Track._meta.db_table
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"UPDATE {track_table} p SET waveform_peaks = d.waveform_peaks FROM {track_table} d "  # noqa: S608  # nosec B608
+            "WHERE p.is_published AND NOT d.is_published AND d.quality_id = p.quality_id "
+            "AND d.surah_number = p.surah_number"
+        )
+        drafts = f"SELECT id FROM {track_table} WHERE NOT is_published"  # noqa: S608  # nosec B608
+        for model_name in ("RecitationAyahTiming", "RecitationWordTiming", "RecitationSentenceTiming", "RecitationTimingSource"):
+            table = apps.get_model("content", model_name)._meta.db_table
+            cursor.execute(f"DELETE FROM {table} WHERE track_id IN ({drafts})")  # noqa: S608  # nosec B608
+        cursor.execute(f"DELETE FROM {track_table} WHERE NOT is_published")  # noqa: S608  # nosec B608
+        # Raw SQL: no model signals (file cleanup, audit) for rows that only this release has.
+        tables = {
+            name: apps.get_model("content", name)._meta.db_table
+            for name in (
+                "AssetVersion",
+                "AssetVersionChange",
+                "AssetVersionChangeReview",
+                "RecitationQuality",
+                "RecitationTimingSnapshot",
+                "RecitationVersionTrack",
+            )
+        }
+        numbered = f"SELECT id FROM {tables['AssetVersion']} WHERE recitation_quality_id IS NOT NULL"  # noqa: S608  # nosec B608
+        changes = f"SELECT id FROM {tables['AssetVersionChange']} WHERE version_id IN ({numbered})"  # noqa: S608  # nosec B608
+        for sql in (
+            f"UPDATE {tables['RecitationQuality']} SET published_version_id = NULL",
+            f"DELETE FROM {tables['AssetVersionChangeReview']} WHERE change_id IN ({changes})",
+            f"DELETE FROM {tables['AssetVersionChange']} WHERE version_id IN ({numbered})",
+            f"DELETE FROM {tables['RecitationVersionTrack']}",
+            f"DELETE FROM {tables['RecitationTimingSnapshot']}",
+            f"DELETE FROM {tables['AssetVersion']} WHERE recitation_quality_id IS NOT NULL",
+        ):
+            cursor.execute(sql)  # nosec B608 - model table names
+
 class Migration(migrations.Migration):
     dependencies = [
         ("content", "0024_recitation_versions"),
     ]
 
     operations = [
-        migrations.RunPython(create_initial_versions, migrations.RunPython.noop),
+        migrations.RunPython(create_initial_versions, remove_initial_versions),
     ]
