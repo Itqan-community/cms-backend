@@ -287,8 +287,24 @@ class RecitationVersionService:
         self._freeze(version, draft)
         self.repo.create_changes(version, [(c.surah_number, c.change) for c in changes])
         if not quality.generated_from_id:
+            self._sync_copy_timings_locked(draft)
             self._mirror_version_locked(quality, version)
         return version
+
+    @staticmethod
+    def _sync_copy_timings_locked(draft: list[TrackState]) -> None:
+        """Give every copy its source's current timings before the copies are frozen.
+
+        Timing edits reach the copies through a task queued after commit; one that never ran
+        (or hasn't yet) would otherwise freeze old timings into the copies' version. Copies
+        already in step are skipped (fingerprints), so this is usually one query.
+        """
+        from apps.content.repositories.recitation_generated_track import RecitationGeneratedTrackRepository
+        from apps.content.services.admin.recitation_quality_generation_service import schedule_after_timings_copy
+
+        repo = RecitationGeneratedTrackRepository()
+        for source, copy in repo.copies_with_stale_timings({t.id: t.timings_fingerprint for t in draft}):
+            schedule_after_timings_copy(repo.copy_timings(source, copy), peaks=False)
 
     def _freeze(self, version: AssetVersion, draft: list[TrackState]) -> None:
         snapshot_ids = self._ensure_snapshots(draft)
