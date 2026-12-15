@@ -380,6 +380,9 @@ class RecitationQualityGenerationService:
         except ItqanError as exc:
             if exc.error_name != "storage_error":
                 self.mark_failed(track.id, exc.error_name, audio_name=audio_name)
+            else:
+                # For the task's retry: its release or failure applies only to the file claimed here.
+                exc.extra = {**(exc.extra or {}), "audio_name": audio_name}
             raise
         except Exception:
             # Anything unforeseen (a full disk, a time limit): store it, or the track stays
