@@ -1404,7 +1404,12 @@ upload only. The copy has `generated_from` = the source track and `timing_offset
 source's draft ayah, word and sentence timings (and timing source) are copied with the offset
 added, clamped to the copy's duration, and its peaks are computed after commit. Drafts are not
 sliced and not served, so nothing else changes until a publish. The source ends `done`, `skipped` (nothing below its
-bitrate) or `failed` with `generation_error`; storage errors retry three times.
+bitrate) or `failed` with `generation_error`; storage errors retry three times, the track going
+back to `pending` until the retry runs. A job claims its track (`pending` -> `running`) for the
+file it reads, so a duplicate message does nothing, and a copy of audio a restore replaced
+meanwhile is never stored; a copy whose transaction rolls back hands its stored file to the
+reference-checked cleanup. Every 15 minutes, `requeue_lost_generation_jobs_task` re-queues jobs
+pending for over 15 minutes while the transcode queue is empty (their message was lost).
 
 Generated qualities are read-only: track uploads, timing uploads/deletes and timing edits into
 them answer 400 `generated_quality_read_only`. Instead, every timing write on a source (editor
@@ -1423,12 +1428,15 @@ The Marqoom audio fields (`bitrate_kbps`, `sha256`, `sample_rate_hz`, `channels`
 every upload by the waveform peaks job (ffprobe and a hash of the file it already downloads; best
 effort, so an unreadable file still gets its waveform). `manage.py compute_waveform_peaks
 --audio-fields` backfills them for tracks still missing them, without decoding a waveform.
-They belong to the file, so measuring one row updates every row pointing at that file, and a
-publish copies them onto the published rows it builds. Consumer track rows say `generated` from
+They belong to the file: a job saves them against the file it measured (every row pointing at
+it), a publish copies them onto the published rows it builds (and measures again a file no row
+kept them for), and a restore carries them, or clears them until the restored file is measured. Consumer track rows say `generated` from
 their quality (`quality.generated_from`): published rows keep no link to a source track.
 
 Generated qualities follow their source quality's versions (B40). Creating a version of a source
-quality also freezes each generated quality's draft into a version of the same name (even when
+quality first gives every copy its source's current timings (a timing sync still queued, or
+lost, is done there; `copied_timings_fingerprint` skips copies already in step), then freezes
+each generated quality's draft into a version of the same name (even when
 unchanged; it records no surah changes, so it needs no review); it is refused with 400
 `generation_in_progress` while copies are pending or running, and allowed when only the copies
 changed (`copies_changed` in the pending-changes response), which is how copies made for an
