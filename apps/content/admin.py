@@ -897,7 +897,9 @@ class RecitationQualityAdmin(AuditedModelAdmin):
     list_display = ["id", "asset", "name", "slug", "is_default", "tracks_count", "created_at"]
     list_filter = ["is_default", "created_at"]
     search_fields = ["name", "slug", "asset__name"]
-    readonly_fields = ["slug", "created_at", "updated_at"]
+    # Generation lineage is written by the generation service only (B43): set by hand, it would
+    # make an ordinary quality read-only and tie its deletion to another quality.
+    readonly_fields = ["slug", "generated_from", "generated_bitrate_kbps", "created_at", "updated_at"]
 
     @admin.display(description="Tracks")
     def tracks_count(self, obj: RecitationQuality) -> int:
@@ -932,6 +934,16 @@ class RecitationSurahTrackAdmin(AuditedModelAdmin):
         "created_at",
         "updated_at",
         "upload_finished_at",
+        # Generation lineage, job state and measurements are written by their jobs only (B43).
+        "generated_from",
+        "timing_offset_ms",
+        "generation_status",
+        "generation_error",
+        "generation_bitrates_kbps",
+        "bitrate_kbps",
+        "sha256",
+        "sample_rate_hz",
+        "channels",
     ]
 
     @admin.display(description="Surah Name (AR)", ordering="surah_number")
