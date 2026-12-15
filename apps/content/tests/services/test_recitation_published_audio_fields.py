@@ -1,5 +1,7 @@
 """Published rows carry the measured audio fields of their file (B43 on B40)."""
 
+from unittest.mock import patch
+
 from django.core.files.base import ContentFile
 
 from apps.content.models import RecitationSurahTrack
@@ -96,3 +98,41 @@ class GeneratedQualityAudioFieldsTest(RecitationVersionTestMixin, BaseTestCase):
         # Assert: back on file A, with A's measurements (the published row still has them).
         draft.refresh_from_db()
         self.assertEqual((128, "ab" * 32), (draft.bitrate_kbps, draft.sha256))
+
+    def test_publish_where_no_row_kept_the_files_measurements_should_queue_measuring_it(self):
+        # Arrange: a version holds a file no row has measurements for any more.
+        self.make_track(1)
+        version = RecitationVersionService().create(self.quality, user=self.user)
+        RecitationVersionService().approve(version, user=self.user)
+
+        # Act
+        with (
+            patch("apps.content.tasks.compute_track_waveform_peaks_task.delay") as measure,
+            patch("apps.content.tasks.slice_recitation_track_task.delay"),
+            patch("apps.content.tasks.sync_recitations_json_task.delay"),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            RecitationVersionService().publish(version, user=self.user)
+
+        # Assert
+        published = RecitationSurahTrack.objects.get(quality=self.quality, is_published=True)
+        measure.assert_called_once_with(published.id, audio_fields_only=True)
+
+    def test_publish_where_the_files_measurements_are_known_should_not_measure_again(self):
+        # Arrange
+        draft = self.make_track(1)
+        RecitationSurahTrack.objects.filter(pk=draft.pk).update(bitrate_kbps=128, sha256="ab" * 32)
+        version = RecitationVersionService().create(self.quality, user=self.user)
+        RecitationVersionService().approve(version, user=self.user)
+
+        # Act
+        with (
+            patch("apps.content.tasks.compute_track_waveform_peaks_task.delay") as measure,
+            patch("apps.content.tasks.slice_recitation_track_task.delay"),
+            patch("apps.content.tasks.sync_recitations_json_task.delay"),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            RecitationVersionService().publish(version, user=self.user)
+
+        # Assert
+        measure.assert_not_called()

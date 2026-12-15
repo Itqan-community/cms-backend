@@ -466,6 +466,16 @@ class RecitationVersionRepository:
         quality.published_version = None
         quality.save(update_fields=["published_version", "updated_at"])
 
+    def unmeasured_track_ids(self, track_ids: list[int]) -> list[int]:
+        if not track_ids:
+            return []
+        return list(
+            RecitationSurahTrack.objects.filter(id__in=track_ids, sha256="", bitrate_kbps__isnull=True)
+            .exclude(audio_file="")
+            .order_by("id")
+            .values_list("id", flat=True)
+        )
+
     def create_published_tracks(self, quality: RecitationQuality, entries: list[RecitationVersionTrack]) -> list[int]:
         """Published rows (track, timings, source) for ``entries``, built from their snapshots
         in bulk. Returns the new track ids."""
