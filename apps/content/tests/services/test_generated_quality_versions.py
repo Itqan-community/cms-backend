@@ -275,6 +275,32 @@ class GeneratedQualityVersionsTest(RecitationVersionTestMixin, BaseTestCase):
         self.assertEqual([64], track.generation_bitrates_kbps)
         dispatch.assert_called_once_with(track.id)
 
+    def test_restore_other_audio_during_the_first_generation_job_should_queue_a_job_for_the_restored_audio(self):
+        # Arrange: 1.0 and 2.0 hold different audio; the draft matches 2.0 and its first copy job
+        # (no generated quality exists yet) is running when 1.0 is restored.
+        track = self.make_track(1, audio=b"audio-a")
+        first = self.create_approved()
+        self.replace_audio(track, b"audio-b")
+        self.create_approved()
+        RecitationSurahTrack.objects.filter(pk=track.pk).update(
+            generation_status=RecitationSurahTrack.GenerationStatus.RUNNING, generation_bitrates_kbps=[64]
+        )
+
+        # Act
+        with (
+            patch("apps.content.services.admin.recitation_quality_generation_service.dispatch_generation") as dispatch,
+            patch("apps.content.tasks.delete_recitation_track_files_task.delay"),
+            patch("apps.content.tasks.compute_track_waveform_peaks_task.delay"),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            self.service.restore(first, user=self.user)
+
+        # Assert: the running job (for the replaced audio) will store nothing; a new one takes over.
+        track.refresh_from_db()
+        self.assertEqual(RecitationSurahTrack.GenerationStatus.PENDING, track.generation_status)
+        self.assertEqual([64], track.generation_bitrates_kbps)
+        dispatch.assert_called_once_with(track.id)
+
     def upload_with_copy_from(self, track: RecitationSurahTrack) -> None:
         RecitationSurahTrack.objects.filter(pk=track.pk).update(
             generation_status=RecitationSurahTrack.GenerationStatus.PENDING, generation_bitrates_kbps=[64]
