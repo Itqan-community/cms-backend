@@ -134,8 +134,8 @@ class RecitationGeneratedTrackRepository:
             updated_at=timezone.now(),
         )
 
-    def save_audio_fields(self, track_id: int, probe: AudioProbe, sha256: str) -> bool:
-        return RecitationTrackRepository().save_audio_fields(track_id, probe, sha256)
+    def save_audio_fields(self, audio_name: str, probe: AudioProbe, sha256: str) -> bool:
+        return RecitationTrackRepository().save_audio_fields(audio_name, probe, sha256)
 
     def get_or_create_generated_quality(
         self, source: RecitationQuality, bitrate_kbps: int, names: tuple[str, str]

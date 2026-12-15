@@ -145,7 +145,8 @@ class RecitationWaveformPeaksService:
         except ItqanError:
             logger.warning("Audio fields not stored for track %s: ffprobe failed", track.id, exc_info=True)
             return
-        if self.repository.save_audio_fields(track.id, probe, file_sha256(source)):
+        # The file that was downloaded: the track may point at another one by now.
+        if self.repository.save_audio_fields(track.audio_file.name, probe, file_sha256(source)):
             schedule_export_rebuild(track)
 
     @staticmethod
