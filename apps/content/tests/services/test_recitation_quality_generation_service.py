@@ -444,6 +444,7 @@ class TestRecitationQualityGenerationService(BaseTestCase):
         # Arrange
         self._generate()
         first = RecitationSurahTrack.objects.get(generated_from=self.track)
+        self.service.repository.request_generation([self.track.id], [64])
 
         # Act
         self._generate(offset_ms=5)
@@ -453,6 +454,44 @@ class TestRecitationQualityGenerationService(BaseTestCase):
         self.assertEqual([first.id], [c.id for c in copies])
         self.assertEqual(5, copies[0].timing_offset_ms)
         self.assertEqual(2, RecitationAyahTiming.objects.filter(track=first).count())
+
+    def test_generate_for_track_where_job_already_taken_should_do_nothing(self):
+        # Arrange: a duplicate message for a job that already ran (or is running).
+        self._generate()
+        status = RecitationSurahTrack.objects.get(pk=self.track.pk).generation_status
+
+        # Act
+        with self._patch_run(side_effect=_fake_ffmpeg()) as run:
+            result = self.service.generate_for_track(self.track.id)
+
+        # Assert
+        self.assertEqual([], result["generated"])
+        run.assert_not_called()
+        self.assertEqual(status, RecitationSurahTrack.objects.get(pk=self.track.pk).generation_status)
+
+    def test_generate_for_track_where_audio_replaced_while_transcoding_should_store_nothing(self):
+        # Arrange: a restore points the draft at other audio (and queues a new job) mid-transcode.
+        def replace_audio_then_transcode(cmd, **kwargs):
+            if "libmp3lame" in cmd:
+                RecitationSurahTrack.objects.filter(pk=self.track.pk).update(
+                    audio_file="uploads/restored.mp3",
+                    generation_status=RecitationSurahTrack.GenerationStatus.PENDING,
+                )
+            return fake(cmd, **kwargs)
+
+        fake = _fake_ffmpeg()
+
+        # Act
+        with self._patch_run(side_effect=replace_audio_then_transcode), self.captureOnCommitCallbacks(execute=False):
+            result = self.service.generate_for_track(self.track.id)
+
+        # Assert: no copy of the old audio, and the new job is still pending.
+        self.assertEqual([], result["generated"])
+        self.assertFalse(RecitationSurahTrack.objects.filter(generated_from=self.track).exists())
+        self.assertEqual(
+            RecitationSurahTrack.GenerationStatus.PENDING,
+            RecitationSurahTrack.objects.get(pk=self.track.pk).generation_status,
+        )
 
     def test_generate_for_track_where_track_is_a_copy_should_do_nothing(self):
         # Arrange
