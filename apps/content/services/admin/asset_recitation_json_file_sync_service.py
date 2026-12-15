@@ -89,6 +89,22 @@ def _same_as_stored(version: AssetVersion, payload: bytes) -> bool:
         return False
 
 
+def _withdraw_export(version: AssetVersion) -> None:
+    """Stop serving ``version``'s export: its file goes from storage after commit and its URL is
+    purged from the edge cache (best effort, as a rewrite is). The row stays, without a file, so
+    no consumer surface picks it (``Asset.get_published_version`` and the package registry
+    need a file) and the next sync of a served quality writes it again under the same name."""
+    from apps.content.tasks import delete_storage_files_task
+
+    name = version.file_url.name
+    version.file_url = ""
+    version.size_bytes = 0
+    version.save(update_fields=["file_url", "size_bytes", "updated_at"])
+    url = f"{CLOUDFLARE_R2_PUBLIC_BASE_URL}/media/{name}"
+    transaction.on_commit(lambda: delete_storage_files_task.delay([name]), robust=True)
+    transaction.on_commit(lambda: purge_cdn_urls([url]), robust=True)
+
+
 def sync_asset_recitations_json_file(asset_id: int, quality_id: int | None = None) -> tuple[AssetVersion, str]:
     """
     Build the recitation JSON for one quality of the Asset and save it to an AssetVersion.
@@ -96,6 +112,10 @@ def sync_asset_recitations_json_file(asset_id: int, quality_id: int | None = Non
     Each quality (variant) gets its own AssetVersion, named after the quality slug, because
     echo/delay variants have genuinely different ayah offsets and must not overwrite each
     other's export. ``quality_id`` defaults to the asset's default quality.
+
+    The export is served only while apps get the quality (visible, with a published version,
+    as ``served_recitation_q``): otherwise it is withdrawn (its file removed and purged), and
+    written again by the sync after the quality is shown or published again.
 
     - Raises ValueError if the Asset or the quality does not exist.
     - Returns (asset_version, filename) on success.
@@ -124,6 +144,15 @@ def sync_asset_recitations_json_file(asset_id: int, quality_id: int | None = Non
         version = AssetVersion.objects.create(asset=asset, name=version_name)
 
     payload, filename = _build_recitations_json(asset, quality)
+    if not quality.is_visible or quality.published_version_id is None:
+        if version.file_url:
+            with transaction.atomic():
+                _withdraw_export(version)
+            logger.info(
+                f"Recitation JSON withdrawn, quality not served [asset_id={asset_id}, quality_id={quality.pk}, "
+                f"version_id={version.pk}]"
+            )
+        return version, filename
     payload_bytes = payload.encode("utf-8")
     track_count = payload.count('"surah_number"')
 
