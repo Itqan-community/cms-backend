@@ -116,7 +116,7 @@ class RecitationWaveformPeaksService:
             source_path = temp_dir / "source.mp3"
             pcm_path = temp_dir / "samples.pcm"
             self._download_audio(track, source_path)
-            self._save_audio_fields(track, source_path)
+            self._save_audio_fields(track, source_path, required=audio_fields_only)
             if audio_fields_only:
                 return {"track_id": track.id, "asset_id": track.asset_id, "peaks_bytes": 0}
             self._decode_to_pcm(track, source_path, pcm_path)
@@ -138,11 +138,14 @@ class RecitationWaveformPeaksService:
         logger.info(f"Waveform peaks computed [track_id={track.id}, asset_id={track.asset_id}, bytes={len(peaks)}]")
         return {"track_id": track.id, "asset_id": track.asset_id, "peaks_bytes": len(peaks)}
 
-    def _save_audio_fields(self, track: RecitationSurahTrack, source: Path) -> None:
-        """Best effort: a file ffprobe cannot read still gets its waveform."""
+    def _save_audio_fields(self, track: RecitationSurahTrack, source: Path, *, required: bool = False) -> None:
+        """Best effort: a file ffprobe cannot read still gets its waveform. ``required`` (the
+        fields are all the job is for): the probe's error is raised, so the job is a failure."""
         try:
             probe = probe_audio(source)
         except ItqanError:
+            if required:
+                raise
             logger.warning("Audio fields not stored for track %s: ffprobe failed", track.id, exc_info=True)
             return
         # The file that was downloaded: the track may point at another one by now.
