@@ -157,13 +157,23 @@ class RecitationQualityService:
 
         changed_copies: list[RecitationQuality] = []
         with transaction.atomic():
-            if visibility_changed:
+            if visibility_changed or name_fields:
                 # The lock a generation job takes before creating a copy of this quality:
                 # the job either sees the new visibility or finishes before the copies are updated.
+                # A rename takes it too, so two renames of one language each keep the other's.
                 self.repo.lock_quality(quality.pk)
             if name_fields:
-                ordered_fields: dict[str, str | None] = {"name": final_name_ar or final_name_en}
-                ordered_fields.update(name_fields)
+                # Merge with the names as stored now, not as loaded before the lock.
+                stored_ar, stored_en = self.repo.current_names(quality.pk)
+                merged_ar = name_fields.get("name_ar", stored_ar)
+                merged_en = name_fields.get("name_en", stored_en)
+                # ``name`` first: assigning it also writes the active language's translation, which
+                # both translations then overwrite with their merged values.
+                ordered_fields: dict[str, str | None] = {
+                    "name": merged_ar or merged_en,
+                    "name_ar": merged_ar,
+                    "name_en": merged_en,
+                }
                 quality = self.repo.update_quality(
                     quality, fields=ordered_fields, also_save=("is_visible",) if visibility_changed else ()
                 )
