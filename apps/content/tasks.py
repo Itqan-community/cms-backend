@@ -9,6 +9,7 @@ import logging
 from typing import TYPE_CHECKING, TypedDict
 
 from celery import shared_task
+from celery.exceptions import Retry
 from django.db import transaction
 
 if TYPE_CHECKING:
@@ -585,7 +586,17 @@ def generate_track_qualities_task(self, track_id: int) -> dict | None:
                     f"Retrying generate_track_qualities_task [task_id={self.request.id}, track_id={track_id}, "
                     f"retry={self.request.retries + 1}/{self.max_retries}]"
                 )
-                raise self.retry(exc=exc, countdown=60 * (self.request.retries + 1)) from exc
+                # Pending again until the retry claims it, so a long queue doesn't make it look interrupted.
+                service.repository.release_generation(track_id)
+                try:
+                    raise self.retry(exc=exc, countdown=60 * (self.request.retries + 1)) from exc
+                except Retry:
+                    raise
+                except Exception:
+                    # The retry could not be queued: record it, or the track waits for a job forever.
+                    logger.exception(f"Failed to queue the generation retry [track_id={track_id}]")
+                    service.repository.fail_pending_generation(track_id, "queue_unavailable")
+                    return None
             service.mark_failed(track_id, exc.error_name)
         logger.error(
             f"Task failed [task=generate_track_qualities_task, task_id={self.request.id}, track_id={track_id}, "

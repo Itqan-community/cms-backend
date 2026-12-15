@@ -81,6 +81,13 @@ class RecitationGeneratedTrackRepository:
             qs = qs.filter(audio_file=audio_name, generation_status=RecitationSurahTrack.GenerationStatus.RUNNING)
         return bool(qs.update(generation_status=status, generation_error=error, updated_at=timezone.now()))
 
+    def release_generation(self, track_id: int) -> None:
+        """Put a job that will be retried back to pending (running -> pending): a retry waiting in
+        a long transcode queue must not look interrupted, and the retry claims it again."""
+        self.model.objects.filter(pk=track_id, generation_status=RecitationSurahTrack.GenerationStatus.RUNNING).update(
+            generation_status=RecitationSurahTrack.GenerationStatus.PENDING, updated_at=timezone.now()
+        )
+
     def claim_generation(self, track_id: int, audio_name: str) -> bool:
         """Take a pending job (pending -> running) for the track's current file; False when another
         job took it, it was cancelled, or the track's file changed (a duplicate or stale message)."""
