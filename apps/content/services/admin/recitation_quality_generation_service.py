@@ -36,7 +36,7 @@ from apps.content.repositories.recitation_generated_track import RecitationGener
 from apps.content.services.admin.audio_probe import _run, file_sha256, probe_audio
 from apps.content.services.admin.recitation_waveform_peaks_service import (
     RecitationWaveformPeaksService,
-    schedule_export_rebuild,
+    after_audio_fields_changed,
 )
 from apps.content.services.recitation_quality_resolution import refuse_generated_quality
 from apps.core.mixins.constants import QURAN_SURAHS
@@ -333,7 +333,7 @@ class RecitationQualityGenerationService:
             RecitationWaveformPeaksService._download_audio(track, source_path)
             source_probe = probe_audio(source_path)
             if self.repository.save_audio_fields(audio_name, source_probe, file_sha256(source_path)):
-                schedule_export_rebuild(track)
+                after_audio_fields_changed(track)
 
             for bitrate in bitrates:
                 if not source_probe.bitrate_kbps or bitrate >= source_probe.bitrate_kbps:

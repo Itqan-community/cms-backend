@@ -185,6 +185,25 @@ class TestRecitationWaveformPeaksService(BaseTestCase):
         self.assertEqual(128, self.track.bitrate_kbps)
         self.assertEqual({"track_id": self.track.id, "asset_id": self.asset.id, "peaks_bytes": 0}, result)
 
+    def test_compute_for_track_where_audio_fields_change_should_clear_the_cached_track_responses(self):
+        # Arrange: a public response cached before the file was measured.
+        from django.core.cache import cache
+
+        from apps.content.cache import recitation_tracks_cache_key
+
+        cache.set(recitation_tracks_cache_key(self.asset.id), "meta")
+
+        # Act
+        with (
+            self._patch_ffmpeg(side_effect=self._fake_ffmpeg([256] * 80)),
+            patch("apps.content.tasks.sync_recitations_json_task.delay"),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            self.service.compute_for_track(self.track.id, audio_fields_only=True)
+
+        # Assert
+        self.assertIsNone(cache.get(recitation_tracks_cache_key(self.asset.id)))
+
     def _patch_ffmpeg(self, **kwargs):
         return patch.object(recitation_waveform_peaks_service.subprocess, subprocess.run.__name__, **kwargs)
 
