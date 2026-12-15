@@ -177,6 +177,7 @@ class RecitationGeneratedTrackRepository:
         offset_ms: int,
         quality_names: tuple[str, str],
         source_audio_name: str | None = None,
+        stored_files: list[str] | None = None,
     ) -> TimingsCopy | None:
         """Store one transcoded copy as (or over) the draft generated track of ``source_id`` at ``bitrate_kbps``.
 
@@ -216,6 +217,9 @@ class RecitationGeneratedTrackRepository:
         storage = RecitationSurahTrack._meta.get_field("audio_file").storage
         with open(file_path, "rb") as fh:
             name = storage.save(key, File(fh, name=key))
+        if stored_files is not None:
+            # The caller's to clean up if the transaction rolls back after this point.
+            stored_files.append(name)
 
         values = {
             "audio_file": name,
