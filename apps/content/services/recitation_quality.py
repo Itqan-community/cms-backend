@@ -223,6 +223,7 @@ class RecitationQualityService:
             )
 
         asset_id = quality.asset_id
-        self.repo.delete_quality(quality)
-        invalidate_recitation_quality_cache(asset_id, quality)
+        generated = self.repo.delete_quality(quality)
+        for deleted in (quality, *generated):
+            invalidate_recitation_quality_cache(asset_id, deleted)
         logger.info(f"Recitation quality deleted [asset_id={asset_id}, slug={quality_slug}]")

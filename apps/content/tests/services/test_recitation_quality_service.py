@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from django.core.files.uploadedfile import SimpleUploadedFile
 from model_bakery import baker
 
@@ -131,6 +133,21 @@ class RecitationQualityServiceTest(BaseTestCase):
         self.assertEqual(ctx.exception.error_name, "cannot_delete_default_quality")
         self.assertEqual(ctx.exception.status_code, 400)
         self.assertTrue(RecitationQuality.objects.filter(id=self.default_quality.id).exists())
+
+    def test_delete_quality_where_it_has_generated_qualities_should_clear_their_caches_too(self):
+        # Arrange
+        echo = RecitationQuality.objects.create(asset=self.asset, name="With echo", name_en="With echo")
+        copy = RecitationQuality.objects.create(
+            asset=self.asset, name="64 kbps", name_en="64 kbps", generated_from=echo, generated_bitrate_kbps=64
+        )
+
+        # Act
+        with patch("apps.content.services.recitation_quality.invalidate_recitation_quality_cache") as invalidate:
+            self.service.delete_quality(asset_id=self.asset.id, quality_slug=echo.slug)
+
+        # Assert
+        self.assertEqual({echo.slug, copy.slug}, {c.args[1].slug for c in invalidate.call_args_list})
+        self.assertFalse(RecitationQuality.objects.filter(pk=copy.pk).exists())
 
     def test_delete_quality_where_quality_is_variant_should_delete_it_and_its_tracks(self):
         # Arrange
