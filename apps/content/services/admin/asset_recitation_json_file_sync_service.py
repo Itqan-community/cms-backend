@@ -105,6 +105,16 @@ def _withdraw_export(version: AssetVersion) -> None:
     transaction.on_commit(lambda: purge_cdn_urls([url]), robust=True)
 
 
+def withdraw_recitation_exports(asset_id: int, quality_slugs: list[str]) -> None:
+    """Withdraw the exports of deleted qualities (named after their slugs). Call it inside the
+    transaction that deletes them."""
+    versions = AssetVersion.objects.filter(
+        asset_id=asset_id, name__in=quality_slugs, recitation_quality__isnull=True
+    ).exclude(file_url="")
+    for version in versions:
+        _withdraw_export(version)
+
+
 def sync_asset_recitations_json_file(asset_id: int, quality_id: int | None = None) -> tuple[AssetVersion, str]:
     """
     Build the recitation JSON for one quality of the Asset and save it to an AssetVersion.

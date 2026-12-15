@@ -265,8 +265,13 @@ class RecitationQualityService:
                 status_code=400,
             )
 
+        from apps.content.services.admin.asset_recitation_json_file_sync_service import withdraw_recitation_exports
+
         asset_id = quality.asset_id
-        generated = self.repo.delete_quality(quality)
+        with transaction.atomic():
+            generated = self.repo.delete_quality(quality)
+            # Apps no longer get these qualities: their exports must not stay downloadable.
+            withdraw_recitation_exports(asset_id, [q.slug for q in (quality, *generated)])
         for deleted in (quality, *generated):
             invalidate_recitation_quality_cache(asset_id, deleted)
         logger.info(f"Recitation quality deleted [asset_id={asset_id}, slug={quality_slug}]")
