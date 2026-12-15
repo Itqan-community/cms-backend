@@ -515,10 +515,8 @@ class Asset(DeleteFilesOnDeleteMixin, BaseModel):
             # download: consumers get the live JSON export row, as before versions existed.
             return (
                 self.versions.filter(
-                    state=VersionStateChoice.PUBLISHED,
+                    served_newest_wins_version_q(self.category),
                     asset_language__language=language or self.language,
-                    removed_at__isnull=True,
-                    recitation_quality__isnull=True,
                 )
                 .order_by("-created_at")
                 .first()
@@ -659,6 +657,18 @@ class AssetLanguage(BaseModel):
 
     def __str__(self):
         return f"AssetLanguage(asset_id={self.asset_id}, language={self.language}, source={self.is_source})"
+
+
+def served_newest_wins_version_q(category: str) -> models.Q:
+    """The versions a newest-wins category (not in ``PUBLISHED_VERSION_CATEGORIES``) may serve;
+    the newest per language is served (``Asset.get_published_version``). Committed and not
+    removed by an admin. For a recitation, only its JSON export rows (a quality's numbered
+    versions are pins, B40) that still hold a file: the export of a quality apps don't get
+    (hidden or unpublished) is withdrawn, its file removed."""
+    q = models.Q(state=VersionStateChoice.PUBLISHED, removed_at__isnull=True, recitation_quality__isnull=True)
+    if category == CategoryChoice.RECITATION:
+        q &= models.Q(file_url__isnull=False) & ~models.Q(file_url="")
+    return q
 
 
 def consumer_visible_q() -> models.Q:

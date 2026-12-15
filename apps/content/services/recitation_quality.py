@@ -19,6 +19,18 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _sync_exports_after_commit(qualities: list[RecitationQuality]) -> None:
+    """After commit, rebuild the JSON export of each quality whose visibility changed: hidden, its
+    export is withdrawn; shown again, it is written again (when it has a published version)."""
+    from apps.content.tasks import sync_recitations_json_task
+
+    for quality in qualities:
+        asset_id, quality_id = quality.asset_id, quality.pk
+        transaction.on_commit(
+            lambda a=asset_id, q=quality_id: sync_recitations_json_task.delay(asset_id=a, quality_id=q), robust=True
+        )
+
+
 class RecitationQualityService:
     def __init__(self, repo: RecitationQualityRepository | None = None) -> None:
         self.repo = repo or RecitationQualityRepository()
@@ -189,6 +201,7 @@ class RecitationQualityService:
                 quality.save(update_fields=["is_visible", "updated_at"])
             if visibility_changed:
                 changed_copies = self.repo.copy_state_to_generated(quality)
+                _sync_exports_after_commit([quality, *changed_copies])
 
         if visibility_changed:
             invalidate_recitation_quality_cache(asset_id, quality)
@@ -205,6 +218,7 @@ class RecitationQualityService:
         Call it inside the transaction that saved it."""
         self.repo.lock_quality(quality.pk)
         changed = self.repo.copy_state_to_generated(quality)
+        _sync_exports_after_commit([quality, *changed])
         asset_id = quality.asset_id
         transaction.on_commit(lambda: invalidate_recitation_quality_cache(asset_id, quality), robust=True)
         for generated in changed:
