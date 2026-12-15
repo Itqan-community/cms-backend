@@ -5,6 +5,7 @@ from django.core.files.base import ContentFile
 from apps.content.models import RecitationSurahTrack
 from apps.content.repositories.recitation_track import RecitationTrackRepository
 from apps.content.services.admin.audio_probe import AudioProbe
+from apps.content.services.recitation_version import RecitationVersionService
 from apps.content.tests.services.test_recitation_version_service import RecitationVersionTestMixin
 from apps.core.tests.base import BaseTestCase
 
@@ -39,7 +40,9 @@ class GeneratedQualityAudioFieldsTest(RecitationVersionTestMixin, BaseTestCase):
 
         # Act
         changed = RecitationTrackRepository().save_audio_fields(
-            draft.id, AudioProbe(bitrate_kbps=96, sample_rate_hz=48_000, channels=1, duration_ms=1000), "cd" * 32
+            draft.audio_file.name,
+            AudioProbe(bitrate_kbps=96, sample_rate_hz=48_000, channels=1, duration_ms=1000),
+            "cd" * 32,
         )
 
         # Assert
@@ -62,3 +65,34 @@ class GeneratedQualityAudioFieldsTest(RecitationVersionTestMixin, BaseTestCase):
         self.assertEqual([draft.id, other.id], [i for i in ids if i in {draft.id, other.id}])
         published = RecitationSurahTrack.objects.get(quality=self.quality, is_published=True, surah_number=1)
         self.assertNotIn(published.id, ids)
+
+    def test_measuring_a_file_after_a_restore_moved_the_track_should_not_label_the_restored_file(self):
+        # Arrange: the peaks job downloaded file A, then a restore pointed the draft at file B.
+        draft = self.make_track(1)
+        old_name = draft.audio_file.name
+        self.replace_audio(draft, b"restored-audio")
+
+        # Act
+        RecitationTrackRepository().save_audio_fields(
+            old_name, AudioProbe(bitrate_kbps=96, sample_rate_hz=48_000, channels=1, duration_ms=1000), "cd" * 32
+        )
+
+        # Assert
+        draft.refresh_from_db()
+        self.assertEqual((None, ""), (draft.bitrate_kbps, draft.sha256))
+
+    def test_restore_should_give_the_draft_the_restored_files_measurements_or_clear_them(self):
+        # Arrange: 1.0 has file A (measured); the draft then moves to file B (measured too).
+        draft = self.make_track(1)
+        RecitationSurahTrack.objects.filter(pk=draft.pk).update(bitrate_kbps=128, sha256="ab" * 32)
+        first = self.create_and_publish()
+        self.replace_audio(draft, b"other-audio")
+        RecitationSurahTrack.objects.filter(pk=draft.pk).update(bitrate_kbps=64, sha256="cd" * 32)
+
+        # Act
+        with self.captureOnCommitCallbacks(execute=False):
+            RecitationVersionService().restore(first, user=self.user)
+
+        # Assert: back on file A, with A's measurements (the published row still has them).
+        draft.refresh_from_db()
+        self.assertEqual((128, "ab" * 32), (draft.bitrate_kbps, draft.sha256))

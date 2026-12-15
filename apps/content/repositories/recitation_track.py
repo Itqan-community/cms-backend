@@ -182,19 +182,21 @@ class RecitationTrackRepository:
             .values_list("id", flat=True)
         )
 
-    def save_audio_fields(self, track_id: int, probe: AudioProbe, sha256: str) -> bool:
-        """Store the measured audio fields on the track and on every row serving the same file
-        (published rows and versions share files, B40); return whether any of them changed."""
+    def save_audio_fields(self, audio_name: str, probe: AudioProbe, sha256: str) -> bool:
+        """Store the measured audio fields of the file ``audio_name`` on every row pointing at it
+        (draft and published rows share files, B40); return whether any of them changed.
+
+        Keyed by the file that was measured, not by a track: a restore can point the track at
+        another file while it is being measured."""
+        if not audio_name:
+            return False
         values = {
             "bitrate_kbps": probe.bitrate_kbps,
             "sample_rate_hz": probe.sample_rate_hz,
             "channels": probe.channels,
             "sha256": sha256,
         }
-        audio_file = self.model.objects.filter(pk=track_id).values_list("audio_file", flat=True).first()
-        if not audio_file:
-            return bool(self.model.objects.filter(pk=track_id).exclude(**values).update(**values))
-        return bool(self.model.objects.filter(audio_file=audio_file).exclude(**values).update(**values))
+        return bool(self.model.objects.filter(audio_file=audio_name).exclude(**values).update(**values))
 
     def get_track_ids_for_waveform_peaks(self, only_missing: bool = True) -> list[int]:
         """Draft track ids with an audio file (peaks are for the editor, which edits drafts),

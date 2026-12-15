@@ -332,7 +332,7 @@ class RecitationQualityGenerationService:
             source_path = temp_dir / "source.mp3"
             RecitationWaveformPeaksService._download_audio(track, source_path)
             source_probe = probe_audio(source_path)
-            if self.repository.save_audio_fields(track.id, source_probe, file_sha256(source_path)):
+            if self.repository.save_audio_fields(audio_name, source_probe, file_sha256(source_path)):
                 schedule_export_rebuild(track)
 
             for bitrate in bitrates:
