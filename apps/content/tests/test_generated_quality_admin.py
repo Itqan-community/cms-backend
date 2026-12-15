@@ -1,9 +1,13 @@
 """Generation lineage and job state can't be edited in the Django admin (B43)."""
 
+from types import SimpleNamespace
+from unittest.mock import patch
+
 from django.contrib.admin.sites import site
 from django.test import RequestFactory
 
 from apps.content.models import RecitationQuality, RecitationSurahTrack
+from apps.content.tests.services.test_recitation_quality_service import make_recitation_asset
 from apps.core.tests.base import BaseTestCase
 from apps.users.models import User
 
@@ -48,3 +52,40 @@ class GeneratedQualityAdminTest(BaseTestCase):
                 "channels",
             },
         )
+
+    def _source_with_copy(self) -> tuple[RecitationQuality, RecitationQuality]:
+        asset = make_recitation_asset("GenQ admin")
+        source = RecitationQuality.objects.create(asset=asset, name="With echo", name_en="With echo")
+        copy = RecitationQuality.objects.create(
+            asset=asset, name="64 kbps", name_en="64 kbps", generated_from=source, generated_bitrate_kbps=64
+        )
+        return source, copy
+
+    def test_generated_quality_form_should_not_edit_visibility_or_default(self):
+        # Arrange
+        _, copy = self._source_with_copy()
+
+        # Act
+        fields = set(site._registry[RecitationQuality].get_form(self.request, copy).base_fields)
+
+        # Assert
+        self.assertEqual(set(), fields & {"is_visible", "is_default"})
+
+    def test_hiding_a_source_quality_should_hide_its_copies_and_clear_their_caches(self):
+        # Arrange
+        source, copy = self._source_with_copy()
+        source.is_visible = False
+
+        # Act
+        with (
+            patch("apps.content.services.recitation_quality.invalidate_recitation_quality_cache") as invalidate,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            site._registry[RecitationQuality].save_model(
+                self.request, source, SimpleNamespace(changed_data=["is_visible"]), change=True
+            )
+
+        # Assert
+        copy.refresh_from_db()
+        self.assertFalse(copy.is_visible)
+        self.assertEqual({source.pk, copy.pk}, {c.args[1].pk for c in invalidate.call_args_list})

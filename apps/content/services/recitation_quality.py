@@ -199,6 +199,17 @@ class RecitationQualityService:
             logger.info(f"Recitation quality updated [quality_id={quality.pk}, asset_id={asset_id}]")
         return quality
 
+    def sync_generated_state(self, quality: RecitationQuality) -> None:
+        """Give the qualities generated from ``quality`` its visibility after it was saved outside
+        ``update_quality`` (the Django admin), and clear the caches of every quality that changed.
+        Call it inside the transaction that saved it."""
+        self.repo.lock_quality(quality.pk)
+        changed = self.repo.copy_state_to_generated(quality)
+        asset_id = quality.asset_id
+        transaction.on_commit(lambda: invalidate_recitation_quality_cache(asset_id, quality), robust=True)
+        for generated in changed:
+            transaction.on_commit(lambda g=generated: invalidate_recitation_quality_cache(asset_id, g), robust=True)
+
     def _promote_to_default(self, quality: RecitationQuality) -> RecitationQuality:
         if quality.is_default:
             return quality
