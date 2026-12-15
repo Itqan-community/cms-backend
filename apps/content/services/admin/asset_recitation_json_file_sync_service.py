@@ -8,7 +8,7 @@ import re
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.db import transaction
-from django.db.models import Exists, F, OuterRef, Q
+from django.db.models import Exists, F, OuterRef, Q, Subquery
 from django.utils.translation import gettext_lazy as _
 
 from apps.content.api.recitation_audio_schemas import track_audio_fields
@@ -166,6 +166,13 @@ def withdraw_recitation_exports(asset_id: int, quality_slugs: list[str]) -> None
         _withdraw_export(version)
 
 
+def lock_quality_for_export(quality_id: int) -> RecitationQuality | None:
+    """Lock the quality while its export is rebuilt or withdrawn (inside a transaction) and
+    return it as stored now. FOR NO KEY UPDATE: it excludes another rebuild but not the FK
+    check of a track insert."""
+    return RecitationQuality.objects.select_for_update(no_key=True).filter(pk=quality_id).first()
+
+
 def withdraw_unserved_recitation_exports() -> int:
     """Withdraw every export that still holds a file although apps don't get its quality (hidden,
     or without a published version): exports written before hiding withdrew them. Rows that
@@ -175,16 +182,28 @@ def withdraw_unserved_recitation_exports() -> int:
     unserved = RecitationQuality.objects.filter(asset_id=OuterRef("asset_id"), slug=OuterRef("export_name")).filter(
         Q(is_visible=False) | Q(published_version__isnull=True)
     )
-    versions = list(
+    candidates = list(
         AssetVersion.objects.annotate(export_name=F("name"))
         .filter(Exists(unserved), asset__category=CategoryChoice.RECITATION, recitation_quality__isnull=True)
         .exclude(file_url="")
+        .annotate(quality_id=Subquery(unserved.values("pk")[:1]))
+        .values_list("pk", "quality_id")
     )
-    for version in versions:
+    withdrawn = 0
+    for version_id, quality_id in candidates:
         with transaction.atomic():
+            # The sync's lock: a show or publish synced meanwhile is seen here, and one after
+            # waits; withdraw only what is still unserved and still holds a file.
+            quality = lock_quality_for_export(quality_id)
+            if quality is None or (quality.is_visible and quality.published_version_id is not None):
+                continue
+            version = AssetVersion.objects.filter(pk=version_id).exclude(file_url="").first()
+            if version is None:
+                continue
             _withdraw_export(version)
-    logger.info(f"Unserved recitation exports withdrawn [count={len(versions)}]")
-    return len(versions)
+            withdrawn += 1
+    logger.info(f"Unserved recitation exports withdrawn [count={withdrawn}]")
+    return withdrawn
 
 
 def sync_asset_recitations_json_file(asset_id: int, quality_id: int | None = None) -> tuple[AssetVersion, str]:
