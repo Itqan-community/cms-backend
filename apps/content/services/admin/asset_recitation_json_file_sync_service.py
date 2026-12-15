@@ -4,12 +4,14 @@ import json
 import logging
 
 from django.core.files.base import ContentFile
+from django.core.files.storage import default_storage
 from django.db import transaction
 from django.db.models import Exists, F, OuterRef, Q
 from django.utils.translation import gettext_lazy as _
 
 from apps.content.api.recitation_audio_schemas import track_audio_fields
 from apps.content.models import Asset, AssetVersion, CategoryChoice, RecitationQuality, RecitationSurahTrack
+from apps.content.repositories.storage_key_locks import lock_storage_keys
 from apps.core.cdn import purge_cdn_urls
 from apps.core.mixins.constants import QURAN_SURAHS
 from config.settings.base import CLOUDFLARE_R2_PUBLIC_BASE_URL
@@ -91,19 +93,41 @@ def _same_as_stored(version: AssetVersion, payload: bytes) -> bool:
 
 
 def _withdraw_export(version: AssetVersion) -> None:
-    """Stop serving ``version``'s export: its file goes from storage after commit and its URL is
-    purged from the edge cache (best effort, as a rewrite is). The row stays, without a file, so
-    no consumer surface picks it (``Asset.get_published_version`` and the package registry
-    need a file) and the next sync of a served quality writes it again under the same name."""
-    from apps.content.tasks import delete_storage_files_task
+    """Stop serving ``version``'s export: after commit, ``delete_withdrawn_export_task`` deletes
+    its file and then purges its URL from the edge cache. The row stays, without a file, so no
+    consumer surface picks it (``Asset.get_published_version`` and the package registry need a
+    file) and the next sync of a served quality writes it again under the same name."""
+    from apps.content.tasks import delete_withdrawn_export_task
 
     name = version.file_url.name
     version.file_url = ""
     version.size_bytes = 0
     version.save(update_fields=["file_url", "size_bytes", "updated_at"])
-    url = f"{CLOUDFLARE_R2_PUBLIC_BASE_URL}/media/{name}"
-    transaction.on_commit(lambda: delete_storage_files_task.delay([name]), robust=True)
-    transaction.on_commit(lambda: purge_cdn_urls([url]), robust=True)
+    transaction.on_commit(lambda: delete_withdrawn_export_task.delay(name), robust=True)
+
+
+def delete_withdrawn_export(name: str) -> bool:
+    """Delete a withdrawn export's file, then purge its URL; return whether it was deleted.
+
+    Purged only once the file is gone: purged before, a request could fill the edge cache again
+    from the file still in storage. Under the name's storage lock, which the sync holds while
+    writing an export, a file that an export row names again (the quality was shown again
+    meanwhile) is kept.
+    """
+    from apps.content.repositories.storage_key_locks import lock_storage_keys
+
+    with transaction.atomic():
+        lock_storage_keys([name])
+        if AssetVersion.objects.filter(file_url=name).exists():
+            logger.info(f"Withdrawn recitation export written again, kept [name={name}]")
+            return False
+        try:
+            default_storage.delete(name)
+        except Exception as exc:
+            logger.warning(f"Failed to delete withdrawn recitation export [name={name}]: {exc}")
+            return False
+    purge_cdn_urls([f"{CLOUDFLARE_R2_PUBLIC_BASE_URL}/media/{name}"])
+    return True
 
 
 def withdraw_recitation_exports(asset_id: int, quality_slugs: list[str]) -> None:
@@ -198,6 +222,9 @@ def sync_asset_recitations_json_file(asset_id: int, quality_id: int | None = Non
 
     # Atomic write to this quality's version file
     with transaction.atomic():
+        # The lock a withdrawn export's deletion takes: it can't delete a file written again
+        # under the same name before this row names it.
+        lock_storage_keys([version.file_url.field.generate_filename(version, filename)])
         content = ContentFile(payload_bytes)
         version.file_url.save(filename, content, save=False)
         version.size_bytes = len(payload_bytes)

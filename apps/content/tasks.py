@@ -433,6 +433,17 @@ def slice_all_recitation_tracks_task() -> dict:
     return {"scheduled_count": len(track_ids)}
 
 
+@shared_task(ignore_result=True)
+def delete_withdrawn_export_task(name: str) -> None:
+    """Delete a withdrawn recitation export's file, then purge its URL (see
+    ``delete_withdrawn_export``)."""
+    from apps.content.services.admin.asset_recitation_json_file_sync_service import delete_withdrawn_export
+
+    logger.info(f"Task started [task=delete_withdrawn_export_task, name={name}]")
+    deleted = delete_withdrawn_export(name)
+    logger.info(f"Task completed [task=delete_withdrawn_export_task, name={name}, deleted={deleted}]")
+
+
 @shared_task(soft_time_limit=1500, time_limit=1560, ignore_result=True)
 def delete_storage_files_task(file_names: list[str]) -> None:
     """Best-effort removal of media files whose rows were bulk-deleted (no per-row post_delete)."""
