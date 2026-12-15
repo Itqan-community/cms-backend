@@ -167,6 +167,14 @@ class RecitationQualityService:
                 stored_ar, stored_en = self.repo.current_names(quality.pk)
                 merged_ar = name_fields.get("name_ar", stored_ar)
                 merged_en = name_fields.get("name_en", stored_en)
+                if not merged_ar and not merged_en:
+                    # The check above saw the names as loaded; a concurrent rename may have
+                    # cleared the other language since.
+                    raise ItqanError(
+                        error_name="quality_name_required",
+                        message=_("Quality name (Arabic or English) is required."),
+                        status_code=400,
+                    )
                 # ``name`` first: assigning it also writes the active language's translation, which
                 # both translations then overwrite with their merged values.
                 ordered_fields: dict[str, str | None] = {
