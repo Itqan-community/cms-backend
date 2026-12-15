@@ -963,6 +963,13 @@ class RecitationSurahTrackAdmin(AuditedModelAdmin):
         "channels",
     ]
 
+    def get_readonly_fields(self, request, obj=None):
+        readonly = list(super().get_readonly_fields(request, obj))
+        if obj is not None and obj.generated_from_id is not None:
+            # A copy's file is made by the generation job, with its duration, size and measurements.
+            readonly.append("audio_file")
+        return readonly
+
     @admin.display(description="Surah Name (AR)", ordering="surah_number")
     def surah_name(self, obj: RecitationSurahTrack) -> str | None:
         if obj.surah_number:
