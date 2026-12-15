@@ -563,9 +563,20 @@ class RecitationVersionRepository:
     def point_track_at_audio(
         self, track_id: int, *, audio_name: str, size_bytes: int, duration_ms: int, original_filename: str
     ) -> str:
-        """Point a draft track at a version's audio file (no copy); return its old peaks name."""
+        """Point a draft track at a version's audio file (no copy); return its old peaks name.
+
+        The measured audio fields follow the file: taken from a row that still has it, else
+        cleared until the file is measured again (the caller queues that)."""
         track = RecitationSurahTrack.objects.get(pk=track_id)
         old_peaks = track.waveform_peaks.name if track.waveform_peaks else ""
+        measured = (
+            RecitationSurahTrack.objects.filter(audio_file=audio_name)
+            .filter(Q(sha256__gt="") | Q(bitrate_kbps__isnull=False))
+            .values(*AUDIO_FIELDS)
+            .first()
+        ) or {"bitrate_kbps": None, "sha256": "", "sample_rate_hz": None, "channels": None}
+        for field_name, value in measured.items():
+            setattr(track, field_name, value)
         track.audio_file = audio_name
         track.size_bytes = size_bytes
         track.duration_ms = duration_ms
@@ -580,6 +591,7 @@ class RecitationVersionRepository:
                 "original_filename",
                 "upload_finished_at",
                 "waveform_peaks",
+                *AUDIO_FIELDS,
                 "updated_at",
             ]
         )
