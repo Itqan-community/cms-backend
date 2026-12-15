@@ -433,14 +433,17 @@ def slice_all_recitation_tracks_task() -> dict:
     return {"scheduled_count": len(track_ids)}
 
 
-@shared_task(ignore_result=True)
-def delete_withdrawn_export_task(name: str) -> None:
+@shared_task(bind=True, max_retries=3, ignore_result=True)
+def delete_withdrawn_export_task(self, name: str) -> None:
     """Delete a withdrawn recitation export's file, then purge its URL (see
-    ``delete_withdrawn_export``)."""
+    ``delete_withdrawn_export``). A failed delete is retried a few times; the withdrawal also
+    recorded it in ``StorageDeletion``, so the daily cleanup deletes it if every retry fails."""
     from apps.content.services.admin.asset_recitation_json_file_sync_service import delete_withdrawn_export
 
-    logger.info(f"Task started [task=delete_withdrawn_export_task, name={name}]")
+    logger.info(f"Task started [task=delete_withdrawn_export_task, name={name}, retry={self.request.retries}]")
     deleted = delete_withdrawn_export(name)
+    if deleted is None and self.request.retries < self.max_retries:
+        raise self.retry(countdown=60 * 2**self.request.retries)
     logger.info(f"Task completed [task=delete_withdrawn_export_task, name={name}, deleted={deleted}]")
 
 
@@ -484,10 +487,12 @@ def delete_expired_storage_files_task() -> None:
     from apps.content.repositories.recitation_track import RecitationTrackRepository
     from apps.content.repositories.storage_deletion import StorageDeletionRepository
     from apps.content.repositories.storage_key_locks import lock_storage_keys
+    from apps.content.services.admin.asset_recitation_json_file_sync_service import purge_deleted_exports
 
     repo, tracks = StorageDeletionRepository(), RecitationTrackRepository()
     now = timezone.now()
     deleted = kept = failed = 0
+    gone: list[str] = []
     while chunk := repo.due(now=now, limit=_FILE_CLEANUP_CHUNK):
         with transaction.atomic():
             lock_storage_keys(chunk)
@@ -500,12 +505,16 @@ def delete_expired_storage_files_task() -> None:
                 try:
                     default_storage_delete(name)
                     deleted += 1
+                    gone.append(name)
                 except Exception as e:
                     failed += 1
                     retry.append(name)
                     logger.warning(f"Failed to delete file {name}: {e}")
             repo.forget(chunk, now=now)
             repo.defer(retry, keep_for=timedelta(days=1))
+    # Withdrawn exports are purged once deleted, so the edge can't serve them from cache.
+    if gone:
+        purge_deleted_exports(gone)
     logger.info(
         f"Task completed [task=delete_expired_storage_files_task, deleted={deleted}, kept={kept}, failed={failed}]"
     )

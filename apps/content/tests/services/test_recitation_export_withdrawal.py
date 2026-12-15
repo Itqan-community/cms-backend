@@ -3,6 +3,7 @@ published (B40's served_recitation_q). Hiding or unpublishing it withdraws the e
 or publishing it again rebuilds it. Generated qualities follow their source (B43)."""
 
 import contextlib
+from datetime import timedelta
 from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -14,7 +15,8 @@ from django.core.management import call_command
 from django.test import RequestFactory
 
 from apps.content import tasks
-from apps.content.models import Asset, AssetVersion, RecitationQuality, StatusChoice
+from apps.content.models import Asset, AssetVersion, RecitationQuality, StatusChoice, StorageDeletion
+from apps.content.repositories.storage_deletion import StorageDeletionRepository
 from apps.content.services.admin import asset_recitation_json_file_sync_service
 from apps.content.services.admin.asset_recitation_json_file_sync_service import (
     delete_withdrawn_export,
@@ -250,5 +252,76 @@ class RecitationExportWithdrawalTest(RecitationVersionTestMixin, BaseTestCase):
 
         # Assert
         self.assertFalse(deleted)
+        self.assertTrue(default_storage.exists(name))
+        purge.assert_not_called()
+
+    def test_withdraw_where_delete_fails_should_keep_the_deletion_pending(self):
+        # Arrange
+        name = self.export(self.echo).file_url.name
+
+        # Act
+        with (
+            patch.object(default_storage, "delete", side_effect=OSError("storage down")),
+            patch.object(tasks.delete_withdrawn_export_task, "retry", side_effect=OSError("no retry")),
+            contextlib.suppress(OSError),
+        ):
+            self.set_visible(self.echo, False)
+
+        # Assert: the daily cleanup deletes it then.
+        self.assertTrue(StorageDeletion.objects.filter(name=name).exists())
+        self.assertTrue(default_storage.exists(name))
+
+    def test_withdraw_where_deleted_should_leave_nothing_pending(self):
+        # Arrange
+        name = self.export(self.echo).file_url.name
+
+        # Act
+        self.set_visible(self.echo, False)
+
+        # Assert
+        self.assertFalse(StorageDeletion.objects.filter(name=name).exists())
+
+    def test_delete_withdrawn_export_task_where_delete_fails_should_retry(self):
+        # Arrange: withdrawn (no row names the file any more).
+        name = self.export(self.echo).file_url.name
+        AssetVersion.objects.filter(file_url=name).update(file_url="")
+
+        # Act
+        with (
+            patch.object(default_storage, "delete", side_effect=OSError("storage down")),
+            patch.object(tasks.delete_withdrawn_export_task, "retry", side_effect=RuntimeError("retried")) as retry,
+            self.assertRaises(RuntimeError),
+        ):
+            tasks.delete_withdrawn_export_task.apply(args=[name]).get()
+
+        # Assert
+        retry.assert_called_once()
+
+    def test_delete_expired_storage_files_where_a_withdrawn_export_is_due_should_delete_and_purge_it(self):
+        # Arrange: a withdrawal whose deletion failed.
+        name = self.export(self.echo).file_url.name
+        AssetVersion.objects.filter(file_url=name).update(file_url="")
+        StorageDeletionRepository().defer([name], keep_for=timedelta(0))
+
+        # Act
+        with patch.object(asset_recitation_json_file_sync_service, purge_cdn_urls.__name__) as purge:
+            tasks.delete_expired_storage_files_task()
+
+        # Assert
+        self.assertFalse(default_storage.exists(name))
+        self.assertFalse(StorageDeletion.objects.filter(name=name).exists())
+        purge.assert_called_once()
+        self.assertTrue(purge.call_args.args[0][0].endswith(name))
+
+    def test_delete_expired_storage_files_where_export_written_again_should_keep_it(self):
+        # Arrange: due for deletion, but the quality was shown again and its export rewritten.
+        name = self.export(self.echo).file_url.name
+        StorageDeletionRepository().defer([name], keep_for=timedelta(0))
+
+        # Act
+        with patch.object(asset_recitation_json_file_sync_service, purge_cdn_urls.__name__) as purge:
+            tasks.delete_expired_storage_files_task()
+
+        # Assert
         self.assertTrue(default_storage.exists(name))
         purge.assert_not_called()

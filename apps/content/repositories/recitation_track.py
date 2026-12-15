@@ -8,6 +8,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.content.models import (
+    AssetVersion,
     RecitationAyahTiming,
     RecitationSentenceTiming,
     RecitationSurahTrack,
@@ -135,11 +136,13 @@ class RecitationTrackRepository:
 
     def get_file_names_in_use(self, names: list[str]) -> set[str]:
         """The subset of ``names`` that a track (draft or published), an ayah timing or a
-        recitation version still stores (B40: they share audio files)."""
+        recitation version still stores (B40: they share audio files), or that an export
+        row names again (a withdrawn JSON export written again)."""
         in_use = set(self.model.objects.filter(audio_file__in=names).values_list("audio_file", flat=True))
         in_use |= set(RecitationVersionTrack.objects.filter(audio_name__in=names).values_list("audio_name", flat=True))
         in_use |= set(self.model.objects.filter(waveform_peaks__in=names).values_list("waveform_peaks", flat=True))
         in_use |= set(RecitationAyahTiming.objects.filter(audio_file__in=names).values_list("audio_file", flat=True))
+        in_use |= set(AssetVersion.objects.filter(file_url__in=names).values_list("file_url", flat=True))
         return in_use
 
     def save_waveform_peaks(self, track: RecitationSurahTrack, peaks: bytes) -> None:
