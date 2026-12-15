@@ -490,9 +490,20 @@ class RecitationVersionService:
         )
         new_track_ids = self.repo.create_published_tracks(quality, to_create)
         self.repo.set_published_version(quality, version, reason=reason)
+        self._measure_unmeasured_after_commit(new_track_ids)
 
         self._after_publish_commit(quality, version, new_track_ids, cleanup, first=not notify)
         return len(to_create), len(stale)
+
+    def _measure_unmeasured_after_commit(self, track_ids: list[int]) -> None:
+        """Measure the files of new published rows whose audio fields no row kept (B43): a
+        version can hold a file that no draft or published row points at any more."""
+        from apps.content.tasks import compute_track_waveform_peaks_task
+
+        for track_id in self.repo.unmeasured_track_ids(track_ids):
+            transaction.on_commit(
+                lambda t=track_id: compute_track_waveform_peaks_task.delay(t, audio_fields_only=True), robust=True
+            )
 
     def _publish_copies_locked(self, source: RecitationQuality, version: AssetVersion, *, reason: str) -> None:
         """Serve each generated quality's version named like ``version``. A generated quality
