@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from array import array
+import contextlib
 from datetime import timedelta
 from io import StringIO
 import json
@@ -586,6 +587,50 @@ class TestRecitationQualityGenerationService(BaseTestCase):
         self.track.refresh_from_db()
         self.assertEqual(RecitationSurahTrack.GenerationStatus.FAILED, self.track.generation_status)
         self.assertEqual("storage_error", self.track.generation_error)
+
+    def _storage_failure_while_running(self):
+        def fail(track_id):
+            RecitationSurahTrack.objects.filter(pk=track_id).update(
+                generation_status=RecitationSurahTrack.GenerationStatus.RUNNING
+            )
+            raise ItqanError(error_name="storage_error", message="down", status_code=503)
+
+        return patch.object(
+            RecitationQualityGenerationService,
+            RecitationQualityGenerationService.generate_for_track.__name__,
+            side_effect=fail,
+        )
+
+    def test_generate_track_qualities_task_where_storage_retry_queued_should_put_the_job_back_to_pending(self):
+        # Arrange
+        from celery.exceptions import Retry
+
+        # Act
+        with (
+            self._storage_failure_while_running(),
+            patch.object(generate_track_qualities_task, "retry", side_effect=Retry()) as retry,
+            contextlib.suppress(Retry),  # eager runs re-raise it
+        ):
+            generate_track_qualities_task.apply(args=[self.track.id])
+
+        # Assert: pending (never "interrupted" while it waits in the queue) until the retry claims it.
+        retry.assert_called_once()
+        self.track.refresh_from_db()
+        self.assertEqual(RecitationSurahTrack.GenerationStatus.PENDING, self.track.generation_status)
+
+    def test_generate_track_qualities_task_where_retry_cannot_be_queued_should_mark_failed(self):
+        # Act
+        with (
+            self._storage_failure_while_running(),
+            patch.object(generate_track_qualities_task, "retry", side_effect=ConnectionError("broker down")),
+        ):
+            result = generate_track_qualities_task.apply(args=[self.track.id]).get()
+
+        # Assert
+        self.assertIsNone(result)
+        self.track.refresh_from_db()
+        self.assertEqual(RecitationSurahTrack.GenerationStatus.FAILED, self.track.generation_status)
+        self.assertEqual("queue_unavailable", self.track.generation_error)
 
 
 class TestGenerateLowerQualitiesCommand(BaseTestCase):
