@@ -281,7 +281,12 @@ class RecitationQualityGenerationService:
         if not bitrates:
             return result
 
-        self.repository.set_generation_status(track.id, RecitationSurahTrack.GenerationStatus.RUNNING)
+        # Claimed against the file being read: a duplicate message, or one for audio a restore
+        # has replaced since, finds nothing to claim and does nothing.
+        audio_name = track.audio_file.name
+        if not self.repository.claim_generation(track.id, audio_name):
+            logger.info(f"Generation job not pending for this file, skipping [track_id={track.id}]")
+            return result
         temp_dir: Path | None = None
         try:
             temp_dir = Path(tempfile.mkdtemp(prefix="generated-qualities-"))
@@ -310,9 +315,13 @@ class RecitationQualityGenerationService:
                             sha256=sha256,
                             offset_ms=offset_ms,
                             quality_names=generated_quality_names(track.quality, bitrate),
+                            source_audio_name=audio_name,
                         )
                         if copy is None:
-                            logger.info(f"Source track deleted while generating, stopping [track_id={track.id}]")
+                            logger.info(
+                                f"Source track deleted or its audio replaced while generating, stopping "
+                                f"[track_id={track.id}]"
+                            )
                             return result
                         schedule_after_timings_copy(copy, peaks=True)
                 except (ClientError, BotoCoreError, OSError) as exc:
@@ -325,12 +334,12 @@ class RecitationQualityGenerationService:
                 result["generated"].append({"bitrate_kbps": bitrate, "track_id": copy.track.id, "offset_ms": offset_ms})
         except ItqanError as exc:
             if exc.error_name != "storage_error":
-                self.mark_failed(track.id, exc.error_name)
+                self.mark_failed(track.id, exc.error_name, audio_name=audio_name)
             raise
         except Exception:
             # Anything unforeseen (a full disk, a time limit): store it, or the track stays
             # "running" and no retry would take it.
-            self.mark_failed(track.id, "unexpected_error")
+            self.mark_failed(track.id, "unexpected_error", audio_name=audio_name)
             raise
         finally:
             if temp_dir is not None:
@@ -341,7 +350,7 @@ class RecitationQualityGenerationService:
             if result["generated"]
             else RecitationSurahTrack.GenerationStatus.SKIPPED
         )
-        self.repository.set_generation_status(track.id, status)
+        self.repository.set_generation_status(track.id, status, audio_name=audio_name)
         logger.info(
             f"Generated qualities [track_id={track.id}, asset_id={track.asset_id}, "
             f"generated={[g['bitrate_kbps'] for g in result['generated']]}, skipped={result['skipped']}]"
@@ -446,9 +455,12 @@ class RecitationQualityGenerationService:
                     transaction.on_commit(lambda t=track_id: dispatch_generation(t), robust=True)
         return {**counts, "dry_run": dry_run}
 
-    def mark_failed(self, track_id: int, error_name: str) -> None:
-        """Store the failure as its error code; the portal words it in the reader's language."""
-        self.repository.set_generation_status(track_id, RecitationSurahTrack.GenerationStatus.FAILED, error_name[:500])
+    def mark_failed(self, track_id: int, error_name: str, *, audio_name: str | None = None) -> None:
+        """Store the failure as its error code; the portal words it in the reader's language.
+        With ``audio_name``, only while the job still holds that file (see set_generation_status)."""
+        self.repository.set_generation_status(
+            track_id, RecitationSurahTrack.GenerationStatus.FAILED, error_name[:500], audio_name=audio_name
+        )
 
     def sync_timings(self, source_track_ids: list[int]) -> int:
         """Copy each source's current timings onto its generated tracks; return how many were updated."""
