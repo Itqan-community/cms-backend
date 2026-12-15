@@ -494,6 +494,26 @@ class TestRecitationQualityGenerationService(BaseTestCase):
             RecitationSurahTrack.objects.get(pk=self.track.pk).generation_status,
         )
 
+    def test_generate_for_track_where_storage_fails_should_name_the_claimed_file_for_the_retry(self):
+        # Arrange
+        from apps.content.repositories.recitation_generated_track import RecitationGeneratedTrackRepository
+
+        claimed = self.track.audio_file.name
+
+        # Act
+        with (
+            self._patch_run(side_effect=_fake_ffmpeg()),
+            patch.object(
+                RecitationGeneratedTrackRepository, "store_generated_track", side_effect=OSError(5, "I/O error")
+            ),
+            self.assertRaises(ItqanError) as ctx,
+        ):
+            self.service.generate_for_track(self.track.id)
+
+        # Assert
+        self.assertEqual("storage_error", ctx.exception.error_name)
+        self.assertEqual({"audio_name": claimed}, ctx.exception.extra)
+
     def test_generate_for_track_where_copy_transaction_fails_after_storing_should_clean_up_the_file(self):
         # Arrange
         from apps.content import tasks
@@ -608,12 +628,20 @@ class TestRecitationQualityGenerationService(BaseTestCase):
         self.assertEqual(RecitationSurahTrack.GenerationStatus.FAILED, self.track.generation_status)
         self.assertEqual("storage_error", self.track.generation_error)
 
-    def _storage_failure_while_running(self):
+    def _storage_failure_while_running(self, *, replaced_by_status=None):
+        """The job claims the track's file, then hits a storage error. With ``replaced_by_status``,
+        a restore meanwhile gave the track other audio and its own job is in that state."""
+
         def fail(track_id):
+            claimed = RecitationSurahTrack.objects.get(pk=track_id).audio_file.name
             RecitationSurahTrack.objects.filter(pk=track_id).update(
                 generation_status=RecitationSurahTrack.GenerationStatus.RUNNING
             )
-            raise ItqanError(error_name="storage_error", message="down", status_code=503)
+            if replaced_by_status is not None:
+                RecitationSurahTrack.objects.filter(pk=track_id).update(
+                    audio_file="uploads/restored.mp3", generation_status=replaced_by_status
+                )
+            raise ItqanError(error_name="storage_error", message="down", status_code=503, extra={"audio_name": claimed})
 
         return patch.object(
             RecitationQualityGenerationService,
@@ -651,6 +679,52 @@ class TestRecitationQualityGenerationService(BaseTestCase):
         self.track.refresh_from_db()
         self.assertEqual(RecitationSurahTrack.GenerationStatus.FAILED, self.track.generation_status)
         self.assertEqual("queue_unavailable", self.track.generation_error)
+
+    def test_generate_track_qualities_task_where_audio_replaced_and_retry_queued_should_leave_the_new_job_running(
+        self,
+    ):
+        # Arrange
+        from celery.exceptions import Retry
+
+        # Act
+        with (
+            self._storage_failure_while_running(replaced_by_status=RecitationSurahTrack.GenerationStatus.RUNNING),
+            patch.object(generate_track_qualities_task, "retry", side_effect=Retry()),
+            contextlib.suppress(Retry),
+        ):
+            generate_track_qualities_task.apply(args=[self.track.id])
+
+        # Assert
+        self.track.refresh_from_db()
+        self.assertEqual(RecitationSurahTrack.GenerationStatus.RUNNING, self.track.generation_status)
+
+    def test_generate_track_qualities_task_where_audio_replaced_and_retry_cannot_be_queued_should_leave_the_new_job_pending(
+        self,
+    ):
+        # Act
+        with (
+            self._storage_failure_while_running(replaced_by_status=RecitationSurahTrack.GenerationStatus.PENDING),
+            patch.object(generate_track_qualities_task, "retry", side_effect=ConnectionError("broker down")),
+        ):
+            generate_track_qualities_task.apply(args=[self.track.id]).get()
+
+        # Assert
+        self.track.refresh_from_db()
+        self.assertEqual(RecitationSurahTrack.GenerationStatus.PENDING, self.track.generation_status)
+
+    def test_generate_track_qualities_task_where_audio_replaced_and_retries_exhausted_should_leave_the_new_job_running(
+        self,
+    ):
+        # Act
+        with (
+            self._storage_failure_while_running(replaced_by_status=RecitationSurahTrack.GenerationStatus.RUNNING),
+            patch.object(generate_track_qualities_task, "max_retries", 0),
+        ):
+            generate_track_qualities_task.apply(args=[self.track.id]).get()
+
+        # Assert
+        self.track.refresh_from_db()
+        self.assertEqual(RecitationSurahTrack.GenerationStatus.RUNNING, self.track.generation_status)
 
     def _age_request(self, minutes: int) -> None:
         RecitationSurahTrack.objects.filter(pk=self.track.pk).update(
