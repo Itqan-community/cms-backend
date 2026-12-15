@@ -108,6 +108,9 @@ class RecitationQualityRepository:
             changed.append(generated)
         return changed
 
-    def delete_quality(self, quality: RecitationQuality) -> None:
-        """Delete a quality. Its tracks and their ayah timings cascade with it."""
+    def delete_quality(self, quality: RecitationQuality) -> list[RecitationQuality]:
+        """Delete a quality. Its tracks and their ayah timings cascade with it, and so do the
+        qualities generated from it (B43), which are returned so their caches can be cleared."""
+        generated = list(RecitationQuality.objects.filter(generated_from=quality))
         quality.delete()
+        return generated
