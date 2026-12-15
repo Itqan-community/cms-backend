@@ -11,7 +11,7 @@ from unittest.mock import patch
 from django.core.cache import cache as django_cache
 from oauth2_provider.models import Application
 
-from apps.content.models import AssetVersion, RecitationQuality, RecitationSurahTrack
+from apps.content.models import AssetVersion, RecitationAyahTiming, RecitationQuality, RecitationSurahTrack
 from apps.content.services.admin import audio_probe as audio_probe_module
 from apps.content.services.admin.recitation_quality_generation_service import RecitationQualityGenerationService
 from apps.content.services.recitation_version import RecitationVersionService
@@ -128,6 +128,35 @@ class GeneratedQualityVersionsTest(RecitationVersionTestMixin, BaseTestCase):
         with self.assertRaises(ItqanError) as ctx:
             self.service.create(self.quality, user=self.user)
         self.assertEqual("generation_in_progress", ctx.exception.error_name)
+
+    def test_create_where_timing_sync_never_ran_should_freeze_the_copies_with_the_sources_timings(self):
+        # Arrange: a timing edit whose sync task was lost (broker down) left the copy behind.
+        track = self.upload_with_copy()
+        RecitationAyahTiming.objects.filter(track=track, ayah_key="1:2").update(start_ms=1500, end_ms=2500)
+
+        # Act
+        with self.captureOnCommitCallbacks(execute=False):
+            self.service.create(self.quality, user=self.user)
+
+        # Assert
+        copy = RecitationSurahTrack.objects.get(quality=self.generated, is_published=False)
+        self.assertEqual(
+            (1500, 2500),
+            RecitationAyahTiming.objects.filter(track=copy, ayah_key="1:2").values_list("start_ms", "end_ms").get(),
+        )
+
+    def test_create_where_copies_already_in_step_should_not_copy_timings_again(self):
+        # Arrange
+        self.upload_with_copy()
+
+        # Act
+        with patch(
+            "apps.content.repositories.recitation_generated_track.RecitationGeneratedTrackRepository.copy_timings"
+        ) as copy_timings:
+            self.service.create(self.quality, user=self.user)
+
+        # Assert
+        copy_timings.assert_not_called()
 
     def test_restore_where_copies_still_being_made_should_raise_generation_in_progress(self):
         # Arrange: the restore would first save the draft as a version, which needs the copies.

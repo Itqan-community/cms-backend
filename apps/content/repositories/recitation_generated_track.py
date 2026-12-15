@@ -275,7 +275,30 @@ class RecitationGeneratedTrackRepository:
             timing_source._state.adding = True
             timing_source.save()
 
+        # What was copied, so freezing a version can tell a timing sync that never ran.
+        from apps.content.repositories.recitation_version import RecitationVersionRepository
+
+        fingerprint = RecitationVersionRepository().timing_fingerprints([source.id])[source.id]
+        self.model.objects.filter(pk=generated.id).update(copied_timings_fingerprint=fingerprint or "")
         return TimingsCopy(track=generated, stale_files=stale_files)
+
+    def copies_with_stale_timings(
+        self, source_fingerprints: dict[int, str | None]
+    ) -> list[tuple[RecitationSurahTrack, RecitationSurahTrack]]:
+        """(source, copy) draft pairs whose copy doesn't hold the source's current timings
+        (``source_fingerprints``: source track id -> its timing fingerprint). Copies are row-locked."""
+        if not source_fingerprints:
+            return []
+        copies = list(
+            RecitationSurahTrack.objects.filter(generated_from_id__in=source_fingerprints, is_published=False)
+            .select_for_update(of=("self",))
+            .order_by("id")
+        )
+        stale = [c for c in copies if c.copied_timings_fingerprint != (source_fingerprints[c.generated_from_id] or "")]
+        if not stale:
+            return []
+        sources = RecitationSurahTrack.objects.in_bulk({c.generated_from_id for c in stale})
+        return [(sources[c.generated_from_id], c) for c in stale]
 
     def generated_tracks_of(self, source_ids: list[int], lock: bool = False) -> list[RecitationSurahTrack]:
         qs = RecitationSurahTrack.objects.filter(generated_from_id__in=source_ids).select_related("quality")

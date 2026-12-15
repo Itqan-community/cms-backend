@@ -1776,6 +1776,15 @@ class RecitationSurahTrack(DeleteFilesOnDeleteMixin, BaseModel):
             "The source's timings are copied with this offset added."
         ),
     )
+    copied_timings_fingerprint = models.CharField(
+        max_length=64,
+        null=True,
+        blank=True,
+        help_text=(
+            "Generated tracks: timing fingerprint of the source when its timings were last copied here "
+            "('' for no timings, null if never), so freezing a version can tell a missed timing sync."
+        ),
+    )
     generation_status = models.CharField(
         max_length=10,
         choices=GenerationStatus.choices,
