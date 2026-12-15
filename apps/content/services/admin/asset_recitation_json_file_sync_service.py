@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from datetime import timedelta
 import json
 import logging
+import re
 
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
@@ -10,7 +12,15 @@ from django.db.models import Exists, F, OuterRef, Q
 from django.utils.translation import gettext_lazy as _
 
 from apps.content.api.recitation_audio_schemas import track_audio_fields
-from apps.content.models import Asset, AssetVersion, CategoryChoice, RecitationQuality, RecitationSurahTrack
+from apps.content.models import (
+    Asset,
+    AssetVersion,
+    CategoryChoice,
+    RecitationQuality,
+    RecitationSurahTrack,
+    StorageDeletion,
+)
+from apps.content.repositories.storage_deletion import StorageDeletionRepository
 from apps.content.repositories.storage_key_locks import lock_storage_keys
 from apps.core.cdn import purge_cdn_urls
 from apps.core.mixins.constants import QURAN_SURAHS
@@ -103,11 +113,15 @@ def _withdraw_export(version: AssetVersion) -> None:
     version.file_url = ""
     version.size_bytes = 0
     version.save(update_fields=["file_url", "size_bytes", "updated_at"])
+    # Recorded with the withdrawal, so a deletion that fails (or never runs) is done by the
+    # daily ``delete_expired_storage_files_task``; the task forgets it once the file is gone.
+    StorageDeletionRepository().defer([name], keep_for=timedelta(0))
     transaction.on_commit(lambda: delete_withdrawn_export_task.delay(name), robust=True)
 
 
-def delete_withdrawn_export(name: str) -> bool:
-    """Delete a withdrawn export's file, then purge its URL; return whether it was deleted.
+def delete_withdrawn_export(name: str) -> bool | None:
+    """Delete a withdrawn export's file, then purge its URL. Returns True when deleted, False when
+    kept (named again), None when the delete failed: its pending deletion stays recorded.
 
     Purged only once the file is gone: purged before, a request could fill the edge cache again
     from the file still in storage. Under the name's storage lock, which the sync holds while
@@ -120,14 +134,26 @@ def delete_withdrawn_export(name: str) -> bool:
         lock_storage_keys([name])
         if AssetVersion.objects.filter(file_url=name).exists():
             logger.info(f"Withdrawn recitation export written again, kept [name={name}]")
+            StorageDeletion.objects.filter(name=name).delete()
             return False
         try:
             default_storage.delete(name)
         except Exception as exc:
             logger.warning(f"Failed to delete withdrawn recitation export [name={name}]: {exc}")
-            return False
+            return None
+        StorageDeletion.objects.filter(name=name).delete()
     purge_cdn_urls([f"{CLOUDFLARE_R2_PUBLIC_BASE_URL}/media/{name}"])
     return True
+
+
+# An export's storage name: ``..._recitations.json``, or with the suffix storage adds to a taken name.
+_EXPORT_NAME = re.compile(r"_recitations(_[A-Za-z0-9]{7})?\.json$")
+
+
+def purge_deleted_exports(names: list[str]) -> None:
+    """Purge the URLs of the recitation exports among ``names``, files the daily cleanup has just
+    deleted (withdrawals whose own deletion failed)."""
+    purge_cdn_urls([f"{CLOUDFLARE_R2_PUBLIC_BASE_URL}/media/{name}" for name in names if _EXPORT_NAME.search(name)])
 
 
 def withdraw_recitation_exports(asset_id: int, quality_slugs: list[str]) -> None:
