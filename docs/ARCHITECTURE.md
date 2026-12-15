@@ -1198,9 +1198,12 @@ timings only once a version is **approved and published**. Design:
   `recitation_quality` empty) are built from the published rows; `Asset.get_published_version`
   ignores numbered recitation versions and withdrawn exports (`served_newest_wins_version_q`).
   An export is served only while apps get its quality (visible, with a published version).
-  Hiding, unpublishing or deleting a quality withdraws it: the row keeps its name, its file is
-  deleted from storage after commit and its URL purged (best effort), so the gallery download
-  falls back to a served quality's export. Showing or publishing the quality again writes the
+  Hiding, unpublishing or deleting a quality withdraws it: the row keeps its name and loses its
+  file, so the gallery download falls back to a served quality's export. After commit
+  `delete_withdrawn_export_task` deletes the file (unless an export row names it again) and only
+  then purges its URL (best effort). The deletion is also recorded in `StorageDeletion`, so one
+  that keeps failing after the task's retries is done by the daily
+  `delete_expired_storage_files_task`, which purges deleted exports too. Showing or publishing the quality again writes the
   export again under the same name. Generated qualities follow their source.
   `manage.py withdraw_unserved_recitation_exports` withdraws the exports written before this.
 - **APIs.**
