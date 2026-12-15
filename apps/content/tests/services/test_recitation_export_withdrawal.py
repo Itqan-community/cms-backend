@@ -2,11 +2,14 @@
 published (B40's served_recitation_q). Hiding or unpublishing it withdraws the export; showing
 or publishing it again rebuilds it. Generated qualities follow their source (B43)."""
 
+from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib.admin.sites import site
+from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
+from django.core.management import call_command
 from django.test import RequestFactory
 
 from apps.content.models import Asset, AssetVersion, RecitationQuality, StatusChoice
@@ -130,6 +133,18 @@ class RecitationExportWithdrawalTest(RecitationVersionTestMixin, BaseTestCase):
         # Assert
         self.assertTrue(self.export(copy).file_url)
 
+    def test_delete_quality_should_withdraw_its_export(self):
+        # Arrange
+        name = self.export(self.echo).file_url.name
+
+        # Act
+        with self.captureOnCommitCallbacks(execute=True):
+            RecitationQualityService().delete_quality(asset_id=self.asset.id, quality_slug=self.echo.slug)
+
+        # Assert
+        self.assertFalse(self.export(self.echo).file_url)
+        self.assertFalse(default_storage.exists(name))
+
     def test_gallery_download_where_newest_export_withdrawn_should_link_the_served_qualitys_export(self):
         # Arrange: the default quality is published too; the echo quality's export is the newest.
         self.make_track(1)
@@ -149,6 +164,22 @@ class RecitationExportWithdrawalTest(RecitationVersionTestMixin, BaseTestCase):
         self.assertEqual(200, response.status_code, response.content)
         self.assertIn(f"_{self.quality.slug}_recitations", response.json()["download_url"])
 
+    def test_withdraw_unserved_recitation_exports_should_withdraw_only_exports_of_unserved_qualities(self):
+        # Arrange: written before hiding withdrew exports; plus a legacy row matching no quality.
+        RecitationQuality.objects.filter(pk=self.echo.pk).update(is_visible=False)
+        legacy = AssetVersion.objects.create(
+            asset=self.asset, name="legacy", file_url=ContentFile(b"[]", name="legacy.json")
+        )
+
+        # Act
+        with self.captureOnCommitCallbacks(execute=True):
+            call_command("withdraw_unserved_recitation_exports", stdout=StringIO())
+
+        # Assert
+        self.assertFalse(self.export(self.echo).file_url)
+        legacy.refresh_from_db()
+        self.assertTrue(legacy.file_url)
+
     def test_admin_save_where_quality_hidden_should_withdraw_its_export(self):
         # Arrange
         request = RequestFactory().post("/")
@@ -163,15 +194,3 @@ class RecitationExportWithdrawalTest(RecitationVersionTestMixin, BaseTestCase):
 
         # Assert
         self.assertFalse(self.export(self.echo).file_url)
-
-    def test_delete_quality_should_withdraw_its_export(self):
-        # Arrange
-        name = self.export(self.echo).file_url.name
-
-        # Act
-        with self.captureOnCommitCallbacks(execute=True):
-            RecitationQualityService().delete_quality(asset_id=self.asset.id, quality_slug=self.echo.slug)
-
-        # Assert
-        self.assertFalse(self.export(self.echo).file_url)
-        self.assertFalse(default_storage.exists(name))
