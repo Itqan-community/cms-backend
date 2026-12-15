@@ -344,6 +344,7 @@ class RecitationQualityGenerationService:
                 copy_probe = probe_audio(copy_path)
                 offset_ms = measure_offset_ms(source_path, copy_path)
                 sha256 = file_sha256(copy_path)
+                stored_files: list[str] = []
                 try:
                     with transaction.atomic():
                         copy = self.repository.store_generated_track(
@@ -355,6 +356,7 @@ class RecitationQualityGenerationService:
                             offset_ms=offset_ms,
                             quality_names=generated_quality_names(track.quality, bitrate),
                             source_audio_name=audio_name,
+                            stored_files=stored_files,
                         )
                         if copy is None:
                             logger.info(
@@ -364,12 +366,16 @@ class RecitationQualityGenerationService:
                             return result
                         schedule_after_timings_copy(copy, peaks=True)
                 except (ClientError, BotoCoreError, OSError) as exc:
+                    _clean_up_after_rollback(stored_files)
                     logger.warning("Failed to store generated copy of track %s", track.id, exc_info=True)
                     raise ItqanError(
                         error_name="storage_error",
                         message=_("Failed to store a generated copy of track {track_id}.").format(track_id=track.id),
                         status_code=503,
                     ) from exc
+                except BaseException:
+                    _clean_up_after_rollback(stored_files)
+                    raise
                 result["generated"].append({"bitrate_kbps": bitrate, "track_id": copy.track.id, "offset_ms": offset_ms})
         except ItqanError as exc:
             if exc.error_name != "storage_error":
@@ -517,6 +523,18 @@ class RecitationQualityGenerationService:
                     schedule_after_timings_copy(self.repository.copy_timings(source, generated), peaks=False)
                     updated += 1
         return updated
+
+
+def _clean_up_after_rollback(stored_files: list[str]) -> None:
+    """A copy's transaction rolled back after its file was stored: no row names that file now.
+    The cleanup is reference-checked, so a file some row does name is kept."""
+    from apps.content.tasks import delete_recitation_track_files_task
+
+    if stored_files:
+        try:
+            delete_recitation_track_files_task.delay(sorted(stored_files))
+        except Exception:
+            logger.exception(f"Failed to queue the cleanup of rolled-back copies [files={stored_files}]")
 
 
 def schedule_after_timings_copy(copy: TimingsCopy, *, peaks: bool) -> None:

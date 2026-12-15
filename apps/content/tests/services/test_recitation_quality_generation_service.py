@@ -494,6 +494,26 @@ class TestRecitationQualityGenerationService(BaseTestCase):
             RecitationSurahTrack.objects.get(pk=self.track.pk).generation_status,
         )
 
+    def test_generate_for_track_where_copy_transaction_fails_after_storing_should_clean_up_the_file(self):
+        # Arrange
+        from apps.content import tasks
+        from apps.content.repositories.recitation_generated_track import RecitationGeneratedTrackRepository
+
+        # Act
+        with (
+            self._patch_run(side_effect=_fake_ffmpeg()),
+            patch.object(RecitationGeneratedTrackRepository, "copy_timings", side_effect=RuntimeError("db down")),
+            patch.object(tasks.delete_recitation_track_files_task, "delay") as cleanup,
+            self.assertRaises(RuntimeError),
+        ):
+            self.service.generate_for_track(self.track.id)
+
+        # Assert: the stored file is handed to the reference-checked cleanup; no row names it.
+        cleanup.assert_called_once()
+        (names,) = cleanup.call_args.args
+        self.assertEqual(1, len(names))
+        self.assertFalse(RecitationSurahTrack.objects.filter(audio_file=names[0]).exists())
+
     def test_generate_for_track_where_track_is_a_copy_should_do_nothing(self):
         # Arrange
         self._generate()
