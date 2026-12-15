@@ -89,3 +89,22 @@ class GeneratedQualityAdminTest(BaseTestCase):
         copy.refresh_from_db()
         self.assertFalse(copy.is_visible)
         self.assertEqual({source.pk, copy.pk}, {c.args[1].pk for c in invalidate.call_args_list})
+
+    def test_generated_track_form_should_not_edit_its_audio_file(self):
+        # Arrange
+        source, copy_quality = self._source_with_copy()
+        source_track = RecitationSurahTrack.objects.create(
+            asset=source.asset, quality=source, surah_number=1, audio_file="uploads/001.mp3"
+        )
+        copy = RecitationSurahTrack.objects.create(
+            asset=source.asset,
+            quality=copy_quality,
+            surah_number=1,
+            audio_file="uploads/001-64.mp3",
+            generated_from=source_track,
+        )
+        admin_ = site._registry[RecitationSurahTrack]
+
+        # Act / Assert
+        self.assertNotIn("audio_file", admin_.get_form(self.request, copy).base_fields)
+        self.assertIn("audio_file", admin_.get_form(self.request, source_track).base_fields)
