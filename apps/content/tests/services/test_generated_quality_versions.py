@@ -129,6 +129,20 @@ class GeneratedQualityVersionsTest(RecitationVersionTestMixin, BaseTestCase):
             self.service.create(self.quality, user=self.user)
         self.assertEqual("generation_in_progress", ctx.exception.error_name)
 
+    def test_restore_where_copies_still_being_made_should_raise_generation_in_progress(self):
+        # Arrange: the restore would first save the draft as a version, which needs the copies.
+        self.upload_with_copy()
+        first = self.create_approved()
+        track = self.make_track(2)
+        RecitationSurahTrack.objects.filter(pk=track.pk).update(
+            generation_status=RecitationSurahTrack.GenerationStatus.PENDING, generation_bitrates_kbps=[64]
+        )
+
+        # Act / Assert
+        with self.assertRaises(ItqanError) as ctx:
+            self.service.restore(first, user=self.user)
+        self.assertEqual("generation_in_progress", ctx.exception.error_name)
+
     def test_create_should_freeze_the_copies_into_a_version_of_the_same_name_needing_no_review(self):
         # Arrange
         self.upload_with_copy()
