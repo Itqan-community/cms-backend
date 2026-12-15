@@ -581,13 +581,15 @@ def generate_track_qualities_task(self, track_id: int) -> dict | None:
         result = service.generate_for_track(track_id)
     except ItqanError as exc:
         if exc.error_name == "storage_error":
+            # The file the job claimed: a restore may have given the track other audio, with its own job.
+            audio_name = (exc.extra or {}).get("audio_name")
             if self.request.retries < self.max_retries:
                 logger.warning(
                     f"Retrying generate_track_qualities_task [task_id={self.request.id}, track_id={track_id}, "
                     f"retry={self.request.retries + 1}/{self.max_retries}]"
                 )
                 # Pending again until the retry claims it, so a long queue doesn't make it look interrupted.
-                service.repository.release_generation(track_id)
+                service.repository.release_generation(track_id, audio_name=audio_name)
                 try:
                     raise self.retry(exc=exc, countdown=60 * (self.request.retries + 1)) from exc
                 except Retry:
@@ -595,9 +597,9 @@ def generate_track_qualities_task(self, track_id: int) -> dict | None:
                 except Exception:
                     # The retry could not be queued: record it, or the track waits for a job forever.
                     logger.exception(f"Failed to queue the generation retry [track_id={track_id}]")
-                    service.repository.fail_pending_generation(track_id, "queue_unavailable")
+                    service.repository.fail_pending_generation(track_id, "queue_unavailable", audio_name=audio_name)
                     return None
-            service.mark_failed(track_id, exc.error_name)
+            service.mark_failed(track_id, exc.error_name, audio_name=audio_name)
         logger.error(
             f"Task failed [task=generate_track_qualities_task, task_id={self.request.id}, track_id={track_id}, "
             f"error_name={exc.error_name}]"

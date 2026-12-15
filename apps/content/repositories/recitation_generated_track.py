@@ -98,12 +98,15 @@ class RecitationGeneratedTrackRepository:
             self.model.objects.filter(pk__in=ids).update(updated_at=timezone.now())
         return ids
 
-    def release_generation(self, track_id: int) -> None:
+    def release_generation(self, track_id: int, *, audio_name: str | None) -> None:
         """Put a job that will be retried back to pending (running -> pending): a retry waiting in
-        a long transcode queue must not look interrupted, and the retry claims it again."""
-        self.model.objects.filter(pk=track_id, generation_status=RecitationSurahTrack.GenerationStatus.RUNNING).update(
-            generation_status=RecitationSurahTrack.GenerationStatus.PENDING, updated_at=timezone.now()
-        )
+        a long transcode queue must not look interrupted, and the retry claims it again. Only
+        while the track still holds the file the job claimed, so the job of a replacement file
+        is left alone."""
+        qs = self.model.objects.filter(pk=track_id, generation_status=RecitationSurahTrack.GenerationStatus.RUNNING)
+        if audio_name is not None:
+            qs = qs.filter(audio_file=audio_name)
+        qs.update(generation_status=RecitationSurahTrack.GenerationStatus.PENDING, updated_at=timezone.now())
 
     def claim_generation(self, track_id: int, audio_name: str) -> bool:
         """Take a pending job (pending -> running) for the track's current file; False when another
@@ -117,9 +120,13 @@ class RecitationGeneratedTrackRepository:
             ).update(generation_status=RecitationSurahTrack.GenerationStatus.RUNNING, updated_at=timezone.now())
         )
 
-    def fail_pending_generation(self, track_id: int, error: str) -> None:
-        """Mark the track failed with ``error`` if it is still waiting for its job (a job that started wins)."""
-        self.model.objects.filter(pk=track_id, generation_status=RecitationSurahTrack.GenerationStatus.PENDING).update(
+    def fail_pending_generation(self, track_id: int, error: str, *, audio_name: str | None = None) -> None:
+        """Mark the track failed with ``error`` if it is still waiting for its job (a job that started
+        wins). With ``audio_name``, only while the track still points at that file."""
+        qs = self.model.objects.filter(pk=track_id, generation_status=RecitationSurahTrack.GenerationStatus.PENDING)
+        if audio_name is not None:
+            qs = qs.filter(audio_file=audio_name)
+        qs.update(
             generation_status=RecitationSurahTrack.GenerationStatus.FAILED,
             generation_error=error,
             updated_at=timezone.now(),
