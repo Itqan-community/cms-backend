@@ -132,6 +132,18 @@ class RecitationGeneratedTrackRepository:
             updated_at=timezone.now(),
         )
 
+    def requested_bitrates_in_flight(self, track_ids: list[int]) -> dict[int, list[int]]:
+        """The bitrates asked for by those of ``track_ids`` whose copy job is pending or running."""
+        return dict(
+            self.model.objects.filter(
+                pk__in=track_ids,
+                generation_status__in=[
+                    RecitationSurahTrack.GenerationStatus.PENDING,
+                    RecitationSurahTrack.GenerationStatus.RUNNING,
+                ],
+            ).values_list("id", "generation_bitrates_kbps")
+        )
+
     def request_generation(self, track_ids: list[int], bitrates_kbps: list[int]) -> int:
         """Mark source tracks as waiting for the generation job with these bitrates."""
         return self.model.objects.filter(pk__in=track_ids, generated_from__isnull=True).update(

@@ -750,7 +750,10 @@ class RecitationVersionService:
         Copies of replaced or removed source audio are deleted (their file names are returned for
         the reference-checked cleanup); sources with new audio get their copies made again at
         the generated qualities' bitrates; copies of sources whose timings alone changed get the
-        restored timings. Returns the file names to clean up.
+        restored timings. A source whose own copy job was pending or running (possibly the first,
+        before any generated quality exists) gets it queued again for the restored audio, with
+        the bitrates it asked for: the old job will find the file replaced and store nothing.
+        Returns the file names to clean up.
         """
         from apps.content.repositories.recitation_generated_track import RecitationGeneratedTrackRepository
         from apps.content.repositories.recitation_track import RecitationTrackRepository
@@ -759,18 +762,24 @@ class RecitationVersionService:
             schedule_generated_timings_sync,
         )
 
-        bitrates = sorted(
-            {g.generated_bitrate_kbps for g in self.repo.generated_qualities(quality.id) if g.generated_bitrate_kbps},
-            reverse=True,
-        )
-        if not bitrates:
+        generation_repo = RecitationGeneratedTrackRepository()
+        bitrates = {
+            g.generated_bitrate_kbps for g in self.repo.generated_qualities(quality.id) if g.generated_bitrate_kbps
+        }
+        in_flight = generation_repo.requested_bitrates_in_flight(regenerate) if regenerate else {}
+        if not bitrates and not in_flight:
             return []
         track_repo = RecitationTrackRepository()
-        stale = track_repo.get_generated_tracks_of([*regenerate, *removed], exclude_ids=[])
+        stale = track_repo.get_generated_tracks_of([*regenerate, *removed], exclude_ids=[]) if bitrates else []
         cleanup = track_repo.delete_recitation_tracks(stale) if stale else []
-        if regenerate:
-            RecitationGeneratedTrackRepository().request_generation(regenerate, bitrates)
-            for track_id in regenerate:
+        by_bitrates: dict[tuple[int, ...], list[int]] = {}
+        for track_id in regenerate:
+            wanted = tuple(sorted(bitrates | set(in_flight.get(track_id) or ()), reverse=True))
+            if wanted:
+                by_bitrates.setdefault(wanted, []).append(track_id)
+        for wanted, track_ids in by_bitrates.items():
+            generation_repo.request_generation(track_ids, list(wanted))
+            for track_id in track_ids:
                 transaction.on_commit(lambda t=track_id: dispatch_generation(t), robust=True)
         if retime:
             schedule_generated_timings_sync(track_ids=retime)
