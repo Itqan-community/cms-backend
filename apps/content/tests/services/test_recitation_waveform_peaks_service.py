@@ -165,6 +165,14 @@ class TestRecitationWaveformPeaksService(BaseTestCase):
         self.assertIsNone(self.track.bitrate_kbps)
         self.assertEqual("", self.track.sha256)
 
+    def test_compute_for_track_where_audio_fields_only_and_ffprobe_fails_should_raise(self):
+        # Act / Assert: measuring is all this job does, so a failed probe fails the job.
+        with (
+            self._patch_ffmpeg(side_effect=self._fake_ffmpeg([256] * 80, probe_ok=False)),
+            self.assertRaises(ItqanError),
+        ):
+            self.service.compute_for_track(self.track.id, audio_fields_only=True)
+
     def test_compute_for_track_where_audio_fields_only_should_skip_the_waveform(self):
         # Act
         with self._patch_ffmpeg(side_effect=self._fake_ffmpeg([256] * 80)) as mock_run:
