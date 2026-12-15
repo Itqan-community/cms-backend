@@ -77,4 +77,9 @@ class Migration(migrations.Migration):
             name='timing_offset_ms',
             field=models.IntegerField(default=0, help_text="Generated tracks: measured shift of the audio against the source (encoder padding). The source's timings are copied with this offset added."),
         ),
+        migrations.AddField(
+            model_name='historicalrecitationsurahtrack',
+            name='copied_timings_fingerprint',
+            field=models.CharField(blank=True, help_text="Generated tracks: timing fingerprint of the source when its timings were last copied here ('' for no timings, null if never), so freezing a version can tell a missed timing sync.", max_length=64, null=True),
+        ),
     ]
