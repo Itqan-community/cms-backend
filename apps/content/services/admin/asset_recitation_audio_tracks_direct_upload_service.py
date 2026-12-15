@@ -220,8 +220,18 @@ class AssetRecitationAudioTracksDirectUploadService:
         """Complete the multipart upload and create the track.
 
         ``generation_bitrates_kbps`` (already resolved and validated by the caller) queues the
-        job that makes lower-bitrate copies of the track; empty or None means none.
+        job that makes lower-bitrate copies of the track; empty means none, and None (a
+        caller with no choice of its own, such as the Django admin upload) means the
+        recitation's default.
         """
+        if generation_bitrates_kbps is None:
+            # Imported here: the generation service's imports lead back to this module via admin.
+            from apps.content.models import Asset
+            from apps.content.services.admin.recitation_quality_generation_service import resolve_generation_bitrates
+
+            generation_bitrates_kbps = resolve_generation_bitrates(
+                Asset.objects.get(pk=asset_id), resolve_quality_for_asset(asset_id, quality_id)
+            )
         # Hold the key's lock from publishing the object until the track row exists, so the
         # reference-checked file cleanup never sees the object with no row naming it.
         with transaction.atomic():
