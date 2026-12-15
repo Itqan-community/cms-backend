@@ -631,3 +631,13 @@ def sync_generated_timings_task(self, source_track_ids: list[int]) -> int:
         f"sources={len(source_track_ids)}, updated={updated}]"
     )
     return updated
+
+
+@shared_task
+def requeue_lost_generation_jobs_task() -> int:
+    """Every 15 minutes (beat): queue again the generation jobs whose message never reached the queue."""
+    from apps.content.services.admin.recitation_quality_generation_service import requeue_lost_generation_jobs
+
+    count = requeue_lost_generation_jobs()
+    logger.info(f"Task completed [task=requeue_lost_generation_jobs_task, requeued={count}]")
+    return count
