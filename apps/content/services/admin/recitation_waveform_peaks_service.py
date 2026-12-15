@@ -25,6 +25,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 
+from apps.content.cache import invalidate_recitation_tracks_cache
 from apps.content.models import RecitationSurahTrack
 from apps.content.repositories.recitation_track import RecitationTrackRepository
 from apps.content.services.admin.audio_probe import file_sha256, probe_audio
@@ -77,11 +78,15 @@ def _append_bucket_extremes(peaks: array, data: bytes, samples_per_bucket: int) 
         peaks.append(max(max(bucket), 0) >> 8)
 
 
-def schedule_export_rebuild(track: RecitationSurahTrack) -> None:
-    """After commit, rebuild the recitations JSON of the track's quality: it carries the audio fields."""
+def after_audio_fields_changed(track: RecitationSurahTrack) -> None:
+    """After commit, clear the cached track responses of the track's recitation and rebuild the
+    recitations JSON of its quality: both carry the audio fields. (They are saved with
+    ``QuerySet.update``, which sends no ``post_save`` for the cache receiver; every row of a file
+    belongs to the track's recitation.)"""
     from apps.content.tasks import sync_recitations_json_task
 
     asset_id, quality_id = track.asset_id, track.quality_id
+    transaction.on_commit(lambda: invalidate_recitation_tracks_cache(asset_id), robust=True)
     transaction.on_commit(
         lambda: sync_recitations_json_task.delay(asset_id=asset_id, quality_id=quality_id), robust=True
     )
@@ -150,7 +155,7 @@ class RecitationWaveformPeaksService:
             return
         # The file that was downloaded: the track may point at another one by now.
         if self.repository.save_audio_fields(track.audio_file.name, probe, file_sha256(source)):
-            schedule_export_rebuild(track)
+            after_audio_fields_changed(track)
 
     @staticmethod
     def _download_audio(track: RecitationSurahTrack, target: Path) -> None:
