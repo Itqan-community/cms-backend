@@ -56,6 +56,11 @@ app.conf.beat_schedule = {
         "task": "apps.usage_tracking.tasks.usage_maintenance_task",
         "schedule": crontab(minute=30, hour=3),
     },
+    # B43: generation jobs whose message was lost (the web process died before queuing it).
+    "requeue-lost-generation-jobs": {
+        "task": "apps.content.tasks.requeue_lost_generation_jobs_task",
+        "schedule": timedelta(minutes=15),
+    },
     # B40-245: replaced ayah slices are kept 15 days, then deleted if unused.
     "delete-expired-storage-files": {
         "task": "apps.content.tasks.delete_expired_storage_files_task",

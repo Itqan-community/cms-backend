@@ -81,6 +81,23 @@ class RecitationGeneratedTrackRepository:
             qs = qs.filter(audio_file=audio_name, generation_status=RecitationSurahTrack.GenerationStatus.RUNNING)
         return bool(qs.update(generation_status=status, generation_error=error, updated_at=timezone.now()))
 
+    def take_lost_pending(self, cutoff) -> list[int]:
+        """Draft tracks pending since before ``cutoff``, marked as re-queued now (so the next
+        check waits again before sending another message)."""
+        with transaction.atomic():
+            ids = list(
+                self.model.objects.filter(
+                    is_published=False,
+                    generation_status=RecitationSurahTrack.GenerationStatus.PENDING,
+                    updated_at__lt=cutoff,
+                )
+                .select_for_update(skip_locked=True)
+                .order_by("id")
+                .values_list("id", flat=True)
+            )
+            self.model.objects.filter(pk__in=ids).update(updated_at=timezone.now())
+        return ids
+
     def release_generation(self, track_id: int) -> None:
         """Put a job that will be retried back to pending (running -> pending): a retry waiting in
         a long transcode queue must not look interrupted, and the retry claims it again."""

@@ -632,6 +632,43 @@ class TestRecitationQualityGenerationService(BaseTestCase):
         self.assertEqual(RecitationSurahTrack.GenerationStatus.FAILED, self.track.generation_status)
         self.assertEqual("queue_unavailable", self.track.generation_error)
 
+    def _age_request(self, minutes: int) -> None:
+        RecitationSurahTrack.objects.filter(pk=self.track.pk).update(
+            updated_at=timezone.now() - timedelta(minutes=minutes)
+        )
+
+    def test_requeue_lost_generation_jobs_where_queue_empty_should_requeue_old_pending_jobs_once(self):
+        # Arrange: the request committed but its message never reached the queue.
+        self._age_request(30)
+
+        # Act
+        with (
+            patch.object(generation_module, "transcode_queue_waiting", return_value=0),
+            patch.object(generate_track_qualities_task, "delay") as delay,
+        ):
+            first = generation_module.requeue_lost_generation_jobs()
+            second = generation_module.requeue_lost_generation_jobs()
+
+        # Assert
+        self.assertEqual((1, 0), (first, second))
+        delay.assert_called_once_with(self.track.id)
+
+    def test_requeue_lost_generation_jobs_where_jobs_wait_in_queue_or_request_is_recent_should_do_nothing(self):
+        # Act
+        with patch.object(generate_track_qualities_task, "delay") as delay:
+            self._age_request(30)
+            with patch.object(generation_module, "transcode_queue_waiting", return_value=3):
+                queued = generation_module.requeue_lost_generation_jobs()
+            with patch.object(generation_module, "transcode_queue_waiting", return_value=None):
+                unknown = generation_module.requeue_lost_generation_jobs()
+            self._age_request(2)
+            with patch.object(generation_module, "transcode_queue_waiting", return_value=0):
+                recent = generation_module.requeue_lost_generation_jobs()
+
+        # Assert
+        self.assertEqual((0, 0, 0), (queued, unknown, recent))
+        delay.assert_not_called()
+
 
 class TestGenerateLowerQualitiesCommand(BaseTestCase):
     def setUp(self) -> None:

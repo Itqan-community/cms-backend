@@ -15,6 +15,7 @@ again whenever the source's timings change.
 
 from __future__ import annotations
 
+from datetime import timedelta
 import logging
 import operator
 from pathlib import Path
@@ -23,8 +24,10 @@ import tempfile
 from typing import Any
 
 from botocore.exceptions import BotoCoreError, ClientError
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
+from django.utils import timezone
 from django.utils.translation import get_language, gettext_lazy as _
 
 from apps.content.models import Asset, RecitationQuality, RecitationSurahTrack
@@ -125,6 +128,42 @@ def dispatch_generation(track_id: int) -> None:
     except Exception:
         logger.exception(f"Failed to queue generate_track_qualities_task [track_id={track_id}]")
         RecitationGeneratedTrackRepository().fail_pending_generation(track_id, "queue_unavailable")
+
+
+# A job still pending this long after its request (or last re-queue) while the transcode queue
+# is empty lost its message: the process that committed the request died before queuing it.
+LOST_PENDING_AFTER = timedelta(minutes=15)
+
+
+def transcode_queue_waiting() -> int | None:
+    """Messages waiting in the transcode queue; None when the broker can't tell."""
+    from celery import current_app
+
+    try:
+        with current_app.connection_for_read() as conn:
+            return conn.default_channel.queue_declare(
+                queue=settings.RECITATION_TRANSCODE_QUEUE, passive=True
+            ).message_count
+    except Exception:
+        logger.warning("Could not read the transcode queue length", exc_info=True)
+        return None
+
+
+def requeue_lost_generation_jobs() -> int:
+    """Queue again the jobs whose message was lost; return how many.
+
+    Only when the transcode queue is empty, so a job merely waiting its turn isn't sent twice.
+    A message the worker already took but hasn't started can still be duplicated: jobs claim
+    their track (pending -> running), so the second one does nothing.
+    """
+    if transcode_queue_waiting() != 0:
+        return 0
+    track_ids = RecitationGeneratedTrackRepository().take_lost_pending(timezone.now() - LOST_PENDING_AFTER)
+    for track_id in track_ids:
+        dispatch_generation(track_id)
+    if track_ids:
+        logger.warning(f"Re-queued lost generation jobs [track_ids={track_ids}]")
+    return len(track_ids)
 
 
 def generated_quality_names(source: RecitationQuality, bitrate_kbps: int) -> tuple[str, str]:
