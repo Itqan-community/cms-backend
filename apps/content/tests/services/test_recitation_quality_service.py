@@ -142,6 +142,27 @@ class RecitationQualityServiceTest(BaseTestCase):
         echo.refresh_from_db()
         self.assertEqual(("مع رنين", "With reverb"), (echo.name_ar, echo.name_en))
 
+    def test_update_quality_where_other_language_cleared_meanwhile_should_refuse_leaving_no_name(self):
+        # Arrange: a rename clearing the Arabic name commits after this one, clearing English, loaded it.
+        echo = RecitationQuality.objects.create(asset=self.asset, name="مع صدى", name_ar="مع صدى", name_en="With echo")
+        lock = self.service.repo.lock_quality
+
+        def arabic_cleared_first(quality_id):
+            RecitationQuality.objects.filter(pk=quality_id).update(name_ar="")
+            lock(quality_id)
+
+        # Act
+        with (
+            patch.object(self.service.repo, "lock_quality", side_effect=arabic_cleared_first),
+            self.assertRaises(ItqanError) as ctx,
+        ):
+            self.service.update_quality(asset_id=self.asset.id, quality_slug=echo.slug, fields={"name_en": ""})
+
+        # Assert
+        self.assertEqual("quality_name_required", ctx.exception.error_name)
+        echo.refresh_from_db()
+        self.assertEqual("With echo", echo.name_en)
+
     def test_delete_quality_where_quality_is_default_should_raise_cannot_delete_default_quality(self):
         # Arrange / Act / Assert
         with self.assertRaises(ItqanError) as ctx:
