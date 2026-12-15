@@ -777,8 +777,15 @@ class PackageRegistryService:
         qualifies needs no version history. Only a language failing that check
         (say, its published version was removed) gets the catalog's full
         computation.
+
+        A community package is looked up among its shelf's packages, as
+        ``GET /packages/?shelf=`` lists them; a suspended shelf installs nothing.
+        Reads ``asset.shelf``, so load it with the asset (``select_related("shelf")``).
         """
-        if not self.list_installable_assets().filter(pk=asset.pk).exists():
+        shelf = asset.shelf if asset.shelf_id else None
+        if shelf is not None and shelf.is_suspended:
+            return []
+        if not self.list_installable_assets(shelf=shelf).filter(pk=asset.pk).exists():
             return []
         published_category = asset.category in PUBLISHED_VERSION_CATEGORIES
         languages: list[AssetLanguage] = []
