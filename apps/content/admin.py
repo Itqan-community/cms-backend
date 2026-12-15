@@ -3,6 +3,7 @@ import logging
 
 from django.contrib import admin
 from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.db.models import Count
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
@@ -900,6 +901,22 @@ class RecitationQualityAdmin(AuditedModelAdmin):
     # Generation lineage is written by the generation service only (B43): set by hand, it would
     # make an ordinary quality read-only and tie its deletion to another quality.
     readonly_fields = ["slug", "generated_from", "generated_bitrate_kbps", "created_at", "updated_at"]
+
+    def get_readonly_fields(self, request, obj=None):
+        readonly = list(super().get_readonly_fields(request, obj))
+        if obj is not None and obj.generated_from_id is not None:
+            # A generated quality follows its source's visibility and is never the default.
+            readonly += ["is_visible", "is_default"]
+        return readonly
+
+    def save_model(self, request, obj, form, change):
+        from apps.content.services.recitation_quality import RecitationQualityService
+
+        with transaction.atomic():
+            super().save_model(request, obj, form, change)
+            if change and "is_visible" in form.changed_data:
+                # Generated qualities follow their source's visibility, as through the portal.
+                RecitationQualityService().sync_generated_state(obj)
 
     @admin.display(description="Tracks")
     def tracks_count(self, obj: RecitationQuality) -> int:
