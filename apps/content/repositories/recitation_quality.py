@@ -91,6 +91,10 @@ class RecitationQualityRepository:
         quality.save(update_fields=update_fields)
         return quality
 
+    def current_names(self, quality_id: int) -> tuple[str | None, str | None]:
+        """The quality's stored (name_ar, name_en)."""
+        return self.model.objects.values_list("name_ar", "name_en").get(pk=quality_id)
+
     def lock_quality(self, quality_id: int) -> None:
         """Row-lock a quality until commit (call inside a transaction)."""
         list(self.model.objects.select_for_update().filter(pk=quality_id).values_list("pk", flat=True))
