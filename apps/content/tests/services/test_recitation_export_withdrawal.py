@@ -163,3 +163,15 @@ class RecitationExportWithdrawalTest(RecitationVersionTestMixin, BaseTestCase):
 
         # Assert
         self.assertFalse(self.export(self.echo).file_url)
+
+    def test_delete_quality_should_withdraw_its_export(self):
+        # Arrange
+        name = self.export(self.echo).file_url.name
+
+        # Act
+        with self.captureOnCommitCallbacks(execute=True):
+            RecitationQualityService().delete_quality(asset_id=self.asset.id, quality_slug=self.echo.slug)
+
+        # Assert
+        self.assertFalse(self.export(self.echo).file_url)
+        self.assertFalse(default_storage.exists(name))
