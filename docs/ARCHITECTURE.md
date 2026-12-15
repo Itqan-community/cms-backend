@@ -402,6 +402,9 @@ Similar to ResourceVersion, **AssetVersion** tracks each uploaded file version o
   pruned, its reconstructed content) on the first download in that format, stored next to the
   version's file under `uploads/assets/<asset>/versions/<version>/` so the usage reports count it
   as a download of the version, and deleted with the version. See `ASSET_MANIFEST.md` "Formats".
+  Dependabot accepts an entry's `format` in the manifest and lockfile and keeps it through a
+  bump; an entry in a format the asset isn't served in is skipped as `format_not_available`
+  (`check_format`, the registry's own check).
 - For translations, tafsirs, mushafs and fonts, `name` is the **version number**
   (`major.minor`, e.g. `7.0`) and `label` the human-readable version name. The
   package registry only serves versions whose name is a version number, which is why
@@ -855,8 +858,8 @@ packages, like a Homebrew tap or an apt PPA. The publisher puts its assets on it
   is joined with the asset.
 - **Gallery.** The asset list and detail carry `shelf` (`{address, name}` or null) so the
   website labels community packages.
-- **Dependabot** reads `shelves` and each entry's `shelf`, keeps `shelf` in the lockfile, and
-  only bumps the entry that names the package from the same place.
+- **Dependabot** reads `shelves` and each entry's `shelf`, keeps `shelf` (and `format`) in the
+  lockfile, and only bumps the entry that names the package from the same place.
 - **Takedown.** Itqan staff suspend a shelf in Django admin (write the reason, then run the
   "Suspend" action). `ShelfService.suspend` moves its READY assets to draft, which hides them
   on every consumer surface, and records them in `suspended_asset_ids`; the registry answers
