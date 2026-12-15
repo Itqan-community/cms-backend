@@ -70,9 +70,27 @@ class RecitationGeneratedTrackRepository:
 
     # Status and audio-field writes are queryset updates (as save_waveform_peaks): save() would
     # re-derive duration from the audio file, and a history row per status flip is noise.
-    def set_generation_status(self, track_id: int, status: str, error: str = "") -> None:
-        self.model.objects.filter(pk=track_id).update(
-            generation_status=status, generation_error=error, updated_at=timezone.now()
+    def set_generation_status(
+        self, track_id: int, status: str, error: str = "", *, audio_name: str | None = None
+    ) -> bool:
+        """Store the job's outcome. With ``audio_name`` (the file the job read), only while the track
+        still points at that file and the job still holds it (``running``): a job for audio that was
+        replaced meanwhile must not overwrite the state of the job queued for the new audio."""
+        qs = self.model.objects.filter(pk=track_id)
+        if audio_name is not None:
+            qs = qs.filter(audio_file=audio_name, generation_status=RecitationSurahTrack.GenerationStatus.RUNNING)
+        return bool(qs.update(generation_status=status, generation_error=error, updated_at=timezone.now()))
+
+    def claim_generation(self, track_id: int, audio_name: str) -> bool:
+        """Take a pending job (pending -> running) for the track's current file; False when another
+        job took it, it was cancelled, or the track's file changed (a duplicate or stale message)."""
+        return bool(
+            self.model.objects.filter(
+                pk=track_id,
+                is_published=False,
+                audio_file=audio_name,
+                generation_status=RecitationSurahTrack.GenerationStatus.PENDING,
+            ).update(generation_status=RecitationSurahTrack.GenerationStatus.RUNNING, updated_at=timezone.now())
         )
 
     def fail_pending_generation(self, track_id: int, error: str) -> None:
@@ -134,12 +152,14 @@ class RecitationGeneratedTrackRepository:
         sha256: str,
         offset_ms: int,
         quality_names: tuple[str, str],
+        source_audio_name: str | None = None,
     ) -> TimingsCopy | None:
         """Store one transcoded copy as (or over) the draft generated track of ``source_id`` at ``bitrate_kbps``.
 
         Call inside ``transaction.atomic()``. ``source_id`` is a draft (B40) track: the copy is
         a draft too, published with its source quality's version. Returns None when the source
-        was deleted meanwhile (nothing is stored). Like an upload, the copy gets a new storage
+        was deleted meanwhile, or no longer points at ``source_audio_name`` (the file that was
+        transcoded; a restore can change it): nothing is stored. Like an upload, the copy gets a new storage
         key, so a file a published row or a version still serves is never overwritten; the
         key's lock is held until the row points at it.
         """
@@ -158,7 +178,7 @@ class RecitationGeneratedTrackRepository:
             .filter(pk=source_id, is_published=False)
             .first()
         )
-        if source is None:
+        if source is None or (source_audio_name is not None and source.audio_file.name != source_audio_name):
             return None
         quality = self.get_or_create_generated_quality(source.quality, bitrate_kbps, quality_names)
         key = recitation_draft_audio_key(source.asset_id, quality.id, source.surah_number)
