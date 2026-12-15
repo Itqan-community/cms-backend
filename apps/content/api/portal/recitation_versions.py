@@ -419,7 +419,13 @@ def delete_recitation_version(request: Request, recitation_slug: str, quality_sl
 
 
 @router.post(
-    f"{BASE}{{version_id}}/restore/", response={200: PendingChangesOut, 400: _GENERATED, **_AUTH, 404: _NOT_FOUND}
+    f"{BASE}{{version_id}}/restore/",
+    response={
+        200: PendingChangesOut,
+        400: _GENERATED | NinjaErrorResponse[Literal["generation_in_progress"]],
+        **_AUTH,
+        404: _NOT_FOUND,
+    },
 )
 @permission_required([permission_class(PermissionChoice.PORTAL_UPDATE_RECITATION)])
 def restore_recitation_version(request: Request, recitation_slug: str, quality_slug: str, version_id: int):

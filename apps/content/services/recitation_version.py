@@ -224,15 +224,6 @@ class RecitationVersionService:
         with transaction.atomic():
             quality = self.repo.lock_quality(quality.id)
             refuse_generated_quality_versions(quality.id, quality.generated_from_id)
-            if self.repo.copies_in_progress(quality.id):
-                raise ItqanError(
-                    error_name="generation_in_progress",
-                    message=_(
-                        "Lower-quality copies of this quality are still being made. Create the version once "
-                        "they are done, so they are published with it."
-                    ),
-                    status_code=400,
-                )
             version = self._create_locked(
                 quality,
                 user=user,
@@ -260,6 +251,17 @@ class RecitationVersionService:
         summary_ar: str,
     ) -> AssetVersion:
         draft = self.repo.quality_tracks(quality.id, published=False, lock=True)
+        # Read with the draft rows locked: a copy request takes the same row locks, so one
+        # queued meanwhile is seen here (also for the version a restore saves first).
+        if not quality.generated_from_id and self.repo.copies_in_progress(quality.id):
+            raise ItqanError(
+                error_name="generation_in_progress",
+                message=_(
+                    "Lower-quality copies of this quality are still being made. Create the version once "
+                    "they are done, so they are published with it."
+                ),
+                status_code=400,
+            )
         latest = self.repo.latest_version(quality.id)
         changes = _diff(draft, self.repo.entries(latest.id) if latest else [])
         # New or remade lower-quality copies alone are worth a version: it is how they get published.
