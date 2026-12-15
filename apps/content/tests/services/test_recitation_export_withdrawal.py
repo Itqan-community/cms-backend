@@ -22,6 +22,7 @@ from apps.content.services.admin.asset_recitation_json_file_sync_service import 
     delete_withdrawn_export,
     purge_cdn_urls,
     sync_asset_recitations_json_file,
+    withdraw_unserved_recitation_exports,
 )
 from apps.content.services.recitation_quality import RecitationQualityService
 from apps.content.services.recitation_version import RecitationVersionService
@@ -325,3 +326,23 @@ class RecitationExportWithdrawalTest(RecitationVersionTestMixin, BaseTestCase):
         # Assert
         self.assertTrue(default_storage.exists(name))
         purge.assert_not_called()
+
+    def test_withdraw_unserved_recitation_exports_where_quality_shown_meanwhile_should_keep_its_export(self):
+        # Arrange: selected while hidden, then shown again (and its export kept) before its turn.
+        RecitationQuality.objects.filter(pk=self.echo.pk).update(is_visible=False)
+        lock = asset_recitation_json_file_sync_service.lock_quality_for_export
+
+        def shown_first(quality_id):
+            RecitationQuality.objects.filter(pk=quality_id).update(is_visible=True)
+            return lock(quality_id)
+
+        # Act
+        with (
+            patch.object(asset_recitation_json_file_sync_service, "lock_quality_for_export", side_effect=shown_first),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            withdrawn = withdraw_unserved_recitation_exports()
+
+        # Assert
+        self.assertEqual(0, withdrawn)
+        self.assertTrue(self.export(self.echo).file_url)

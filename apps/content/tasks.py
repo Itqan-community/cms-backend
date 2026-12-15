@@ -262,11 +262,10 @@ def sync_recitations_json_task(self, asset_id: int, quality_id: int) -> None:
         f"Task started [task=sync_recitations_json_task, task_id={self.request.id}, "
         f"asset_id={asset_id}, quality_id={quality_id}, retry={self.request.retries}]"
     )
-    from apps.content.models import RecitationQuality
     from apps.content.services.admin import asset_recitation_json_file_sync_service as sync_service
 
     with transaction.atomic():
-        RecitationQuality.objects.select_for_update(no_key=True).filter(pk=quality_id).exists()
+        sync_service.lock_quality_for_export(quality_id)
         sync_service.sync_asset_recitations_json_file(asset_id=asset_id, quality_id=quality_id)
 
 
