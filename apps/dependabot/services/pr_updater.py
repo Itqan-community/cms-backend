@@ -33,6 +33,7 @@ from apps.dependabot.services.manifest_update import (
 )
 from apps.dependabot.services.pr_body import BumpDetails, ReleaseNote, render_pr_body
 from apps.package_manager.services.columns_comment import marker_for, render_columns_comment
+from apps.package_manager.services.package_formats import check_format
 from apps.package_manager.services.package_registry import (
     ChangelogVersion,
     PackageRegistryService,
@@ -169,6 +170,25 @@ class PrUpdaterService:
             )
 
         current_entry = discovery.lockfile.assets[entry_name]
+        # The CLI couldn't install the bump in a format the asset isn't served in; say so as the registry does.
+        try:
+            check_format(asset_version.asset, discovery.manifest.assets[entry_name].format)
+        except ItqanError as exc:
+            logger.info(
+                "pr_updater: skipping entry in an unserved format [owner=%s, repo=%s, entry=%s, error=%s]",
+                watched_repo.owner,
+                watched_repo.repository_name,
+                entry_name,
+                exc.message,
+            )
+            return UpdateResult(
+                action="skipped",
+                reason=exc.error_name,
+                pr=None,
+                old_version=current_entry.version,
+                new_version=new_version_str,
+                is_in_range=None,
+            )
         current_semver = discovery.lockfile.versions.get(entry_name) or _parse_candidate_version(current_entry.version)
         if current_semver is None or new_semver <= current_semver:
             return UpdateResult(

@@ -210,6 +210,9 @@ class ManifestEntry:
     language: str | None = None
     # ``<owner>/<shelf>`` for a community package; None for an official one.
     shelf: str | None = None
+    # The file format to install (``json``, ``sqlite``, …); None for the file as stored.
+    # Whether the asset is served in it is the registry's call (``check_format``).
+    format: str | None = None
 
 
 @dataclass(frozen=True)
@@ -226,6 +229,7 @@ class LockfileEntry:
     asset: str | None = None
     language: str | None = None
     shelf: str | None = None
+    format: str | None = None
 
 
 @dataclass(frozen=True)
@@ -266,7 +270,7 @@ def parse_manifest_document(raw: bytes) -> ParsedManifest:
     for slug, entry_raw in assets_raw.items():
         if not isinstance(entry_raw, dict):
             raise ManifestDocumentError("entry", "Manifest entries must be mappings, not scalar shorthand.")
-        unknown = set(entry_raw.keys()) - {"version", "package", "asset", "language", "shelf"}
+        unknown = set(entry_raw.keys()) - {"version", "package", "asset", "language", "shelf", "format"}
         if unknown:
             raise ManifestDocumentError("unknown_field", "Manifest entries contain unknown fields.")
         if "version" not in entry_raw:
@@ -280,11 +284,14 @@ def parse_manifest_document(raw: bytes) -> ParsedManifest:
         asset = _optional_string(entry_raw, "asset", what="Manifest")
         language = _optional_string(entry_raw, "language", what="Manifest")
         shelf = _optional_shelf(entry_raw, what="Manifest")
+        file_format = _optional_string(entry_raw, "format", what="Manifest")
         try:
             constraints[slug] = parse_version_constraint(version)
         except ValueError:
             raise ManifestDocumentError("version", "Manifest version constraint is not in the §3 grammar.") from None
-        assets[slug] = ManifestEntry(version=version, package=package, asset=asset, language=language, shelf=shelf)
+        assets[slug] = ManifestEntry(
+            version=version, package=package, asset=asset, language=language, shelf=shelf, format=file_format
+        )
     return ParsedManifest(schema_version=schema_version, assets=assets, constraints=constraints)
 
 
@@ -309,7 +316,7 @@ def parse_lockfile_document(raw: bytes) -> ParsedLockfile:
         if not isinstance(entry_raw, dict):
             raise ManifestDocumentError("entry", "Lockfile entries must be mappings.")
         _require_keys(
-            {k: v for k, v in entry_raw.items() if k not in ("asset", "language", "shelf")},
+            {k: v for k, v in entry_raw.items() if k not in ("asset", "language", "shelf", "format")},
             required={"constraint", "version"},
             what="entry",
         )
@@ -334,6 +341,7 @@ def parse_lockfile_document(raw: bytes) -> ParsedLockfile:
             asset=_optional_string(entry_raw, "asset", what="Lockfile"),
             language=_optional_string(entry_raw, "language", what="Lockfile"),
             shelf=_optional_shelf(entry_raw, what="Lockfile"),
+            format=_optional_string(entry_raw, "format", what="Lockfile"),
         )
         versions[slug] = parsed_version
     return ParsedLockfile(
@@ -386,7 +394,7 @@ def classify_discovery(*, manifest: DiscoveredFile, lockfile: DiscoveredFile) ->
             return DiscoveryClassification(state=STALE, manifest=parsed_manifest, lockfile=parsed_lockfile)
         if (locked.asset or slug) != (entry.asset or slug) or locked.language != entry.language:
             return DiscoveryClassification(state=STALE, manifest=parsed_manifest, lockfile=parsed_lockfile)
-        if locked.shelf != entry.shelf:
+        if locked.shelf != entry.shelf or locked.format != entry.format:
             return DiscoveryClassification(state=STALE, manifest=parsed_manifest, lockfile=parsed_lockfile)
         if not constraint_satisfied(parsed_lockfile.versions[slug], parsed_manifest.constraints[slug]):
             return DiscoveryClassification(state=STALE, manifest=parsed_manifest, lockfile=parsed_lockfile)
