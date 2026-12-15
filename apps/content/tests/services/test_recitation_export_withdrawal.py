@@ -2,9 +2,10 @@
 published (B40's served_recitation_q). Hiding or unpublishing it withdraws the export; showing
 or publishing it again rebuilds it. Generated qualities follow their source (B43)."""
 
+import contextlib
 from io import StringIO
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from django.contrib.admin.sites import site
 from django.core.files.base import ContentFile
@@ -12,9 +13,11 @@ from django.core.files.storage import default_storage
 from django.core.management import call_command
 from django.test import RequestFactory
 
+from apps.content import tasks
 from apps.content.models import Asset, AssetVersion, RecitationQuality, StatusChoice
 from apps.content.services.admin import asset_recitation_json_file_sync_service
 from apps.content.services.admin.asset_recitation_json_file_sync_service import (
+    delete_withdrawn_export,
     purge_cdn_urls,
     sync_asset_recitations_json_file,
 )
@@ -194,3 +197,58 @@ class RecitationExportWithdrawalTest(RecitationVersionTestMixin, BaseTestCase):
 
         # Assert
         self.assertFalse(self.export(self.echo).file_url)
+
+    def test_withdraw_should_purge_the_url_only_after_the_file_is_deleted(self):
+        # Arrange
+        calls = Mock()
+        name = self.export(self.echo).file_url.name
+        delete = default_storage.delete
+
+        # Act
+        with (
+            patch.object(default_storage, "delete", side_effect=lambda n: (calls.delete(n), delete(n))),
+            patch.object(asset_recitation_json_file_sync_service, purge_cdn_urls.__name__, side_effect=calls.purge),
+        ):
+            self.set_visible(self.echo, False)
+
+        # Assert
+        self.assertEqual(["delete", "purge"], [c[0] for c in calls.mock_calls])
+        self.assertEqual(name, calls.mock_calls[0].args[0])
+        self.assertFalse(default_storage.exists(name))
+
+    def test_withdraw_where_deletion_only_queued_should_not_purge_yet(self):
+        # Act: the worker hasn't deleted the file yet.
+        with (
+            patch.object(tasks.delete_withdrawn_export_task, "delay"),
+            patch.object(tasks.delete_storage_files_task, "delay"),
+            patch.object(asset_recitation_json_file_sync_service, purge_cdn_urls.__name__) as purge,
+        ):
+            self.set_visible(self.echo, False)
+
+        # Assert: purged now, the edge could fill again from the file still in storage.
+        purge.assert_not_called()
+
+    def test_withdraw_where_delete_fails_should_not_purge(self):
+        # Act
+        with (
+            patch.object(default_storage, "delete", side_effect=OSError("storage down")),
+            patch.object(asset_recitation_json_file_sync_service, purge_cdn_urls.__name__) as purge,
+            contextlib.suppress(OSError),
+        ):
+            self.set_visible(self.echo, False)
+
+        # Assert
+        purge.assert_not_called()
+
+    def test_delete_withdrawn_export_where_written_again_meanwhile_should_keep_the_file(self):
+        # Arrange: the quality was shown again and its export written under the same name.
+        name = self.export(self.echo).file_url.name
+
+        # Act
+        with patch.object(asset_recitation_json_file_sync_service, purge_cdn_urls.__name__) as purge:
+            deleted = delete_withdrawn_export(name)
+
+        # Assert
+        self.assertFalse(deleted)
+        self.assertTrue(default_storage.exists(name))
+        purge.assert_not_called()
