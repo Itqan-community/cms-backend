@@ -12,6 +12,7 @@ from apps.content.models import (
     LicenseChoice,
     Qiraah,
     RecitationAyahTiming,
+    RecitationQuality,
     RecitationSentenceTiming,
     RecitationSurahTrack,
     RecitationTimingSnapshot,
@@ -270,7 +271,10 @@ class RecitationRepository(BaseRecitationRepository):
         skips the per-row ``post_delete`` signals (one audit insert and one storage call
         each): the history tombstones are written in one bulk insert instead.
         """
-        # Lock the quality's tracks first, in id order as timing uploads do: a generation job
+        # The quality first, as creating a version does (it then locks the draft tracks): taking
+        # track locks without it could deadlock against a version being created.
+        list(RecitationQuality.objects.select_for_update().filter(pk=quality_id).values_list("pk", flat=True))
+        # Then the quality's tracks, in id order as timing uploads do: a generation job
         # copying these timings (it locks its source track) then either finishes before this
         # delete selects the copies to re-sync, or waits and copies the emptied timings.
         list(
