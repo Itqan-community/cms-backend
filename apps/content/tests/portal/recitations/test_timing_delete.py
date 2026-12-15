@@ -3,6 +3,8 @@ from unittest.mock import patch
 
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from model_bakery import baker
 
 from apps.content.api.portal import timing_delete
@@ -104,6 +106,19 @@ class TimingDeleteSuccessTest(TimingDeleteBaseTest):
         self.assertFalse(RecitationAyahTiming.objects.filter(track=self.echo_track).exists())
         self.assertEqual(4, RecitationAyahTiming.objects.filter(track__quality=self.default_quality).count())
         self.assertTrue(RecitationSurahTrack.objects.filter(pk=self.echo_track.pk).exists())
+
+    def test_delete_timing_should_lock_the_quality_before_its_tracks_as_version_creation_does(self):
+        # Arrange
+        from apps.content.repositories.recitation import RecitationRepository  # imported late: import cycle
+
+        # Act
+        with CaptureQueriesContext(connection) as ctx:
+            RecitationRepository().delete_ayah_timings(self.asset.id, self.echo_quality.id)
+
+        # Assert
+        locks = [q["sql"] for q in ctx.captured_queries if "FOR UPDATE" in q["sql"]]
+        self.assertIn('"content_recitationquality"', locks[0])
+        self.assertIn('"content_recitationsurahtrack"', locks[1])
 
     def test_delete_timing_where_track_has_words_and_sentences_should_delete_them_too(self):
         # Arrange
