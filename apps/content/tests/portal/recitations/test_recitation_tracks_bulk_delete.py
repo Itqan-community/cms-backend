@@ -217,9 +217,9 @@ class RecitationTracksBulkDeleteTest(BaseTestCase):
         with default_version.file_url.open("rb") as f:
             payload = json.loads(f.read().decode("utf-8"))
         self.assertEqual([1], [t["surah_number"] for t in payload])
+        # The echo quality was never published: apps don't get it, so its export is withdrawn.
         echo_version = AssetVersion.objects.get(asset=self.asset, name=self.echo_quality.slug)
-        with echo_version.file_url.open("rb") as f:
-            self.assertEqual([], json.loads(f.read().decode("utf-8")))
+        self.assertFalse(echo_version.file_url)
 
     def test_delete_tracks_where_a_published_track_is_named_should_delete_nothing(self):
         # Arrange

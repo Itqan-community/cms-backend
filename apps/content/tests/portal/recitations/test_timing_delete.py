@@ -25,7 +25,7 @@ from apps.content.models import (
     StatusChoice,
 )
 from apps.content.tasks import delete_storage_files_task
-from apps.content.tests.served_tracks import served_track
+from apps.content.tests.served_tracks import serve_quality, served_track
 from apps.core.permissions import PermissionChoice
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher, PublisherMember
@@ -87,8 +87,21 @@ class TimingDeleteBaseTest(BaseTestCase):
 
 
 class TimingDeleteSuccessTest(TimingDeleteBaseTest):
+    def test_delete_timing_where_quality_never_published_should_return_no_export_url(self):
+        # Arrange: apps don't get this quality, so its export is withdrawn.
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPLOAD_TIMING)
+
+        # Act
+        response = self.client.delete(f"{URL}?asset_id={self.asset.id}&quality_id={self.echo_quality.id}")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertIsNone(response.json()["synced_file_url"])
+
     def test_delete_timing_where_quality_given_should_delete_only_that_qualitys_timings(self):
-        # Arrange
+        # Arrange: a published quality, whose export is served.
+        serve_quality(self.echo_quality)
         self.authenticate_user(self.staff_user)
         self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPLOAD_TIMING)
 

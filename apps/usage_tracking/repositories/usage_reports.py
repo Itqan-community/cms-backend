@@ -51,7 +51,7 @@ from apps.content.models import (
     RecitationSurahTrack,
     Reciter,
     Riwayah,
-    VersionStateChoice,
+    served_newest_wins_version_q,
 )
 from apps.publishers.models import Publisher
 from apps.usage_tracking.models import (
@@ -455,13 +455,7 @@ def latest_version_ids(asset_id: int, category: str) -> set[int]:
             )
         )
     return set(
-        AssetVersion.objects.filter(
-            asset_id=asset_id,
-            state=VersionStateChoice.PUBLISHED,
-            removed_at__isnull=True,
-            # Numbered recitation versions are pins, not what consumers are served (B40).
-            recitation_quality__isnull=True,
-        )
+        AssetVersion.objects.filter(served_newest_wins_version_q(category), asset_id=asset_id)
         .order_by("asset_language_id", "-created_at")
         .distinct("asset_language_id")
         .values_list("id", flat=True)
