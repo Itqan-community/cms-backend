@@ -5,10 +5,11 @@ import logging
 
 from django.core.files.base import ContentFile
 from django.db import transaction
+from django.db.models import Exists, F, OuterRef, Q
 from django.utils.translation import gettext_lazy as _
 
 from apps.content.api.recitation_audio_schemas import track_audio_fields
-from apps.content.models import Asset, AssetVersion, RecitationQuality, RecitationSurahTrack
+from apps.content.models import Asset, AssetVersion, CategoryChoice, RecitationQuality, RecitationSurahTrack
 from apps.core.cdn import purge_cdn_urls
 from apps.core.mixins.constants import QURAN_SURAHS
 from config.settings.base import CLOUDFLARE_R2_PUBLIC_BASE_URL
@@ -113,6 +114,27 @@ def withdraw_recitation_exports(asset_id: int, quality_slugs: list[str]) -> None
     ).exclude(file_url="")
     for version in versions:
         _withdraw_export(version)
+
+
+def withdraw_unserved_recitation_exports() -> int:
+    """Withdraw every export that still holds a file although apps don't get its quality (hidden,
+    or without a published version): exports written before hiding withdrew them. Rows that
+    match no quality (a legacy pre-quality export) are left alone. Returns how many were withdrawn."""
+    # Aliased: inside a RecitationQuality query, modeltranslation would rewrite ``name`` (a
+    # translated field there) to ``name_en``.
+    unserved = RecitationQuality.objects.filter(asset_id=OuterRef("asset_id"), slug=OuterRef("export_name")).filter(
+        Q(is_visible=False) | Q(published_version__isnull=True)
+    )
+    versions = list(
+        AssetVersion.objects.annotate(export_name=F("name"))
+        .filter(Exists(unserved), asset__category=CategoryChoice.RECITATION, recitation_quality__isnull=True)
+        .exclude(file_url="")
+    )
+    for version in versions:
+        with transaction.atomic():
+            _withdraw_export(version)
+    logger.info(f"Unserved recitation exports withdrawn [count={len(versions)}]")
+    return len(versions)
 
 
 def sync_asset_recitations_json_file(asset_id: int, quality_id: int | None = None) -> tuple[AssetVersion, str]:
