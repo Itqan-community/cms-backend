@@ -253,6 +253,10 @@ def _validate(user: User, query: str, http_request: HttpRequest | None) -> _Vali
         client_id=credentials["client_id"]
     )
     preregistered = not _is_cimd_client(application)
+    if not preregistered and application.client_id not in settings.CIMD_ALLOWED_CLIENT_IDS:
+        # DOT serves a stored CIMD client without consulting the allowlist while its metadata is fresh, so a
+        # client_id an operator removed would keep getting new connections.
+        raise _invalid_client()
     if preregistered and not _owned_by_active_staff(application):
         # Not sent back to the app's redirect URI: whoever registered it chose that URI.
         raise _invalid_client()
