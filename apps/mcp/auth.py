@@ -25,7 +25,7 @@ from django.utils import timezone
 from oauth2_provider.settings import oauth2_settings
 from oauth2_provider.utils import parse_bearer_token
 
-from apps.mcp.constants import MCP_SCOPE_READ
+from apps.mcp.constants import MCP_CHALLENGE_SCOPE, MCP_SCOPE_READ
 from apps.mcp.models import McpConnection, McpTokenLink
 from apps.mcp.oauth import is_mcp_resource
 from apps.users.models import User
@@ -48,7 +48,7 @@ class McpAuthError(Exception):
     ``error`` is None when no token was sent (RFC 6750 §3.1: then the challenge carries no error code).
     """
 
-    def __init__(self, error: str | None, status: int = 401, scope: str = MCP_SCOPE_READ) -> None:
+    def __init__(self, error: str | None, status: int = 401, scope: str = MCP_CHALLENGE_SCOPE) -> None:
         super().__init__(error or "missing_token")
         self.error = error
         self.status = status
