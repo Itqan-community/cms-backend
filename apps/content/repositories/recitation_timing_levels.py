@@ -28,6 +28,14 @@ def with_timing_level_flags(qs: QuerySet[RecitationSurahTrack]) -> QuerySet[Reci
 class RecitationTimingLevelRepository:
     """Reads of word and sentence timings, in the row layout `RecitationTimingSnapshot.data` uses."""
 
+    def ayah_rows(self, track_id: int) -> list[tuple]:
+        """``(ayah_key, start_ms, end_ms)`` in play order."""
+        return list(
+            RecitationAyahTiming.objects.filter(track_id=track_id)
+            .order_by("start_ms", "id")
+            .values_list("ayah_key", "start_ms", "end_ms")
+        )
+
     def word_rows(self, track_ids: list[int]) -> dict[int, list[tuple]]:
         """Rows ``WORD_FIELDS`` per track, in one query."""
         return self._grouped(RecitationWordTiming, track_ids, WORD_FIELDS)

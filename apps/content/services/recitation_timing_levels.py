@@ -131,3 +131,22 @@ class RecitationTimingLevelService:
             result["words_timings"] = word_entries((data or {}).get("words", []))
         if sentences:
             result["sentences_timings"] = sentence_entries(result["surah_number"], (data or {}).get("sentences", []))
+
+    def preview(self, track: object, level: TimingLevelName) -> dict:
+        """One track's timings at one level for the gallery: ``{surah_number, level, levels, entries}``.
+        ``track`` is annotated by ``with_timing_level_flags``."""
+        levels = levels_of_track(track)
+        if level not in levels:
+            raise ItqanError(
+                error_name="timing_level_not_found",
+                message=_("This surah has no timings at this level ({level}).").format(level=level),
+                status_code=404,
+            )
+        surah = track.surah_number
+        if level == "ayah":
+            entries = ayah_entries(self.repo.ayah_rows(track.id))
+        elif level == "word":
+            entries = word_entries(self.repo.word_rows([track.id]).get(track.id, []))
+        else:
+            entries = sentence_entries(surah, self.repo.sentence_rows([track.id]).get(track.id, []))
+        return {"surah_number": surah, "level": level, "levels": levels, "entries": entries}
