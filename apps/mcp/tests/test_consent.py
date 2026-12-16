@@ -806,20 +806,52 @@ class McpConnectionEndpointTests(_ConsentTestCase):
 class OAuthMetadataTests(_ConsentTestCase):
     def test_protected_resource_metadata_lists_resource_and_as(self):
         # Arrange
-        urls = ["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"]
+        url = "/.well-known/oauth-protected-resource/mcp"
+
+        # Act
+        response = self.client.get(url)
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        body = response.json()
+        self.assertEqual(settings.MCP_RESOURCE_URI, body["resource"])
+        self.assertEqual([self._issuer()], body["authorization_servers"])
+        # Only the MCP scopes: Claude Code requests every scope listed here, and the consent page
+        # refuses the developer API's read/write.
+        self.assertEqual([MCP_SCOPE_READ, MCP_SCOPE_WRITE], body["scopes_supported"])
+
+    def test_protected_resource_metadata_where_not_the_mcp_path_form_should_return_404(self):
+        # Arrange: RFC 9728 §3.3: a document's resource must match the URL it was found at, so only the /mcp
+        # path form may describe <api>/mcp. DOT's copy under /o/ would list every scope.
+        urls = [
+            "/.well-known/oauth-protected-resource",
+            "/o/.well-known/oauth-protected-resource",
+            "/o/.well-known/oauth-protected-resource/mcp",
+        ]
 
         # Act
         responses = [self.client.get(url) for url in urls]
 
         # Assert
-        for response in responses:
-            self.assertEqual(200, response.status_code, response.content)
-            body = response.json()
-            self.assertEqual(settings.MCP_RESOURCE_URI, body["resource"])
-            self.assertEqual([self._issuer()], body["authorization_servers"])
-            # Only the MCP scopes: Claude Code requests every scope listed here, and the consent page
-            # refuses the developer API's read/write.
-            self.assertEqual([MCP_SCOPE_READ, MCP_SCOPE_WRITE], body["scopes_supported"])
+        for url, response in zip(urls, responses, strict=True):
+            self.assertEqual(404, response.status_code, url)
+
+    @issuer_mode(_CONFIGURED_RESOURCE_URI)
+    def test_mcp_challenge_where_client_follows_resource_metadata_should_find_the_mcp_resource(self):
+        # Arrange: how claude.ai and Claude Code discover the server, starting from an unauthenticated call.
+        host = {"host": "api.fanar.example"}
+
+        # Act
+        with self.settings(ALLOWED_HOSTS=["*"]):
+            challenge = self.client.post("/mcp/", data={}, format="json", headers=host)
+            resource_metadata = challenge["WWW-Authenticate"].split('resource_metadata="')[1].split('"')[0]
+            response = self.client.get(urlsplit(resource_metadata).path, headers=host)
+
+        # Assert
+        self.assertEqual(401, challenge.status_code, challenge.content)
+        self.assertEqual("https://api.fanar.example/.well-known/oauth-protected-resource/mcp", resource_metadata)
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(_CONFIGURED_RESOURCE_URI, response.json()["resource"])
 
     @issuer_mode(_CONFIGURED_RESOURCE_URI)
     def test_as_metadata_at_rfc8414_path_insertion(self):
