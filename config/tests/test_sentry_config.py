@@ -3,6 +3,7 @@
 from django.test import SimpleTestCase
 from tornado.web import HTTPError
 
+from apps.mcp.constants import MCP_SENTRY_TAG
 from config.helpers.sentry import before_send, traces_sampler
 
 
@@ -169,3 +170,51 @@ class TestBeforeSend(SimpleTestCase):
 
         # Assert
         self.assertIs(result, event)
+
+
+def request_event(url: str, **extra: object) -> dict:
+    return {"level": "error", "request": {"url": url, "method": "POST", "data": {"arguments": "secret"}}, **extra}
+
+
+class TestBeforeSendMcpRequestBody(SimpleTestCase):
+    """MCP tool arguments (replies, rejection reasons) must never reach Sentry (spec S13)."""
+
+    def test_before_send_where_event_is_from_mcp_endpoint_should_drop_request_body(self):
+        # Arrange
+        urls = ["https://api.cms.itqan.dev/mcp", "https://api.cms.itqan.dev/mcp/", "http://localhost:8000/mcp/"]
+
+        for url in urls:
+            with self.subTest(url=url):
+                # Act
+                result = before_send(request_event(url), {})
+
+                # Assert
+                self.assertNotIn("data", result["request"])
+                self.assertEqual(url, result["request"]["url"])
+
+    def test_before_send_where_event_is_tagged_mcp_should_drop_request_body(self):
+        # Arrange: an inner portal call the MCP dispatcher made carries the portal URL, not /mcp/.
+        events = [
+            request_event("https://api.cms.itqan.dev/portal/issue-reports/1/", tags={MCP_SENTRY_TAG: "true"}),
+            request_event("https://api.cms.itqan.dev/portal/issue-reports/1/", tags=[[MCP_SENTRY_TAG, "true"]]),
+        ]
+
+        for event in events:
+            with self.subTest(tags=event["tags"]):
+                # Act
+                result = before_send(event, {})
+
+                # Assert
+                self.assertNotIn("data", result["request"])
+
+    def test_before_send_where_event_is_not_mcp_should_keep_request_body(self):
+        # Arrange
+        urls = ["https://api.cms.itqan.dev/portal/issue-reports/1/", "https://api.cms.itqan.dev/mcp-docs/"]
+
+        for url in urls:
+            with self.subTest(url=url):
+                # Act
+                result = before_send(request_event(url), {})
+
+                # Assert
+                self.assertEqual({"arguments": "secret"}, result["request"]["data"])
