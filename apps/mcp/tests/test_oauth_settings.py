@@ -170,6 +170,45 @@ class McpOAuthSettingsTests(BaseTestCase):
         token = AccessToken.objects.get(application=self.public_app)
         self.assertEqual([settings.MCP_RESOURCE_URI], token.resource)
 
+    def test_mcp_token_where_resource_sent_blank_should_expire_in_one_hour(self):
+        # Arrange: DOT treats a blank resource as absent and copies the grant's MCP resource onto the token.
+        verifier, challenge = _pkce_pair()
+        code = self._mcp_authorization_code(challenge)
+
+        # Act
+        response = self._exchange_code(code, verifier, resource="")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(MCP_ACCESS_TOKEN_SECONDS, response.json()["expires_in"])
+        token = AccessToken.objects.get(application=self.public_app)
+        self.assertEqual([settings.MCP_RESOURCE_URI], token.resource)
+        self.assertAlmostEqual(MCP_ACCESS_TOKEN_SECONDS, (token.expires - token.created).total_seconds(), delta=5)
+
+    def test_refreshed_mcp_token_where_resource_sent_blank_should_expire_in_one_hour(self):
+        # Arrange
+        verifier, challenge = _pkce_pair()
+        code = self._mcp_authorization_code(challenge)
+        first = self._exchange_code(code, verifier).json()
+
+        # Act
+        response = self.client.post(
+            "/o/token/",
+            {
+                "grant_type": "refresh_token",
+                "refresh_token": first["refresh_token"],
+                "client_id": self.public_app.client_id,
+                "resource": " ",
+            },
+        )
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(MCP_ACCESS_TOKEN_SECONDS, response.json()["expires_in"])
+        token = AccessToken.objects.get(token=response.json()["access_token"])
+        self.assertEqual([settings.MCP_RESOURCE_URI], token.resource)
+        self.assertAlmostEqual(MCP_ACCESS_TOKEN_SECONDS, (token.expires - token.created).total_seconds(), delta=5)
+
     def test_refreshed_mcp_token_also_one_hour(self):
         # Arrange
         verifier, challenge = _pkce_pair()
