@@ -103,7 +103,9 @@ class McpEndpointTests(BaseTestCase):
     def _assert_challenge(self, response, status: int = 401) -> None:
         self.assertEqual(status, response.status_code, response.content)
         self.assertIn(f'resource_metadata="{RESOURCE_METADATA_URL}"', response["WWW-Authenticate"])
-        self.assertIn(f'scope="{MCP_SCOPE_READ}"', response["WWW-Authenticate"])
+        # Both scopes: claude.ai asks for exactly the challenge's scope, so a read-only hint would leave the
+        # consent page no write access to offer. Write stays off unless the user opts in there.
+        self.assertIn(f'scope="{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}"', response["WWW-Authenticate"])
         self.assertEqual("no-store", response["Cache-Control"])
 
     # ---- auth ----------------------------------------------------------------------------------------------

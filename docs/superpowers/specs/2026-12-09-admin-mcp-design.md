@@ -12,7 +12,7 @@ Date: 2026-12-09. Roadmap item: C8 in `cms/TODO.md`. Chosen approach: **A, a rem
 
 ### Request flow
 
-1. The client calls `/mcp/` with no token. The server returns 401 with `WWW-Authenticate: Bearer resource_metadata="https://<api>/.well-known/oauth-protected-resource/mcp", scope="mcp:read"`.
+1. The client calls `/mcp/` with no token. The server returns 401 with `WWW-Authenticate: Bearer resource_metadata="https://<api>/.well-known/oauth-protected-resource/mcp", scope="mcp:read mcp:write"`. Both scopes: claude.ai requests exactly the challenge's scope, and write is decided on the consent page (off by default).
 2. The client reads the protected resource metadata (issuer `https://<api>/o`). Then it reads the authorization server metadata at `/o/.well-known/openid-configuration`, which already returns 200 on staging.
 3. The client opens `/o/authorize/?client_id=<CIMD URL>&resource=https://<api>/mcp&code_challenge=…&code_challenge_method=S256&scope=mcp:read mcp:write&state=…`.
 4. Our replacement authorize view sees `resource == MCP_RESOURCE_URI` and redirects to `https://<web>/oauth/authorize?<same query>`. Any other request falls through to DOT's own view unchanged, so the documented developer flow (`docs/AUTHENTICATION.md`) keeps working.
