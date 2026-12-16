@@ -842,6 +842,31 @@ class OAuthMetadataTests(_ConsentTestCase):
         # CIMD clients are public (no secret): claude.ai falls back to DCR unless "none" is listed.
         self.assertIn("none", body["token_endpoint_auth_methods_supported"])
 
+    def test_as_metadata_where_any_mount_should_list_none_only_where_true(self):
+        # Arrange: public (CIMD) clients send no secret to the token and revocation endpoints; introspection
+        # always needs client credentials or a token with the introspection scope.
+        urls = [
+            "/.well-known/oauth-authorization-server/o",
+            "/o/.well-known/oauth-authorization-server",
+            "/o/.well-known/oauth-authorization-server/o",
+        ]
+
+        # Act
+        responses = [self.client.get(url) for url in urls]
+        discovery = self.client.get("/o/.well-known/openid-configuration")
+
+        # Assert
+        for url, response in zip(urls, responses, strict=True):
+            self.assertEqual(200, response.status_code, url)
+            body = response.json()
+            self.assertIn("none", body["token_endpoint_auth_methods_supported"], url)
+            self.assertIn("none", body["revocation_endpoint_auth_methods_supported"], url)
+            self.assertNotIn("none", body["introspection_endpoint_auth_methods_supported"], url)
+            self.assertIn("client_secret_basic", body["introspection_endpoint_auth_methods_supported"], url)
+            self.assertEqual("*", response["Access-Control-Allow-Origin"], url)
+        self.assertEqual(200, discovery.status_code, discovery.content)
+        self.assertIn("none", discovery.json()["token_endpoint_auth_methods_supported"])
+
     @issuer_mode(_CONFIGURED_RESOURCE_URI)
     def test_issuer_where_request_host_differs_should_match_protected_resource_authorization_server(self):
         # Arrange: the portal may be reached through the web app's proxy, so the host of the request
