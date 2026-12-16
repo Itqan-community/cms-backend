@@ -58,6 +58,7 @@ READ_PERMISSIONS = (
     PermissionChoice.PORTAL_VIEW_ISSUE_REPORTS,
     PermissionChoice.PORTAL_READ_USAGE,
     PermissionChoice.PORTAL_ACCESS_ALL_LANGUAGES,
+    PermissionChoice.PORTAL_READ_RECITER,
 )
 # The read tools spec §5 lists, all present in v1.
 READ_TOOL_NAMES = {
@@ -72,6 +73,8 @@ READ_TOOL_NAMES = {
     "list_access_requests",
     "get_usage_summary",
     "get_usage_timeseries",
+    "list_reciters",
+    "list_riwayahs",
 }
 
 
@@ -623,6 +626,8 @@ class ReadToolsTests(BaseTestCase):
             ),
             ("get_usage_summary", usage_range, [("/portal/usage/summary/", usage_range)]),
             ("get_usage_timeseries", usage_range, [("/portal/usage/timeseries/", usage_range)]),
+            ("list_reciters", {}, [("/portal/reciters/", {"page": 1, "page_size": 20})]),
+            ("list_riwayahs", {}, [("/portal/filters/riwayahs/", {"page": 1, "page_size": 20})]),
         ]
         self.assertEqual(READ_TOOL_NAMES, {case[0] for case in cases})
 

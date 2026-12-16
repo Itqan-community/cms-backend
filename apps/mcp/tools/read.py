@@ -215,7 +215,11 @@ def list_recitations(ctx: McpContext, args: ListRecitationsIn) -> dict[str, Any]
 
 def get_recitation(ctx: McpContext, args: SlugIn) -> dict[str, Any]:
     # The detail already lists the qualities (the same rows as .../qualities/), so one portal call is enough.
-    data = _get(ctx, f"/portal/recitations/{args.slug}/")
+    return recitation_detail(_get(ctx, f"/portal/recitations/{args.slug}/"))
+
+
+def recitation_detail(data: dict[str, Any]) -> dict[str, Any]:
+    """A portal ``RecitationDetailOut`` as the model sees it (also what ``create_recitation`` returns)."""
     return {
         **_recitation_common(data),
         "name_ar": data.get("name_ar"),
@@ -232,6 +236,34 @@ def get_recitation(ctx: McpContext, args: SlugIn) -> dict[str, Any]:
             for quality in data.get("qualities", [])
         ],
     }
+
+
+# ---- reciters and riwayahs (the ids create_recitation takes) -----------------------------------------------
+
+
+class ListRecitersIn(PageInput):
+    search: str | None = Field(None, max_length=200, description="Matches names and bios.")
+
+
+def list_reciters(ctx: McpContext, args: ListRecitersIn) -> dict[str, Any]:
+    return _page(
+        _get(ctx, "/portal/reciters/", _query(args)),
+        args,
+        lambda row: {key: row[key] for key in ("id", "name", "slug", "recitations_count")},
+    )
+
+
+class ListRiwayahsIn(PageInput):
+    search: str | None = Field(None, max_length=200, description="Matches names.")
+    qiraah_id: int | None = None
+
+
+def list_riwayahs(ctx: McpContext, args: ListRiwayahsIn) -> dict[str, Any]:
+    return _page(
+        _get(ctx, "/portal/filters/riwayahs/", _query(args)),
+        args,
+        lambda row: {key: row[key] for key in ("id", "name", "qiraah_id")},
+    )
 
 
 # ---- issue reports -----------------------------------------------------------------------------------------
@@ -441,6 +473,18 @@ READ_TOOLS: tuple[Tool, ...] = (
         "One recitation by slug, with its descriptions and audio qualities." + _UNTRUSTED,
         SlugIn,
         get_recitation,
+    ),
+    _read_tool(
+        "list_reciters",
+        "Search reciters (all of Fanar's, not only the publisher's) for the reciter_id of create_recitation.",
+        ListRecitersIn,
+        list_reciters,
+    ),
+    _read_tool(
+        "list_riwayahs",
+        "Search riwayahs, each with its qiraah_id, for the riwayah_id and qiraah_id of create_recitation.",
+        ListRiwayahsIn,
+        list_riwayahs,
     ),
     _read_tool(
         "list_issue_reports",
