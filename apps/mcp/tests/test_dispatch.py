@@ -315,6 +315,30 @@ class CallPortalTests(BaseTestCase):
         # Assert
         self.assertEqual(PortalResponse(status=204, data=None, error_message=None), result)
 
+    def test_call_portal_where_files_are_given_should_send_multipart_form(self):
+        # Arrange: the portal's upload endpoints take files (e.g. timing JSON) and form fields.
+        ctx = self._ctx()
+        captured, spy = self._capture_inner_request()
+
+        # Act
+        with spy:
+            call_portal(
+                ctx,
+                "POST",
+                "/portal/timing/upload/",
+                body={"asset_id": 5, "quality_id": None},
+                files={"files": [("surah-001.json", b'{"a": 1}'), ("surah-002.json", b'{"b": 2}')]},
+            )
+
+        # Assert
+        inner = captured[0]
+        self.assertTrue(inner.META["CONTENT_TYPE"].startswith("multipart/form-data"))
+        self.assertEqual({"asset_id": ["5"]}, dict(inner.POST.lists()))
+        uploaded = inner.FILES.getlist("files")
+        self.assertEqual(["surah-001.json", "surah-002.json"], [file.name for file in uploaded])
+        self.assertEqual("application/json", uploaded[0].content_type)
+        self.assertEqual(str(self.publisher.id), inner.META["HTTP_X_TENANT"])
+
     # ---- paths ---------------------------------------------------------------------------------------------
 
     def test_non_portal_path_rejected(self):
