@@ -1,25 +1,48 @@
 ---
 sidebar_position: 5
-title: Recitations & Ayah Timings
-description: How to fetch recitation audio tracks and synchronize ayah-level timings for media playback.
+title: Recitations & Timings
+description: Fetch recitation audio and the timings that tell you which ayah, sentence or word is being recited at every moment, to build synchronized players, highlighting and karaoke-style reading.
 ---
 
-# Recitations & Ayah Timings
+# Recitations & Timings
 
-Sync audio to text at ayah resolution.
+Every recitation comes with **timings**: for each surah, when each ayah starts and ends in the audio file. Many recitations are timed more finely too, by **sentence** (each breath group, what the reciter says between two pauses) and by **word**. Use them to highlight the text as it is recited, jump to an ayah or a word, repeat a passage, or build a memorization tool.
+
+:::tip In one request
+```bash
+# Al-Mulk (surah 67) of recitation 7: audio, ayah timings and word timings
+curl "{{API_BASE}}/recitations/7/?surah=67&include_words=true"
+```
+Every timing is in **milliseconds from the start of the track's `audio_url`**, and every list is in **play order**.
+:::
 
 ## Data Model
 
 ```
-Recitation (GET /recitations/)
-  └─ Quality / variant  (?quality=<slug>)
-       └─ Surah Tracks (GET /recitations/{id}/)
-            └─ Ayah Timings (embedded in each track)
+Recitation                       GET /recitations/
+  └─ Quality (audio variant)     ?quality=<slug>
+       └─ Version                ?version=<n.n>   (optional, frozen copy)
+            └─ Surah Track       GET /recitations/{id}/        ?surah=<n>
+                 ├─ audio_url        the surah's MP3
+                 ├─ timing_levels    which levels below exist: ayah, sentence, word
+                 ├─ ayahs_timings    always included
+                 ├─ sentences_timings    with ?include_sentences=true
+                 └─ words_timings        with ?include_words=true
 ```
 
-A **Recitation** is a complete recorded reading by a specific reciter in a specific narration (riwayah/qiraah). Each recitation has one or more **Surah Tracks** — one per chapter of the Quran. Each track carries an embedded array of **Ayah Timings** that map individual verses to millisecond offsets within the audio file.
+A **Recitation** is a complete recorded reading by one reciter in one narration (riwayah/qiraah). It has one **Surah Track** per surah it covers: the surah's audio file plus its timings.
 
-A recitation may also be published in more than one **quality** — alternative renderings of the same reading, such as clear sound versus a version with echo and delay. Each quality holds its own complete set of surah tracks and its own ayah timings, since the offsets differ between renderings. See [Qualities (Audio Variants)](#qualities-audio-variants).
+A recitation may also be published in more than one **quality**: alternative renderings of the same reading, such as clear sound versus a version with echo. Each quality has its own tracks and its own timings, because the offsets differ between renderings. See [Qualities (Audio Variants)](#qualities-audio-variants).
+
+### The three timing levels
+
+| Level | One entry is | Use it for | How to get it |
+|---|---|---|---|
+| `ayah` | One ayah | Highlight the current ayah, jump to an ayah, repeat an ayah | Always in `ayahs_timings` |
+| `sentence` | One breath group: what is recited between two pauses. Usually part of an ayah; it can run across ayahs | Follow long ayahs phrase by phrase, repeat a phrase while memorizing | `include_sentences=true` → `sentences_timings` |
+| `word` | One recited word | Word-by-word highlighting (karaoke), tap a word to hear it, pronunciation practice | `include_words=true` → `words_timings` |
+
+Not every recitation has every level. `timing_level` on the [recitation list](#listing-recitations) tells you the finest level a recitation has, and `timing_levels` on each track tells you exactly which levels that surah has.
 
 ## Listing Recitations
 
@@ -46,7 +69,7 @@ curl {{API_BASE}}/recitations/
         { "name": "Default", "slug": "default", "is_default": true, "generated": false, "generated_from": null, "bitrate_kbps": null },
         { "name": "With echo", "slug": "with-echo", "is_default": false, "generated": false, "generated_from": null, "bitrate_kbps": null }
       ],
-      "timing_level": "ayah"
+      "timing_level": "word"
     }
   ]
 }
@@ -56,13 +79,13 @@ curl {{API_BASE}}/recitations/
 
 `qualities` lists the audio variants this recitation is published in, default first. Use a quality's `slug` as the `?quality=` value when fetching tracks — see [Qualities (Audio Variants)](#qualities-audio-variants). Most recitations return a single default quality.
 
-`timing_level` is the finest timing the recitation has: `ayah`, `word` or `sentence`, or `null` when it has no timings. Only `ayah` is returned today; `word` and `sentence` are reserved for finer timings.
+`timing_level` is the finest timing the recitation has: `word`, then `sentence`, then `ayah`, or `null` when it has no timings. Use it to show only the recitations your feature can use, for example only `word` recitations for word-by-word highlighting.
 
 See [Related Object Embeds](/docs/guides/related-resources) for how the embedded `publisher`, `reciter`, `riwayah`, and `qiraah` objects work.
 
-## Fetching Surah Tracks and Ayah Timings
+## Fetching Surah Tracks and Timings
 
-`GET /recitations/{id}/` returns the list of surah tracks for a given recitation. Each track includes the audio URL and the full array of per-ayah timing data.
+`GET /recitations/{id}/` returns the surah tracks of one recitation: each surah's audio and its timings.
 
 ```bash
 curl {{API_BASE}}/recitations/7/
@@ -95,11 +118,26 @@ curl {{API_BASE}}/recitations/7/
         { "ayah_key": "1:5", "start_ms": 20400, "end_ms": 28500, "duration_ms": 8100 },
         { "ayah_key": "1:6", "start_ms": 28500, "end_ms": 36000, "duration_ms": 7500 },
         { "ayah_key": "1:7", "start_ms": 36000, "end_ms": 47000, "duration_ms": 11000 }
-      ]
+      ],
+      "timing_levels": ["ayah", "sentence", "word"]
     }
   ]
 }
 ```
+
+### Query parameters
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `surah` | integer, comma-separated and/or repeated | all | Only these surahs (1–114): `surah=67` or `surah=1,112,113,114`. `count` and pagination then apply to the matching tracks. A surah the recitation doesn't have is simply absent from `results` |
+| `include_words` | boolean | `false` | Add `words_timings` to each track |
+| `include_sentences` | boolean | `false` | Add `sentences_timings` to each track |
+| `quality` | string | default quality | Slug or name of an [audio variant](#qualities-audio-variants) |
+| `version` | string | published version | A [frozen version](#versions), e.g. `1.2` |
+| `page` | integer | `1` | Page of tracks, ordered by surah number |
+| `page_size` | integer | `20` | Tracks per page, at most `114` |
+
+Booleans accept `true`/`false` (also `1`/`0`).
 
 ### Surah Track Fields
 
@@ -108,7 +146,7 @@ curl {{API_BASE}}/recitations/7/
 | `surah_number` | integer | Quran surah number (1–114) |
 | `surah_name` | string | Arabic name of the surah |
 | `surah_name_en` | string | Transliterated English name |
-| `audio_url` | string | Direct URL to the MP3 audio file |
+| `audio_url` | string | Direct URL to the MP3 audio file. **Every `*_ms` value counts from the start of this file** |
 | `duration_ms` | integer | Total track duration in milliseconds |
 | `size_bytes` | integer | Audio file size in bytes |
 | `revelation_order` | integer | Order of revelation (1–114) |
@@ -119,18 +157,189 @@ curl {{API_BASE}}/recitations/7/
 | `sha256` | string or null | SHA-256 of the file (hex), to check a download; `null` until measured |
 | `sample_rate_hz` | integer or null | Sample rate in Hz; `null` until measured |
 | `channels` | integer or null | Number of audio channels; `null` until measured |
-| `ayahs_timings` | array | Per-ayah timing entries (see below) |
+| `ayahs_timings` | array | When each ayah is recited (see [Ayah timing fields](#ayah-timing-fields)). Always present; empty when the surah has no timings |
+| `timing_levels` | array of strings | Which levels this surah has, coarsest first: `ayah`, `sentence`, `word`. Empty when it has none |
+| `sentences_timings` | array | Only with `include_sentences=true` (see [Sentence timing fields](#sentence-timing-fields)). Empty when the surah has no sentence timings |
+| `words_timings` | array | Only with `include_words=true` (see [Word timing fields](#word-timing-fields)). Empty when the surah has no word timings |
+
+`words_timings` and `sentences_timings` are **absent** (not `null`) when you don't ask for them, so responses for existing integrations are unchanged.
 
 ### Ayah Timing Fields
 
 | Field | Type | Description |
 |---|---|---|
 | `ayah_key` | string | `"surah:ayah"` — e.g. `"2:255"` for Ayat al-Kursi |
-| `start_ms` | integer | Ayah start offset in milliseconds from track beginning |
-| `end_ms` | integer | Ayah end offset in milliseconds |
+| `start_ms` | integer | Where the ayah starts, in ms from the start of `audio_url` |
+| `end_ms` | integer | Where the ayah ends |
 | `duration_ms` | integer | `end_ms - start_ms` |
 
-Timings within a track are sorted by `ayah_key` (surah number first, then ayah number).
+Ayah timings are in play order (by `start_ms`).
+
+## Word and Sentence Timings
+
+Ask for them with `include_words=true` and/or `include_sentences=true`. Word timings are large (Al-Baqarah has over 6,000 words), so **combine them with `surah=`** and fetch the surah your app is about to play:
+
+```bash
+curl "{{API_BASE}}/recitations/7/?surah=67&include_words=true&include_sentences=true"
+```
+
+```json
+{
+  "count": 1,
+  "results": [
+    {
+      "surah_number": 67,
+      "surah_name": "الملك",
+      "surah_name_en": "Al-Mulk",
+      "audio_url": "https://cdn.example.com/media/recitations/7/067.mp3",
+      "ayahs_timings": [
+        { "ayah_key": "67:1", "start_ms": 5120, "end_ms": 11840, "duration_ms": 6720 }
+      ],
+      "timing_levels": ["ayah", "sentence", "word"],
+      "sentences_timings": [
+        {
+          "index": 1,
+          "start_ayah_key": "67:1",
+          "end_ayah_key": "67:1",
+          "text": "تَبَٰرَكَ ٱلَّذِى بِيَدِهِ ٱلْمُلْكُ",
+          "start_ms": 5120,
+          "end_ms": 8010,
+          "repetition_type": null
+        }
+      ],
+      "words_timings": [
+        { "ayah_key": "67:1", "order": 1, "position": 1, "text": "تَبَٰرَكَ", "start_ms": 5120, "end_ms": 5790, "repetition_type": null },
+        { "ayah_key": "67:1", "order": 2, "position": 2, "text": "ٱلَّذِى",  "start_ms": 5790, "end_ms": 6210, "repetition_type": null }
+      ]
+    }
+  ]
+}
+```
+
+(Shortened: a real track has every ayah, sentence and word, plus the audio fields shown earlier. The times are illustrative.)
+
+### Word Timing Fields
+
+| Field | Type | Description |
+|---|---|---|
+| `ayah_key` | string | The ayah the word belongs to, `"surah:ayah"` |
+| `order` | integer | 1-based place of this entry in what was **recited** of the ayah, repetitions included. Unique within an ayah |
+| `position` | integer or null | 1-based place of the word in the ayah's **written text**. The same for a word and its repetitions, so it is what you highlight on screen. `null` when the timing file didn't give it: some aligners time spoken segments that can cover several written words |
+| `text` | string | The word as the timing file spells it. May be empty |
+| `start_ms` | integer | Where the word starts, in ms from the start of `audio_url` |
+| `end_ms` | integer | Where the word ends |
+| `repetition_type` | string or null | Why the word is recited again, e.g. `waqf_ibtida`. `null` for its first recitation |
+
+### Sentence Timing Fields
+
+| Field | Type | Description |
+|---|---|---|
+| `index` | integer | 1-based order of the sentence in the surah |
+| `start_ayah_key` | string | The ayah the sentence starts in |
+| `end_ayah_key` | string | The ayah it ends in; the same as `start_ayah_key` unless it runs across ayahs |
+| `text` | string | The sentence as the timing file spells it. May be empty |
+| `start_ms` | integer | Where the sentence starts, in ms from the start of `audio_url` |
+| `end_ms` | integer | Where it ends |
+| `repetition_type` | string or null | Why the sentence is recited again, e.g. `waqf_ibtida`. `null` for its first recitation |
+
+### Repetitions
+
+A reciter sometimes stops, then goes back and recites a few words again before continuing (*waqf* and *ibtida'*). Timings follow the audio, so those words appear **again, later in the list**:
+
+```json
+[
+  { "ayah_key": "2:255", "order": 7, "position": 7, "text": "…", "start_ms": 41200, "end_ms": 41800, "repetition_type": null },
+  { "ayah_key": "2:255", "order": 8, "position": 8, "text": "…", "start_ms": 41800, "end_ms": 42500, "repetition_type": null },
+  { "ayah_key": "2:255", "order": 9, "position": 7, "text": "…", "start_ms": 43100, "end_ms": 43700, "repetition_type": "waqf_ibtida" }
+]
+```
+
+- To **highlight** the word on screen, key it by `ayah_key` + `position`: the repetition (order 9) lights up the same word as order 7.
+- To **show the text once**, keep only entries whose `repetition_type` is `null`.
+- To **play** a word, use its own `start_ms` and `end_ms`; both recitations of it are valid.
+
+### Things to know
+
+- **Gaps are normal.** Between entries there can be silence, the *isti'adha*, the *basmala* or a breath. At such a moment no entry is active.
+- **The text in timings is the timing file's spelling.** It can differ in small marks from the Quran text you display. Show your own Quran text and use `ayah_key` and `position` to match words to it.
+- **Missing levels are empty, not errors.** If you ask for words on a surah without word timings, `words_timings` is `[]`. Check `timing_levels` first if you want to hide a feature.
+
+## Following the Audio
+
+All three lists are in play order, so the entry being recited at time `t` (in ms) is **the last entry with `start_ms <= t`, provided `t < end_ms`**. A binary search finds it in a few steps, even for thousands of words:
+
+```js
+/** The entry being recited at `ms`, or null before the first one or in a gap. */
+function activeEntry(entries, ms) {
+  let lo = 0, hi = entries.length - 1, found = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (entries[mid].start_ms <= ms) { found = mid; lo = mid + 1; } else { hi = mid - 1; }
+  }
+  const entry = found >= 0 ? entries[found] : null;
+  return entry && ms < entry.end_ms ? entry : null;
+}
+```
+
+### Worked example: word-by-word highlighting
+
+```js
+const BASE = "{{API_BASE}}";
+
+async function playWithWords(recitationId, surahNumber, container) {
+  const url = `${BASE}/recitations/${recitationId}/?surah=${surahNumber}&include_words=true`;
+  const { results } = await (await fetch(url)).json();
+  const track = results[0];
+  if (!track) throw new Error("This recitation doesn't have that surah");
+  if (!track.timing_levels.includes("word")) throw new Error("No word timings for this surah");
+
+  const words = track.words_timings;
+  const audio = new Audio(track.audio_url);
+
+  // Render each written word once (first recitations), keyed by ayah + position.
+  for (const w of words.filter(w => w.repetition_type === null)) {
+    const span = document.createElement("span");
+    span.textContent = w.text + " ";
+    span.dataset.word = `${w.ayah_key}#${w.position}`;
+    // Tap a word to jump to it.
+    span.addEventListener("click", () => { audio.currentTime = w.start_ms / 1000; audio.play(); });
+    container.append(span);
+  }
+
+  audio.addEventListener("timeupdate", () => {
+    const active = activeEntry(words, audio.currentTime * 1000);
+    const key = active ? `${active.ayah_key}#${active.position}` : null;
+    container.querySelectorAll("[data-word]").forEach(el => {
+      el.classList.toggle("active", el.dataset.word === key);
+    });
+  });
+
+  return audio;
+}
+```
+
+`timeupdate` fires about four times a second. For smoother word highlighting, run the same lookup in a `requestAnimationFrame` loop while the audio plays.
+
+### Worked example: ayah-synchronized player
+
+```js
+async function playWithAyahs(recitationId, surahNumber) {
+  const { results } = await (await fetch(`${BASE}/recitations/${recitationId}/?surah=${surahNumber}`)).json();
+  const track = results[0];
+  const audio = new Audio(track.audio_url);
+
+  audio.addEventListener("timeupdate", () => {
+    const active = activeEntry(track.ayahs_timings, audio.currentTime * 1000);
+    document.querySelectorAll("[data-ayah]").forEach(el => {
+      el.classList.toggle("active", active !== null && el.dataset.ayah === active.ayah_key);
+    });
+  });
+
+  return audio;
+}
+```
+
+To **repeat an ayah** (for memorization), seek to its `start_ms` and seek back whenever `currentTime * 1000` reaches its `end_ms`. The same works for a sentence or a word.
 
 ## Qualities (Audio Variants)
 
@@ -180,7 +389,7 @@ curl {{API_BASE}}/recitations/7/?quality=With%20echo
 **Prefer the slug.** It is unique within a recitation, so it always identifies exactly one quality. Names are not guaranteed unique — if two qualities share a name, the value resolves to the default one, or the oldest when neither is default. Slugs are returned in the `qualities` array, so you never need to guess one.
 :::
 
-Because timings belong to the track, a variant's `ayahs_timings` reflect **that** rendering's offsets. Do not reuse timings fetched from one quality against another quality's audio.
+Because timings belong to the track, a variant's timings (ayah, sentence and word) reflect **that** rendering's offsets. Do not reuse timings fetched from one quality against another quality's audio.
 
 :::warning Breaking change: `folder` is now `quality`
 This concept used to be called a **folder**. It was renamed with no backwards-compatible aliases, so integrations written against the old names must update:
@@ -223,7 +432,7 @@ curl "{{API_BASE}}/recitations/7/?quality=64-kbps"
 
 ## Versions
 
-Each quality of a recitation has numbered versions (`1.0`, `1.1`, `2.0`, …). A version is a frozen copy of that quality's audio files and ayah timings. Publishers fix timings and replace files in a draft that apps never see. A version reaches apps only after it is reviewed and published. `GET /recitations/{id}/` returns the published version. Pin a version when your app must not change until you decide to update.
+Each quality of a recitation has numbered versions (`1.0`, `1.1`, `2.0`, …). A version is a frozen copy of that quality's audio files and timings (ayah, sentence and word). Publishers fix timings and replace files in a draft that apps never see. A version reaches apps only after it is reviewed and published. `GET /recitations/{id}/` returns the published version. Pin a version when your app must not change until you decide to update.
 
 ```bash
 # The versions of the default quality, newest first
@@ -234,6 +443,9 @@ curl "{{API_BASE}}/recitations/7/versions/?quality=with-echo"
 
 # Tracks and ayah timings exactly as they were in version 1.2
 curl "{{API_BASE}}/recitations/7/?version=1.2"
+
+# Al-Mulk's word timings as they were in version 1.2
+curl "{{API_BASE}}/recitations/7/?version=1.2&surah=67&include_words=true"
 ```
 
 `/versions/` lists the versions that were published. Each entry has `name` (the number to pass as `?version=`), `label`, `summary` (what changed, in the request language), `tracks_count` and `created_at`. With `?version=` the response has the same shape as without it, and its `audio_url`s point at files that stay the same for that version.
@@ -241,49 +453,81 @@ curl "{{API_BASE}}/recitations/7/?version=1.2"
 | Behaviour | Result |
 |---|---|
 | `version` omitted | The published version's tracks and timings. |
-| `version` matches a published version of the quality | That version's tracks and ayah timings. |
+| `version` matches a published version of the quality | That version's tracks and timings. `surah`, `include_words` and `include_sentences` work the same way. |
 | `version` matches nothing | `404` with `error_name: "version_not_found"`. |
 
-## Worked Example: Ayah-Synchronized Player
+## Errors
 
-The following pseudocode shows how to build a karaoke-style recitation player that highlights the active ayah during playback.
+| HTTP | `error_name` | When |
+|---|---|---|
+| 400 | `validation_error` | `surah` is not a number from 1 to 114, a boolean isn't `true`/`false`, or `page`/`page_size` is out of range |
+| 400 | `folder_param_renamed` | The old `?folder=` parameter was sent; use `?quality=` |
+| 401 | `authentication_required` | The recitation is restricted and no API key was sent |
+| 403 | `access_denied` | The API key's application has no approved access to this restricted recitation |
+| 404 | `asset_not_found` | No published recitation has this id |
+| 404 | `quality_not_found` | `quality` matches no visible quality |
+| 404 | `version_not_found` | `version` matches no published version of the quality |
 
-```js
-const BASE = "{{API_BASE}}";
+Every error uses the [standard error envelope](/docs/guides/errors). Switch on `error_name`, not on the message.
 
-async function buildPlayer(recitationId, surahNumber) {
-  // 1. Fetch surah tracks (page through if needed)
-  const resp = await fetch(`${BASE}/recitations/${recitationId}/`);
-  const { results: tracks } = await resp.json();
+## Caching and Performance
 
-  const track = tracks.find(t => t.surah_number === surahNumber);
-  if (!track) throw new Error("Surah not found in this recitation");
+- Responses are sent with `Cache-Control: private, max-age=300` for open recitations and `private, no-cache` for restricted ones. Cache them in your app too: a track's timings change only when the publisher publishes a new version.
+- To never see a change you didn't choose, pin a [`version`](#versions).
+- Ask only for what you show: `surah=` for the surah being played, and `include_words` / `include_sentences` only for the level your screen uses.
+- Every `*_ms` value is relative to that track's own `audio_url`. Don't mix timings from one [quality](#qualities-audio-variants) or version with another's audio.
 
-  // 2. Load the audio
-  const audio = new Audio(track.audio_url);
-  const timings = track.ayahs_timings; // already sorted
+## Quick Reference
 
-  // 3. On each timeupdate, find the active ayah
-  audio.addEventListener("timeupdate", () => {
-    const posMs = audio.currentTime * 1000;
+For code generators and AI assistants: the complete request and response shape of `GET /recitations/{id}/`.
 
-    const active = timings.findLast(t => t.start_ms <= posMs);
-    if (!active) return;
-
-    // 4. Highlight the active ayah in your UI
-    highlightAyah(active.ayah_key);
-  });
-
-  return audio;
+```ts
+// GET /recitations/{id}/?surah=<n[,n…]>&include_words=<bool>&include_sentences=<bool>
+//                       &quality=<slug>&version=<n.n>&page=<int>&page_size=<int ≤ 114>
+interface TrackPage {
+  count: number;              // tracks matching the filters, across all pages
+  results: SurahTrack[];      // ordered by surah_number
 }
 
-function highlightAyah(ayahKey) {
-  document.querySelectorAll("[data-ayah]").forEach(el => {
-    el.classList.toggle("active", el.dataset.ayah === ayahKey);
-  });
+interface SurahTrack {
+  surah_number: number;       // 1–114
+  surah_name: string;         // Arabic
+  surah_name_en: string;
+  audio_url: string;          // every *_ms value counts from the start of this file
+  duration_ms: number;
+  size_bytes: number;
+  revelation_order: number;
+  revelation_place: "Makkah" | "Madinah";
+  ayahs_count: number;
+  ayahs_timings: AyahTiming[];                        // always present, play order
+  timing_levels: ("ayah" | "sentence" | "word")[];    // coarsest first
+  sentences_timings?: SentenceTiming[];               // only with include_sentences=true
+  words_timings?: WordTiming[];                       // only with include_words=true
+}
+
+interface AyahTiming { ayah_key: string; start_ms: number; end_ms: number; duration_ms: number }
+
+interface WordTiming {
+  ayah_key: string;               // "67:1"
+  order: number;                  // place in what was recited of the ayah (repetitions included)
+  position: number | null;        // place in the ayah's written text; same for repetitions
+  text: string;                   // may be ""
+  start_ms: number;
+  end_ms: number;
+  repetition_type: string | null; // e.g. "waqf_ibtida"; null for the first recitation
+}
+
+interface SentenceTiming {
+  index: number;                  // order in the surah
+  start_ayah_key: string;
+  end_ayah_key: string;
+  text: string;                   // may be ""
+  start_ms: number;
+  end_ms: number;
+  repetition_type: string | null;
 }
 ```
 
 ---
 
-**See also:** [Related Object Embeds](/docs/guides/related-resources) · [Searching, Filtering, Ordering](/docs/guides/search-filter-order) · [API Reference](/docs/reference/api/)
+**See also:** [Related Object Embeds](/docs/guides/related-resources) · [Searching, Filtering, Ordering](/docs/guides/search-filter-order) · [Error Handling](/docs/guides/errors) · [API Reference](/docs/reference/api/)
