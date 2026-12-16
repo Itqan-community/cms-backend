@@ -85,6 +85,7 @@ Fanar keeps a row for every tool call: which tool, who, which publisher, which a
 | `MCP_ENABLED` | Turns the server on. While it is off, `/mcp/`, the consent and connected-apps endpoints (`/portal/mcp/...`), MCP sign-ins at `/o/authorize/` and the MCP discovery documents answer 404, and the web app hides connected apps. |
 | `MCP_RESOURCE_URI` | The server URL above, with no trailing slash. It also fixes the OAuth issuer to that API host. |
 | `CIMD_ALLOWED_HOSTS` | Hosts whose apps may sign in on their own (Client ID Metadata Documents). The default `claude.ai` covers claude.ai, Claude Desktop, mobile and Claude Code. Other apps need a client that staff create. |
+| `CIMD_ALLOWED_CLIENT_IDS` | The exact Client ID Metadata Document URLs that may sign in on their own, comma-separated. Both this and `CIMD_ALLOWED_HOSTS` must allow an app. The default is claude.ai's (`https://claude.ai/oauth/mcp-oauth-client-metadata`, also used by Claude Desktop and mobile) and Claude Code's (`https://claude.ai/oauth/claude-code-client-metadata`). |
 | `MCP_ALLOWED_ORIGINS` | Browser origins allowed to call `/mcp/`. Claude sends no `Origin`, so leave it empty. |
 | `MCP_CONSENT_URL` | The Fanar page that asks for consent. It defaults to `FRONTEND_BASE_URL` + `/oauth/authorize`. |
 

@@ -390,6 +390,20 @@ class AuthorizationSummaryTests(_ConsentTestCase):
         self.assertEqual("invalid_client", response.json()["error_name"])
         self.fetch.assert_not_called()
 
+    def test_describe_authorization_where_client_id_not_allowlisted_on_allowed_host_should_return_invalid_client(self):
+        # Arrange: any document served on claude.ai would otherwise register as a client shown as "claude.ai".
+        self.authenticate_user(self.user)
+        client_id = "https://claude.ai/public/artifacts/client.json"
+
+        # Act
+        response = self._summary(self._query(client_id=client_id))
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("invalid_client", response.json()["error_name"])
+        self.fetch.assert_not_called()
+        self.assertFalse(Application.objects.filter(client_id=client_id).exists())
+
     def test_cimd_fetch_timeout_returns_error_no_connection(self):
         # Arrange: the fetcher gives up (DOT bounds it at CIMD_FETCH_TIMEOUT_SECONDS = 5).
         self.fetch.side_effect = TimeoutError("timed out")

@@ -476,6 +476,13 @@ MCP_CONSENT_URL = config("MCP_CONSENT_URL", default=f"{FRONTEND_BASE_URL}/oauth/
 # Hosts whose Client ID Metadata Document URLs may register as OAuth clients (ALLOWED_HOSTS syntax).
 # claude.ai serves the documents for both claude.ai and Claude Code.
 CIMD_ALLOWED_HOSTS = config("CIMD_ALLOWED_HOSTS", cast=Csv(), default="claude.ai")
+# The exact Client ID Metadata Document URLs that may register (comma-separated); checked as well as the host.
+# claude.ai's covers claude.ai, Claude Desktop and mobile; Claude Code has its own.
+CIMD_ALLOWED_CLIENT_IDS = config(
+    "CIMD_ALLOWED_CLIENT_IDS",
+    cast=Csv(),
+    default="https://claude.ai/oauth/mcp-oauth-client-metadata,https://claude.ai/oauth/claude-code-client-metadata",
+)
 
 # Django Oauth2 Toolkit: OAuth2 Provider Configuration
 # Swappable model names (DOT's defaults); migrations name them when they write FKs to these models.
@@ -510,10 +517,13 @@ OAUTH2_PROVIDER: dict[str, Any] = {
     "ROTATE_REFRESH_TOKEN": True,
     "REFRESH_TOKEN_REUSE_PROTECTION": True,
     # No open client registration. Claude clients register through their Client ID Metadata
-    # Document, from allowlisted hosts only; other clients are created by staff.
+    # Document, from allowlisted hosts and client_id URLs only; other clients are created by staff.
     "DCR_ENABLED": False,
     "CIMD_ENABLED": True,
-    "CIMD_REGISTRATION_PERMISSION_CLASSES": ("oauth2_provider.cimd.HostAllowlistCIMDPermission",),
+    "CIMD_REGISTRATION_PERMISSION_CLASSES": (
+        "oauth2_provider.cimd.HostAllowlistCIMDPermission",
+        "apps.mcp.cimd.ClientIdAllowlistCIMDPermission",
+    ),
     "CIMD_ALLOWED_HOSTS": CIMD_ALLOWED_HOSTS,
     "CIMD_METADATA_FETCHER": "apps.mcp.cimd.IssuedGrantsMetadataFetcher",
     # CIMD clients are public: no secret at the token endpoint. Without "none" in the metadata,
