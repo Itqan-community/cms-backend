@@ -1,5 +1,8 @@
 """Timing entries at each level (ayah, word, sentence), shared by the public API and the gallery.
 
+Word and sentence text is always Fanar's Quran text (the same as the ayah text elsewhere in the
+API), never the timing file's own spelling, so there is one source of truth for the text.
+
 The descriptions here are the API reference that developers (and AI coding tools reading the
 OpenAPI document) learn the fields from, so they say what each value means and how to use it.
 """
@@ -35,13 +38,29 @@ class WordTimingEntryOut(Schema):
     position: int | None = Field(
         None,
         description=(
-            "1-based place of the word in the ayah's written text: the same for a word and its "
-            "repetitions, so use it to highlight the word on screen. Null when the timing file did not "
-            "give it (some aligners time spoken segments that can span several written words)."
+            "1-based place in the ayah's written text of the (first) word this entry times: the same for a "
+            "word and its repetitions, so use it to highlight the word on screen. Null when the entry could "
+            "not be placed on the text (rare)."
         ),
         examples=[1],
     )
-    text: str = Field("", description="The word as the timing file spells it; may be empty.", examples=["تَبَٰرَكَ"])
+    end_position: int | None = Field(
+        None,
+        description=(
+            "1-based place of the last written word this entry times. Usually equal to `position`; larger "
+            "when the reciter joins words into one timed segment, so highlight `position` to `end_position`. "
+            "Null when `position` is."
+        ),
+        examples=[1],
+    )
+    text: str = Field(
+        "",
+        description=(
+            "The written word(s) from `position` to `end_position`, in Fanar's Quran text (the same text as "
+            "the ayah). Empty when the entry could not be placed."
+        ),
+        examples=["تَبَٰرَكَ"],
+    )
     start_ms: int = Field(..., description=f"Where the word starts, in {_MS_FROM_START}.", examples=[5120])
     end_ms: int = Field(..., description=f"Where the word ends, in {_MS_FROM_START}.", examples=[5790])
     repetition_type: str | None = Field(
@@ -60,13 +79,31 @@ class SentenceTimingEntryOut(Schema):
 
     index: int = Field(..., description="1-based order of the sentence in the surah, in play order.", examples=[1])
     start_ayah_key: str = Field(..., description="The ayah the sentence starts in, as `surah:ayah`.", examples=["67:1"])
+    start_position: int | None = Field(
+        None,
+        description=(
+            "1-based place of the sentence's first word in the written text of `start_ayah_key`. Null when "
+            "the sentence could not be placed on the text (rare)."
+        ),
+        examples=[1],
+    )
     end_ayah_key: str = Field(
         ...,
         description="The ayah the sentence ends in; the same as `start_ayah_key` unless it runs across ayahs.",
         examples=["67:1"],
     )
+    end_position: int | None = Field(
+        None,
+        description="1-based place of the sentence's last word in the written text of `end_ayah_key`.",
+        examples=[5],
+    )
     text: str = Field(
-        "", description="The sentence as the timing file spells it; may be empty.", examples=["تَبَٰرَكَ ٱلَّذِى"]
+        "",
+        description=(
+            "The sentence's written words, in Fanar's Quran text (the same text as the ayah). Empty when it "
+            "could not be placed."
+        ),
+        examples=["تَبَٰرَكَ ٱلَّذِي بِيَدِهِ ٱلۡمُلۡكُ"],
     )
     start_ms: int = Field(..., description=f"Where the sentence starts, in {_MS_FROM_START}.", examples=[5120])
     end_ms: int = Field(..., description=f"Where the sentence ends, in {_MS_FROM_START}.", examples=[7400])

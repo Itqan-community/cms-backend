@@ -1,0 +1,189 @@
+"""
+Places timed words and sentences on our Quran text, so apps and the gallery always show our
+text (the single source of truth) and never a timing file's own spelling.
+
+A timing file spells what it times its own way (other diacritics, pause marks attached, and in
+format v2 a timed segment can hold several written words). Each entry's text is compared with
+the ayah's words letter by letter, ignoring diacritics and marks, and the matching run of words
+is its place: ``(first, last)`` word, 1-based in the ayah.
+
+An entry that matches nowhere has no place (``None``): its text is then left empty rather than
+shown in the timing file's spelling.
+"""
+
+from __future__ import annotations
+
+from bisect import bisect_left, bisect_right
+from collections.abc import Sequence
+import unicodedata
+
+# Letter forms that differ between spellings of the same word.
+_STRICT = str.maketrans({"ٱ": "ا", "أ": "ا", "إ": "ا", "آ": "ا", "ى": "ي", "ة": "ه"})
+# A second, looser pass: hamza seats and alifs often differ between orthographies.
+_LOOSE = str.maketrans({"ؤ": "و", "ئ": "ي", "ا": None, "ء": None})
+
+
+def quran_words(ayah_text: str) -> list[str]:
+    """The written words of an ayah: its tokens that hold a letter (not a lone mark such as ۞)."""
+    return [token for token in ayah_text.split() if any(unicodedata.category(c) == "Lo" for c in token)]
+
+
+def _letters(text: str) -> str:
+    return "".join(c for c in text if unicodedata.category(c) == "Lo").translate(_STRICT)
+
+
+def _loose(letters: str) -> str:
+    return letters.translate(_LOOSE)
+
+
+def _spans(keys: Sequence[str], target: str, low: int, high: int) -> list[tuple[int, int]]:
+    """Every run ``keys[i..j]`` (``low <= i <= j < high``) whose letters join up to ``target``."""
+    found: list[tuple[int, int]] = []
+    for i in range(low, high):
+        if not keys[i] or not target.startswith(keys[i]):
+            continue
+        joined = ""
+        for j in range(i, high):
+            joined += keys[j]
+            if len(joined) >= len(target):
+                if joined == target:
+                    found.append((i, j))
+                break
+    return found
+
+
+def _pick(spans: list[tuple[int, int]], cursor: int) -> tuple[int, int] | None:
+    """The run that continues the recitation; else the closest one before it (the reciter went
+    back to repeat); else the first one after it (a word was skipped)."""
+    if not spans:
+        return None
+    for span in spans:
+        if span[0] == cursor:
+            return span
+    before = [span for span in spans if span[0] < cursor]
+    return before[-1] if before else spans[0]
+
+
+class TextMatcher:
+    """Matches texts against a run of written words (``words``) in recited order: each match
+    moves the cursor past the words it took, so a phrase that occurs twice is placed where the
+    recitation has reached."""
+
+    def __init__(self, words: Sequence[str]) -> None:
+        self.words = list(words)
+        self.strict = [_letters(word) for word in self.words]
+        self.loose = [_loose(key) for key in self.strict]
+        self.cursor = 0
+        self.split_word: int | None = None  # a word whose first part was the last match
+
+    def match(self, text: str, low: int = 0, high: int | None = None) -> tuple[int, int] | None:
+        """0-based ``(first, last)`` word of ``text`` within ``words[low:high]``, or None."""
+        high = len(self.words) if high is None else high
+        target = _letters(text)
+        if not target:
+            return None
+        loose = _loose(target)
+        strict_spans = _spans(self.strict, target, low, high)
+        loose_spans = _spans(self.loose, loose, low, high)
+        split_word = None
+        # 1. The words where the recitation has reached, in either spelling.
+        span = next((sp for sp in strict_spans + loose_spans if sp[0] == self.cursor), None)
+        # 2. The rest of a word split at the last match.
+        if span is None:
+            span = self._rest_of_word(self.strict, target, low, high) or self._rest_of_word(
+                self.loose, loose, low, high
+            )
+        # 3. The same spelling elsewhere (a repetition, or a skipped word).
+        if span is None:
+            span = _pick(strict_spans, self.cursor)
+        # 4. The start of the next word (the reciter paused inside it).
+        if span is None:
+            split_word = self._start_of_word(self.strict, target, low, high)
+            if split_word is None:
+                split_word = self._start_of_word(self.loose, loose, low, high)
+            span = None if split_word is None else (split_word, split_word)
+        # 5. A looser spelling elsewhere.
+        if span is None:
+            span = _pick(loose_spans, self.cursor)
+        self.split_word = split_word
+        if span is not None:
+            self.cursor = span[1] + 1
+        return span
+
+    def _rest_of_word(self, keys: list[str], part: str, low: int, high: int) -> tuple[int, int] | None:
+        """The word whose start was the last match, when ``part`` ends it: a reciter's pause
+        inside one written word (e.g. لَّوۡمَا timed as "لو" + "ما")."""
+        split = self.split_word
+        if part and split is not None and low <= split < high and keys[split].endswith(part):
+            return (split, split)
+        return None
+
+    def _start_of_word(self, keys: list[str], part: str, low: int, high: int) -> int | None:
+        """The next word, when ``part`` is only its start."""
+        word = self.cursor
+        if part and low <= word < high and len(keys[word]) > len(part) and keys[word].startswith(part):
+            return word
+        return None
+
+    def text(self, span: tuple[int, int]) -> str:
+        return " ".join(self.words[span[0] : span[1] + 1])
+
+
+def place_words(entries: list[dict], ayah_texts: dict[int, str]) -> None:
+    """Gives each word entry (play order) our text and its ``position`` / ``end_position`` in the
+    ayah. A word the file numbered itself (format v1) keeps that number when its text does not
+    match. ``ayah_texts`` maps ayah number to our text, for the entries' surah."""
+    matchers: dict[str, TextMatcher | None] = {}
+    for entry in entries:
+        key = entry["ayah_key"]
+        if key not in matchers:
+            ayah_text = ayah_texts.get(int(key.rsplit(":", 1)[-1]))
+            matchers[key] = TextMatcher(quran_words(ayah_text)) if ayah_text else None
+        matcher = matchers[key]
+        span = matcher.match(entry["text"]) if matcher else None
+        known = entry.get("position")
+        if span is None and matcher and known and 1 <= known <= len(matcher.words):
+            span = (known - 1, known - 1)
+        if span is None:
+            entry.update(position=None, end_position=None, text="")
+        else:
+            entry.update(position=span[0] + 1, end_position=span[1] + 1, text=matcher.text(span))
+
+
+def place_sentences(entries: list[dict], ayah_texts: dict[int, str]) -> None:
+    """Gives each sentence entry (play order) our text and where it starts and ends:
+    ``start_ayah_key`` / ``start_position`` to ``end_ayah_key`` / ``end_position``. It is looked
+    for within the ayahs the file says it covers."""
+    places: list[tuple[int, int]] = []  # (ayah number, 1-based word) of every word of the surah
+    words: list[str] = []
+    first_word_of: dict[int, int] = {}  # ayah number -> index of its first word in `words`
+    numbers = sorted(ayah_texts)
+    for number in numbers:
+        first_word_of[number] = len(words)
+        for position, word in enumerate(quran_words(ayah_texts[number]), start=1):
+            places.append((number, position))
+            words.append(word)
+    if not numbers:
+        for entry in entries:
+            entry.update(start_position=None, end_position=None, text="")
+        return
+    matcher = TextMatcher(words)
+    for entry in entries:
+        surah, start_ayah = entry["start_ayah_key"].split(":")
+        end_ayah = int(entry["end_ayah_key"].split(":")[1])
+        start = bisect_left(numbers, int(start_ayah))
+        low = first_word_of[numbers[start]] if start < len(numbers) else len(words)
+        after = bisect_right(numbers, end_ayah)
+        high = first_word_of[numbers[after]] if after < len(numbers) else len(words)
+        span = matcher.match(entry["text"], low, high)
+        if span is None:
+            entry.update(start_position=None, end_position=None, text="")
+            continue
+        (first_ayah, first_word), (last_ayah, last_word) = places[span[0]], places[span[1]]
+        entry.update(
+            start_ayah_key=f"{surah}:{first_ayah}",
+            start_position=first_word,
+            end_ayah_key=f"{surah}:{last_ayah}",
+            end_position=last_word,
+            text=matcher.text(span),
+        )

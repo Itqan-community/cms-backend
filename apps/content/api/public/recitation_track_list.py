@@ -336,8 +336,9 @@ def _list_version_tracks(
     offset = (page - 1) * page_size
     page_results = results[offset : offset + page_size]
     page_tracks = tracks[offset : offset + page_size]
-    for result, track in zip(page_results, page_tracks, strict=True):
-        RecitationTimingLevelService.attach_frozen(result, track["timings_data"], words=words, sentences=sentences)
+    RecitationTimingLevelService().attach_frozen(
+        page_results, [track["timings_data"] for track in page_tracks], words=words, sentences=sentences
+    )
     body = json.dumps({"results": page_results, "count": len(results)}).encode()
     resp = HttpResponse(body, content_type="application/json")
     resp["Cache-Control"] = public_recitation_cache_control(asset.is_open_access)

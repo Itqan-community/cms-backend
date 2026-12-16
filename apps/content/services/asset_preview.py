@@ -85,10 +85,10 @@ class AssetPreviewService:
                 message=_("This surah is not in the recitation's preview."),
                 status_code=404,
             )
-        payload = RecitationTimingLevelService().preview(track, level)
+        ayah_texts = self.repo.surah_ayah_texts(surah_number)
+        payload = RecitationTimingLevelService().preview(track, level, ayah_texts)
         payload["ayahs"] = [
-            {"ayah_key": f"{surah_number}:{number}", "text": text}
-            for number, text in sorted(self.repo.surah_ayah_texts(surah_number).items())
+            {"ayah_key": f"{surah_number}:{number}", "text": text} for number, text in sorted(ayah_texts.items())
         ]
         return payload
 
