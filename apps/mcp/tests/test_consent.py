@@ -107,6 +107,22 @@ class _ConsentTestCase(BaseTestCase):
         return self.client.get("/.well-known/oauth-authorization-server/o").json()["issuer"]
 
 
+def _staff_user(email: str = "consent-staff@example.com") -> User:
+    return User.objects.create_user(email=email, name="Itqan staff", is_staff=True)
+
+
+def _registered_app(owner: User | None, name: str, client_id: str) -> Application:
+    """A public authorization-code app registered by hand (not through a metadata document)."""
+    return Application.objects.create(
+        user=owner,
+        name=name,
+        client_id=client_id,
+        client_type=Application.CLIENT_PUBLIC,
+        authorization_grant_type=Application.GRANT_AUTHORIZATION_CODE,
+        redirect_uris=_PREREGISTERED_REDIRECT_URI,
+    )
+
+
 class McpAwareAuthorizationViewTests(_ConsentTestCase):
     def test_non_mcp_authorize_falls_through_to_dot(self):
         # Arrange
@@ -257,13 +273,7 @@ class AuthorizationSummaryTests(_ConsentTestCase):
 
     def test_describe_authorization_where_client_preregistered_should_show_registered_name(self):
         # Arrange
-        Application.objects.create(
-            name="Acme Assistant",
-            client_id="consent-prereg-client",
-            client_type=Application.CLIENT_PUBLIC,
-            authorization_grant_type=Application.GRANT_AUTHORIZATION_CODE,
-            redirect_uris=_PREREGISTERED_REDIRECT_URI,
-        )
+        _registered_app(owner=_staff_user(), name="Acme Assistant", client_id="consent-prereg-client")
         self.authenticate_user(self.user)
 
         # Act
@@ -278,6 +288,56 @@ class AuthorizationSummaryTests(_ConsentTestCase):
         self.assertEqual("Acme Assistant", body["client_name"])
         self.assertTrue(body["preregistered"])
         self.assertEqual("client.example", body["redirect_host"])
+
+    def test_authorize_where_app_not_registered_by_active_staff_should_return_invalid_client(self):
+        # Arrange: apps anyone can register (DOT's /o/applications/, the developer API) or that no active staff
+        # member owns. They never pass as pre-registered MCP clients, whatever name they give themselves.
+        inactive_staff = _staff_user("consent-inactive-staff@example.com")
+        inactive_staff.is_active = False
+        inactive_staff.save(update_fields=["is_active"])
+        owners = {
+            "self-registered": self.user,
+            "ownerless": None,
+            "inactive-staff": inactive_staff,
+        }
+        for label, owner in owners.items():
+            _registered_app(owner=owner, name="Claude", client_id=f"consent-{label}-client")
+        self.authenticate_user(self.user)
+
+        for label in owners:
+            with self.subTest(label):
+                query = self._query(
+                    client_id=f"consent-{label}-client",
+                    redirect_uri=_PREREGISTERED_REDIRECT_URI,
+                    scope=f"{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}",
+                )
+
+                # Act
+                summary = self._summary(query)
+                decision = self._decide(query, self.publisher.id, [MCP_SCOPE_READ, MCP_SCOPE_WRITE])
+
+                # Assert
+                for response in (summary, decision):
+                    self.assertEqual(400, response.status_code, response.content)
+                    body = response.json()
+                    self.assertEqual("invalid_client", body["error_name"])
+                    self.assertNotIn("redirect_to", body.get("extra") or {})
+        self.assertFalse(Grant.objects.exists())
+        self.assertFalse(McpConnection.objects.exists())
+
+    def test_decide_authorization_where_client_registered_by_staff_should_connect(self):
+        # Arrange
+        app = _registered_app(owner=_staff_user(), name="Acme Assistant", client_id="consent-prereg-client")
+        self.authenticate_user(self.user)
+        query = self._query(client_id=app.client_id, redirect_uri=_PREREGISTERED_REDIRECT_URI)
+
+        # Act
+        response = self._decide(query, self.publisher.id, [MCP_SCOPE_READ])
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertTrue(response.json()["redirect_to"].startswith(f"{_PREREGISTERED_REDIRECT_URI}?"))
+        self.assertEqual(app, McpConnection.objects.get(user=self.user).application)
 
     def test_describe_authorization_where_write_requested_should_return_requested_scopes(self):
         # Arrange
