@@ -400,7 +400,7 @@ The web app's consent page calls the portal API with the session token. While `M
 | `GET /portal/mcp/connections/` | The user's active connections, one row per sign-in, newest first; an approval whose code expired before the app exchanged it is left out (`client_host`, `client_name`, `publisher_name`, `scopes`, `created_at`, `last_used_at`). |
 | `DELETE /portal/mcp/connections/{id}/` | Revokes one of the user's own connections: deletes its access tokens, revokes their refresh tokens and voids its code if it was not exchanged yet. Other connections keep working (204; `connection_not_found` for anyone else's or one already revoked). |
 
-Rules: only `mcp:` scopes (no `scope` means `mcp:read`; DOT's default `read` never reaches an MCP token), `resource` exactly `MCP_RESOURCE_URI`, `response_type=code`. The user grants a subset of the requested scopes that includes `mcp:read`, so `mcp:read` alone can be granted when `mcp:read mcp:write` was requested. Errors (400 unless noted):
+Rules: only `mcp:` scopes (no `scope` means `mcp:read`, and `mcp:write` alone, a client's step-up after `insufficient_scope`, means `mcp:read mcp:write`; DOT's default `read` never reaches an MCP token), `resource` exactly `MCP_RESOURCE_URI`, `response_type=code`. The user grants a subset of the requested scopes that includes `mcp:read`, so `mcp:read` alone can be granted when `mcp:read mcp:write` was requested. Errors (400 unless noted):
 
 | `error_name` | When |
 |--------------|------|
@@ -422,8 +422,8 @@ The protected-resource metadata (RFC 9728) is served at `/.well-known/oauth-prot
 
 | Status | When |
 |---|---|
-| 401 + `WWW-Authenticate: Bearer [error="invalid_token", ]scope="mcp:read", resource_metadata="<api host>/.well-known/oauth-protected-resource/mcp"` | No token, or any check above fails (expired, revoked connection, public-API token...). The client signs in again. |
-| 403 + `WWW-Authenticate: Bearer error="insufficient_scope", scope="mcp:write", resource_metadata=...` | A write tool called on a read-only connection. |
+| 401 + `WWW-Authenticate: Bearer [error="invalid_token", ]scope="mcp:read mcp:write", resource_metadata="<api host>/.well-known/oauth-protected-resource/mcp"` | No token, or any check above fails (expired, revoked connection, public-API token...). The client signs in again. |
+| 403 + `WWW-Authenticate: Bearer error="insufficient_scope", scope="mcp:read mcp:write", resource_metadata=...` | A write tool called on a read-only connection. The client can sign in again and ask for write; the challenge names read too, so the new connection keeps it. |
 | 403 | An `Origin` header that is not in `MCP_ALLOWED_ORIGINS` (a missing `Origin` is fine). |
 | 405 | Any method but `POST`. |
 | 413 (`-32600`) | A body over 1 MiB (`MCP_MAX_BODY_BYTES`), refused from `Content-Length` before it is read. |

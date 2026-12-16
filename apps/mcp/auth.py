@@ -111,9 +111,13 @@ def authenticate_mcp_request(request: HttpRequest) -> McpContext:
 
 
 def require_scope(ctx: McpContext, scope: str) -> None:
-    """403 ``insufficient_scope`` when the call needs a scope the connection lacks (e.g. ``mcp:write``)."""
+    """403 ``insufficient_scope`` when the call needs a scope the connection lacks (e.g. ``mcp:write``).
+
+    The challenge names both scopes, as the 401 does: clients ask for exactly the challenge's scope, and the
+    step-up must keep the read scope the connection already holds (MCP 2025-11-25 step-up guidance).
+    """
     if scope not in ctx.scopes:
-        raise McpAuthError("insufficient_scope", status=403, scope=scope)
+        raise McpAuthError("insufficient_scope", status=403, scope=MCP_CHALLENGE_SCOPE)
 
 
 def _touch(connection: McpConnection) -> None:
