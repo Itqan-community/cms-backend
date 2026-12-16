@@ -418,7 +418,7 @@ The protected-resource metadata (RFC 9728) is served at `/.well-known/oauth-prot
 
 ### Calling `/mcp/`
 
-`POST /mcp/` (also `/mcp`) is a stateless, JSON-only MCP endpoint; it returns 404 while `MCP_ENABLED` is off. The global OAuth middleware skips it, and it checks the bearer token itself. A token is accepted only when it has not expired, its `resource` is `MCP_RESOURCE_URI` (an unrestricted token is refused), it carries `mcp:read`, it has a user (client-credentials tokens are refused), and it is linked to an active `McpConnection` of that user and client (see "Tokens and connections" above). The scopes in effect are the token's scopes that the connection also granted. Responses:
+`POST /mcp/` (also `/mcp`) is a stateless, JSON-only MCP endpoint; it returns 404 while `MCP_ENABLED` is off. The global OAuth middleware skips it, and it checks the bearer token itself. A token is accepted only when it has not expired, its `resource` is `MCP_RESOURCE_URI` (an unrestricted token is refused), it carries `mcp:read`, it has a user (client-credentials tokens are refused), it is linked to an active `McpConnection` of that user and client (see "Tokens and connections" above), and the user is staff or still an active member of the connection's publisher (checked in the same query as the link, so a removed member gets 401, not an empty answer from an endpoint without a permission check). The scopes in effect are the token's scopes that the connection also granted. Responses:
 
 | Status | When |
 |---|---|

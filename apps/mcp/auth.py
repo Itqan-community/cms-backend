@@ -8,10 +8,12 @@ bearer itself and never reads ``request.user``. A token is accepted only when ev
 - it carries ``mcp:read``;
 - it belongs to an active user (client-credentials tokens have none);
 - it is linked to an active ``McpConnection`` of that user and client (``McpTokenLink``), i.e. it was issued
-  from a code Fanar's consent minted, or refreshed from such a token. An unlinked token is refused.
+  from a code Fanar's consent minted, or refreshed from such a token. An unlinked token is refused;
+- its user is Itqan staff or still an active member of the connection's publisher. Some portal endpoints have
+  no permission check and would answer a removed member with an empty page, which reads as "nothing there".
 
-Cost: the token lookup (with user and application) and the link lookup (with connection and publisher), plus
-an UPDATE of ``last_used_at`` at most once a minute per connection.
+Cost: the token lookup (with user and application) and the link lookup (with connection, publisher and the
+membership check), plus an UPDATE of ``last_used_at`` at most once a minute per connection.
 """
 
 from dataclasses import dataclass
@@ -19,7 +21,7 @@ import datetime
 from urllib.parse import urlsplit
 
 from django.conf import settings
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.http import HttpRequest
 from django.utils import timezone
 from oauth2_provider.settings import oauth2_settings
@@ -28,6 +30,7 @@ from oauth2_provider.utils import parse_bearer_token
 from apps.mcp.constants import MCP_CHALLENGE_SCOPE, MCP_SCOPE_READ
 from apps.mcp.models import McpConnection, McpTokenLink
 from apps.mcp.oauth import is_mcp_resource
+from apps.publishers.models import PublisherMember
 from apps.users.models import User
 
 LAST_USED_RESOLUTION = datetime.timedelta(seconds=60)
@@ -89,9 +92,21 @@ def authenticate_mcp_request(request: HttpRequest) -> McpContext:
     link = (
         McpTokenLink.objects.select_related("connection__publisher")
         .filter(access_token_id=token.pk, connection__revoked_at__isnull=True)
+        .annotate(
+            user_is_member=Exists(
+                PublisherMember.objects.filter(
+                    user_id=OuterRef("connection__user_id"),
+                    publisher_id=OuterRef("connection__publisher_id"),
+                    status=PublisherMember.StatusChoice.ACTIVE,
+                )
+            )
+        )
         .first()
     )
     if link is None:
+        raise McpAuthError("invalid_token")
+    # Staff may connect any publisher (as at consent); anyone else must still belong to it.
+    if not token.user.is_staff and not link.user_is_member:
         raise McpAuthError("invalid_token")
     connection = link.connection
     # The token endpoint only links a token to its own user's connection for its own client; check anyway.
