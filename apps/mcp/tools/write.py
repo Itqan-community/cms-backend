@@ -1,9 +1,10 @@
 """Write MCP tools (spec §5, scope ``mcp:write``). Each changes one object through its portal endpoint.
 
 Rules every tool follows, on top of the read tools' (``apps/mcp/tools/read.py``):
-- One object per call, no bulk (S9): no deletes, publishing or uploads. Every call leaves an audit row (S13), and
-  the change is attributed to the connection's user: a report's status change and an access decision in the
-  model's history (and the decision's ``approved_by``/``rejected_by``), a reply as the comment's ``author``.
+- One object per call, no bulk (S9): no deletes, publishing or uploads. Every call that reaches a tool leaves an
+  audit row (best effort, S13), and the change is attributed to the connection's user: a report's status change
+  and an access decision in the model's history (and the decision's ``approved_by``/``rejected_by``), a reply as
+  the comment's ``author``.
 - Not everything can be undone. Whoever may change a report's status (staff, or a member who may edit its asset)
   can set it again, but the portal cannot edit or delete a comment, and an access decision is final (user
   decision 2026-12-14): ``decide_access_request`` is annotated ``destructiveHint`` and asks the client to confirm
