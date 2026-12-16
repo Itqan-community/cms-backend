@@ -51,18 +51,42 @@ Read tools need `mcp:read`:
 - `list_access_requests`: developers' requests for access to restricted assets.
 - `get_usage_summary`: headline usage numbers for a date range.
 - `get_usage_timeseries`: one usage number over time.
+- `list_reciters`: search Fanar's reciters, for the id a new recitation needs.
+- `list_riwayahs`: search riwayahs, each with its qiraah, for the ids a new recitation needs.
 
 Write tools need `mcp:write`:
 
 - **Write:** `update_issue_report`: reply on an issue report, or change its status. As in the portal, Itqan staff and publisher members who may edit the report's asset can change the status; replying needs the "Reply to Issue Reports" permission, except on a report you filed yourself.
 - **Write:** `decide_access_request`: accept or reject a developer's access request. **The decision is final.** It cannot be undone in Fanar, and the developer gets an email. Claude is told to ask you first.
 
-There are no tools to delete, publish, upload or change many things at once.
+- **Write:** `create_recitation`: create a recitation for the publisher (names, reciter, riwayah, license...).
+- **Write:** `start_recitation_track_upload`: start uploading one surah's MP3 (named like `002.mp3`). It answers with a signed upload URL for each part of the file. With `replace`, it first deletes that surah's current draft track and its timings. Claude is told to ask you first.
+- **Write:** `finish_recitation_track_upload`: finish the upload with each part's `ETag`. This creates the surah's track.
+- **Write:** `abort_recitation_track_upload`: cancel an unfinished upload.
+- **Write:** `upload_recitation_timings`: upload ayah timings, with word timings, for surahs that have their audio. One timing object per surah, in the same format as a timing file in the portal. It replaces the timings of those ayahs.
+
+These tools need the same permission in the portal as doing it there yourself (create recitation, update recitation, delete recitation to replace a track, upload timings). Everything they do goes into the recitation's draft. Apps get it only when someone publishes a version in the portal.
+
+There are no tools to delete (other than replacing a surah's draft track), publish or change many things at once.
+
+### Uploading audio
+
+Audio does not go through the MCP connection. Claude uploads the file straight to Fanar's file storage, the same way the portal does:
+
+1. `start_recitation_track_upload` with the file name and its exact size in bytes. The answer lists the parts: each has a byte range and a URL that works for one hour. Parts are 8 MiB or larger, and a file has at most 20 of them. Files can be up to 1 GiB.
+2. Claude sends each part's bytes to its URL with an HTTP `PUT`, for example `curl -sS -D - -o /dev/null --upload-file part1 '<url>'`, and keeps the `ETag` header of each answer.
+3. `finish_recitation_track_upload` with the key, upload id, size and the parts' numbers and ETags.
+
+This needs a Claude that can run commands and reach the storage host (`*.r2.cloudflarestorage.com`), such as Claude Code. On claude.ai it works only if code execution may reach that host.
+
+### Uploading timings
+
+Timings are small, so they go in the tool call itself. Send a few surahs per call: a call must stay under 1 MB. Each timing object is checked exactly like a timing file uploaded in the portal. If one is wrong, nothing is saved, and the answer says which file and why.
 
 ## Scopes
 
 - `mcp:read`: Claude can read. Every connection has it.
-- `mcp:write`: Claude can also use the two write tools. It is off unless you turn it on when you connect.
+- `mcp:write`: Claude can also use the write tools. It is off unless you turn it on when you connect.
 
 ## Connections
 

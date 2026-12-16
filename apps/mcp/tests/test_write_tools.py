@@ -179,7 +179,8 @@ class WriteToolsTests(BaseTestCase):
         response = self._post(message)
 
         # Assert
-        self.assertLess(len(response.content), 15 * 1024)
+        # About 20 tools with the recitation upload ones (C17).
+        self.assertLess(len(response.content), 20 * 1024)
         listed = {tool["name"]: tool for tool in response.json()["result"]["tools"]}
         self.assertLessEqual(WRITE_TOOL_NAMES, set(listed))
         self.assertEqual(
