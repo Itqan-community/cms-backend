@@ -1,6 +1,7 @@
 """The MCP tool registry and the read tools (spec §5, S9, S12, S13, §3 query budget)."""
 
 import datetime
+import hashlib
 import json
 import secrets
 from unittest.mock import MagicMock, patch
@@ -494,6 +495,35 @@ class ReadToolsTests(BaseTestCase):
         self.assertEqual("delete_everything", row.tool)
         self.assertFalse(row.ok)
         self.assertEqual(404, row.status)
+
+    def test_call_tool_where_arguments_hold_a_lone_surrogate_should_return_error_and_audit(self) -> None:
+        # Arrange: JSON may escape a lone surrogate (U+D800), which strict UTF-8 cannot encode. Built with chr() so
+        # makemessages does not warn about the literal.
+        arguments = {"x": chr(0xD800)}
+        calls = {"delete_everything": 404, "get_publisher_overview": 422}
+
+        for name, status in calls.items():
+            with self.subTest(name):
+                # Act
+                result = self._call(name, arguments)
+
+                # Assert
+                self.assertTrue(result["isError"], result)
+                row = McpToolCall.objects.get(tool=name)
+                self.assertFalse(row.ok)
+                self.assertEqual(status, row.status)
+                self.assertEqual(64, len(row.args_sha256))
+
+    def test_args_sha256_where_text_is_ordinary_should_keep_utf8_digest(self) -> None:
+        # Arrange
+        arguments = {"text": "شكرا", "page": 1}
+
+        # Act
+        digest = args_sha256(arguments)
+
+        # Assert: the digest of canonical JSON in UTF-8, as before.
+        canonical = json.dumps(arguments, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        self.assertEqual(hashlib.sha256(canonical.encode()).hexdigest(), digest)
 
     def test_inner_500_is_tool_error_and_still_audited(self) -> None:
         # Arrange: the endpoint hits an IntegrityError in its own transaction (ruling 1: no shared atomic block).

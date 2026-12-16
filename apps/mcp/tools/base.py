@@ -55,9 +55,13 @@ class ToolError(Exception):
 
 
 def args_sha256(args: Any) -> str:
-    """SHA-256 of the canonical JSON (sorted keys, no spaces) of ``args``: what the audit row keeps (S13)."""
+    """SHA-256 of the canonical JSON (sorted keys, no spaces) of ``args``: what the audit row keeps (S13).
+
+    ``surrogatepass``: JSON can carry a lone surrogate (``"\\ud800"``), which strict UTF-8 refuses; any valid
+    text encodes exactly as with strict UTF-8, so its digest is unchanged.
+    """
     canonical = json.dumps(args, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
-    return hashlib.sha256(canonical.encode()).hexdigest()
+    return hashlib.sha256(canonical.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def _compact_schema(schema: dict[str, Any]) -> None:
