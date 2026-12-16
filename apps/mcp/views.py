@@ -13,12 +13,14 @@ from collections.abc import Callable
 import functools
 import json
 import logging
+from pathlib import Path
 import time
 from typing import Any
 
 from django.conf import settings
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_safe
 from oauth2_provider.views import OAuthProtectedResourceMetadataView
 
 from apps.mcp import protocol, tools
@@ -217,3 +219,35 @@ class McpProtectedResourceMetadataView(OAuthProtectedResourceMetadataView):
 
     def get_scopes_supported(self) -> list[str]:
         return [MCP_SCOPE_READ, MCP_SCOPE_WRITE]
+
+
+# ---- the Fanar icon (C16) ---------------------------------------------------------------------------------
+
+# Made from the web app's logo (cms-frontend public/assets/images/logo.svg) on a white rounded square:
+# fanar-icon.svg is the source, the PNG and the ICO are rendered from it.
+ICONS_DIR = Path(__file__).resolve().parent / "icons"
+ICON_CACHE_SECONDS = 86400
+
+
+@functools.cache
+def _icon_bytes(name: str) -> bytes:
+    return (ICONS_DIR / name).read_bytes()
+
+
+def _icon_response(name: str, content_type: str) -> HttpResponse:
+    response = HttpResponse(_icon_bytes(name), content_type=content_type)
+    response["Cache-Control"] = f"public, max-age={ICON_CACHE_SECONDS}"
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@require_safe
+def mcp_icon(request: HttpRequest) -> HttpResponse:
+    """The icon ``initialize`` names in ``serverInfo.icons``. Public and served even while MCP is off."""
+    return _icon_response("fanar-icon-192.png", "image/png")
+
+
+@require_safe
+def favicon(request: HttpRequest) -> HttpResponse:
+    """The API host's favicon, for clients that show a connector's icon through a favicon service."""
+    return _icon_response("favicon.ico", "image/x-icon")
