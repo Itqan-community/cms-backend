@@ -57,7 +57,10 @@ class McpOAuthSettingsTests(BaseTestCase):
         # DOT keeps a CIMD failure backoff in the cache; never let one test's failure leak into the next.
         cache.clear()
         self.user = User.objects.create_user(email="mcp-oauth@example.com", password="pass123", name="MCP User")
+        # Owned by staff: MCP consent only accepts CIMD clients and apps Itqan staff registered.
+        staff = User.objects.create_user(email="mcp-oauth-staff@example.com", password="pass123", is_staff=True)
         self.public_app = Application.objects.create(
+            user=staff,
             name="Public PKCE client",
             client_id="mcp-test-public-client",
             client_type=Application.CLIENT_PUBLIC,

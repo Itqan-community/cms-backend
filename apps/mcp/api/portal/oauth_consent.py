@@ -52,8 +52,9 @@ def describe_mcp_authorization(request: Request):
     """Validate the MCP authorization request in this endpoint's query string (the client's `/o/authorize/`
     query, unchanged) and return what the consent page shows.
 
-    `invalid_client` means the client could not be verified (unknown, not allowlisted, its metadata document
-    could not be fetched within 5 s, or the redirect URI is not one it registered): show the message only.
+    `invalid_client` means the client could not be verified (unknown, not allowlisted, an app no active staff user
+    owns, its metadata document could not be fetched within 5 s, or the redirect URI is not one it registered):
+    show the message only.
     Other errors carry `extra.redirect_to`, which returns the user to the client with the OAuth error.
     """
     _ensure_mcp_enabled()

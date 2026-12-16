@@ -9,7 +9,10 @@ that, Fanar requires:
   token; ``mcp:write`` without ``mcp:read``, a client's step-up after 403 ``insufficient_scope``, means both),
   and the user grants a subset of what was requested that includes ``mcp:read``;
 - resource: exactly ``MCP_RESOURCE_URI``, which the code then carries;
-- one publisher the user can access in the portal (staff: any), recorded on an ``McpConnection``.
+- one publisher the user can access in the portal (staff: any), recorded on an ``McpConnection``;
+- a client Fanar trusts: one that registered through an allowlisted metadata document (CIMD), or an app an
+  active Itqan staff member owns (pre-registered). Apps anyone can create (DOT's ``/o/applications/``, the
+  developer API) are refused, whatever name they give themselves.
 
 Every approval creates its own connection (one per sign-in), bound to the code DOT mints for it; reconnecting
 revokes nothing. A user holds at most ``MCP_MAX_ACTIVE_CONNECTIONS`` active connections.
@@ -88,6 +91,8 @@ class _ValidatedRequest:
     scopes: list[str]
     credentials: dict[str, Any]
     application: Application
+    # True for an app an active staff member owns; False for a CIMD client.
+    preregistered: bool
 
 
 class _ConsentOAuthLib(OAuthLibMixin):
@@ -107,11 +112,10 @@ def describe_authorization(user: User, query: str, http_request: HttpRequest | N
     """
     validated = _validate(user, query, http_request)
     application = validated.application
-    preregistered = application.registration_source != Application.RegistrationSource.CIMD
     return AuthorizationSummary(
-        client_host=None if preregistered else urlsplit(application.client_id).hostname,
+        client_host=None if validated.preregistered else urlsplit(application.client_id).hostname,
         client_name=application.name,
-        preregistered=preregistered,
+        preregistered=validated.preregistered,
         scopes=validated.scopes,
         publishers=[PublisherChoice(id=p.id, name=p.name) for p in accessible_publishers(user)],
         redirect_host=urlsplit(validated.credentials["redirect_uri"]).hostname or "",
@@ -248,6 +252,10 @@ def _validate(user: User, query: str, http_request: HttpRequest | None) -> _Vali
     application = getattr(oauthlib_request, "client", None) or Application.objects.get(
         client_id=credentials["client_id"]
     )
+    preregistered = not _is_cimd_client(application)
+    if preregistered and not _owned_by_active_staff(application):
+        # Not sent back to the app's redirect URI: whoever registered it chose that URI.
+        raise _invalid_client()
     redirect_uri = credentials["redirect_uri"]
     state = credentials.get("state")
     scopes = list(dict.fromkeys(requested))
@@ -270,7 +278,20 @@ def _validate(user: User, query: str, http_request: HttpRequest | None) -> _Vali
                 state=state,
             ),
         )
-    return _ValidatedRequest(oauth_request, scopes, credentials, application)
+    return _ValidatedRequest(oauth_request, scopes, credentials, application, preregistered)
+
+
+def _is_cimd_client(application: Application) -> bool:
+    """Registered by DOT from an allowlisted metadata document. DOT alone sets this source: a hand-made app
+    with an ``https://`` client_id keeps the default ``manual``."""
+    return application.registration_source == Application.RegistrationSource.CIMD
+
+
+def _owned_by_active_staff(application: Application) -> bool:
+    """An app an active Itqan staff member registered: the only kind of non-CIMD client MCP accepts."""
+    if application.user_id is None:
+        return False
+    return User.objects.filter(pk=application.user_id, is_staff=True, is_active=True).exists()
 
 
 def _oauth_request(user: User, query: str, http_request: HttpRequest | None) -> HttpRequest:
