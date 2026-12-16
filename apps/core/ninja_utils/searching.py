@@ -4,8 +4,12 @@ import operator
 import re
 from typing import Any
 
-from django.db.models import Q, QuerySet
+from django.core.exceptions import FieldDoesNotExist
+from django.db.models import Model, Q, QuerySet
 from django.db.models.constants import LOOKUP_SEP
+from modeltranslation.settings import AVAILABLE_LANGUAGES
+from modeltranslation.translator import NotRegistered, translator
+from modeltranslation.utils import build_localized_fieldname
 from ninja import P, Query, Schema
 from pydantic import Field
 
@@ -26,6 +30,32 @@ def _isiregex(a: str, b: str) -> bool:
 
 def _isicontains(a: str, b: str) -> bool:
     return b.lower() in a.lower()
+
+
+def translated_field_paths(model: type[Model], path: str) -> list[str]:
+    """Return ``path`` once per language when it ends on a translated field, else ``[path]``.
+
+    modeltranslation rewrites a bare ``name`` to the active language's column only, so an
+    Arabic search would miss an asset named only in English. ``"publisher__name"`` becomes
+    ``["publisher__name_ar", "publisher__name_en"]``.
+    """
+    *relations, last = path.split(LOOKUP_SEP)
+    current = model
+    for part in relations:
+        try:
+            field = current._meta.get_field(part)
+        except FieldDoesNotExist:
+            return [path]
+        if field.related_model is None:
+            return [path]
+        current = field.related_model
+    try:
+        options = translator.get_options_for_model(current)
+    except NotRegistered:
+        return [path]
+    if last not in options.all_fields:
+        return [path]
+    return [LOOKUP_SEP.join([*relations, build_localized_fieldname(last, lang)]) for lang in AVAILABLE_LANGUAGES]
 
 
 class Searching(SearchingBase):
@@ -76,7 +106,7 @@ class Searching(SearchingBase):
 
         if self.search_fields and search_terms:
             if isinstance(items, QuerySet):
-                conditions_queryset = self.construct_conditions_for_queryset(search_terms)
+                conditions_queryset = self.construct_conditions_for_queryset(search_terms, items.model)
                 return items.filter(reduce(operator.and_, conditions_queryset))
             elif isinstance(items, list):
                 conditions_list = self.construct_conditions_for_list(search_terms)
@@ -90,16 +120,22 @@ class Searching(SearchingBase):
             return value.split()
         return []
 
-    def construct_search(self, field_name: str) -> str:
+    def construct_search(self, field_name: str, model: type[Model] | None = None) -> list[str]:
+        """ORM lookups for one search field; a translated field gets one per language."""
         lookup = self.lookup_prefixes.get(field_name[0])
         if lookup:
             field_name = field_name[1:]
         else:
             lookup = "icontains"
-        return LOOKUP_SEP.join([field_name, lookup])
+        paths = translated_field_paths(model, field_name) if model is not None else [field_name]
+        return [LOOKUP_SEP.join([path, lookup]) for path in paths]
 
-    def construct_conditions_for_queryset(self, search_terms: list[str]) -> list[Q]:
-        orm_lookups = [self.construct_search(str(search_field)) for search_field in self.search_fields]
+    def construct_conditions_for_queryset(self, search_terms: list[str], model: type[Model] | None = None) -> list[Q]:
+        orm_lookups = [
+            orm_lookup
+            for search_field in self.search_fields
+            for orm_lookup in self.construct_search(str(search_field), model)
+        ]
 
         conditions = []
         for search_term in search_terms:
