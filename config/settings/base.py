@@ -516,6 +516,9 @@ OAUTH2_PROVIDER: dict[str, Any] = {
     "CIMD_REGISTRATION_PERMISSION_CLASSES": ("oauth2_provider.cimd.HostAllowlistCIMDPermission",),
     "CIMD_ALLOWED_HOSTS": CIMD_ALLOWED_HOSTS,
     "CIMD_METADATA_FETCHER": "apps.mcp.cimd.IssuedGrantsMetadataFetcher",
+    # CIMD clients are public: no secret at the token endpoint. Without "none" in the metadata,
+    # claude.ai assumes it cannot use CIMD and falls back to dynamic registration, which is off.
+    "OAUTH2_TOKEN_ENDPOINT_AUTH_METHODS_SUPPORTED": ["client_secret_post", "client_secret_basic", "none"],
     # RFC 9728 protected-resource metadata for /mcp.
     "OAUTH2_PROTECTED_RESOURCE_IDENTIFIER": MCP_RESOURCE_URI,
     "OAUTH2_PROTECTED_RESOURCE_NAME": "Fanar",

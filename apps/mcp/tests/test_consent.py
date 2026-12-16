@@ -808,6 +808,8 @@ class OAuthMetadataTests(_ConsentTestCase):
         self.assertEqual(f"{api_base}/o/token/", body["token_endpoint"])
         self.assertTrue(body["client_id_metadata_document_supported"])
         self.assertTrue(body["authorization_response_iss_parameter_supported"])
+        # CIMD clients are public (no secret): claude.ai falls back to DCR unless "none" is listed.
+        self.assertIn("none", body["token_endpoint_auth_methods_supported"])
 
     @issuer_mode(_CONFIGURED_RESOURCE_URI)
     def test_issuer_where_request_host_differs_should_match_protected_resource_authorization_server(self):
