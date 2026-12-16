@@ -737,6 +737,9 @@ msgstr "لم يتم تعيينك للغة {language}."
 msgid "This recitation has no tracks to preview."
 msgstr "لا توجد مقاطع لمعاينة هذه التلاوة."
 
+msgid "This surah is not in the recitation's preview."
+msgstr "هذه السورة ليست ضمن المعاينة الصوتية لهذه التلاوة."
+
 msgid "This font has no file to preview in this language."
 msgstr "لا يوجد ملف لمعاينة هذا الخط بهذه اللغة."
 
@@ -1023,6 +1026,10 @@ msgstr "تعذر إنشاء المقطع الصوتي لنطاق الآيات ب
 #, python-brace-format
 msgid "surah must be a surah number from 1 to 114, got {value}."
 msgstr "يجب أن تكون قيمة surah رقم سورة من 1 إلى 114، والقيمة المرسلة {value}."
+
+#, python-brace-format
+msgid "This surah has no timings at this level ({level})."
+msgstr "لا توجد توقيتات لهذه السورة بهذا المستوى ({level})."
 
 msgid "A generated quality is versioned and published together with its source quality. Use the source quality's versions."
 msgstr "تُرقَّم الجودة المولّدة وتُنشر مع جودتها الأصلية. استخدم نسخ الجودة الأصلية."
