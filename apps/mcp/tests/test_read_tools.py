@@ -32,7 +32,13 @@ from apps.core.permissions import PermissionChoice
 from apps.core.tests.base import BaseTestCase
 from apps.mcp import tools, views
 from apps.mcp.auth import McpContext
-from apps.mcp.constants import MCP_PAGE_SIZE_MAX, MCP_SCOPE_READ, MCP_SCOPE_WRITE, MCP_TEXT_MAX_CHARS
+from apps.mcp.constants import (
+    MCP_PAGE_SIZE_MAX,
+    MCP_SCOPE_READ,
+    MCP_SCOPE_WRITE,
+    MCP_SENTRY_TAG,
+    MCP_TEXT_MAX_CHARS,
+)
 from apps.mcp.dispatch import PortalResponse, call_portal
 from apps.mcp.models import McpConnection, McpTokenLink, McpToolCall
 from apps.mcp.tools import Tool, args_sha256, get_tools, read
@@ -528,6 +534,17 @@ class ReadToolsTests(BaseTestCase):
         # Assert
         names = [call.args[0] for call in sentry.get_current_scope.return_value.set_transaction_name.call_args_list]
         self.assertEqual(["mcp:tools/call:get_publisher_overview", "mcp:tools/call:unknown"], names)
+
+    def test_sentry_where_mcp_request_should_tag_scope_so_body_is_dropped(self) -> None:
+        # Arrange: the tag also covers events from the in-process portal calls, which carry the portal URL.
+        sentry = MagicMock()
+
+        # Act
+        with patch.object(views, "sentry_sdk", sentry):
+            self._call("get_publisher_overview")
+
+        # Assert
+        sentry.set_tag.assert_called_with(MCP_SENTRY_TAG, "true")
 
     def test_sentry_absent_does_not_break_calls(self) -> None:
         # Act

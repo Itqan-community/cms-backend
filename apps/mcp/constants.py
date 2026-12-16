@@ -34,5 +34,9 @@ SUPPORTED_PROTOCOL_VERSIONS = ("2026-07-28", "2025-11-25", "2025-06-18")
 # The versions with an initialize handshake: the only ones /mcp/ actually serves (see apps/mcp/protocol.py).
 LEGACY_PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18")
 
+# Sentry tag set on every /mcp/ request's scope, so events from it and from its in-process portal calls (which carry
+# the portal URL) are sent without the request body: tool arguments never reach Sentry (S13).
+MCP_SENTRY_TAG = "fanar.mcp"
+
 # WSGI environ key the in-process dispatcher uses to pass the user; HTTP headers only reach environ as HTTP_*.
 INPROCESS_USER_ENVIRON_KEY = "fanar.mcp.user"

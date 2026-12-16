@@ -28,6 +28,7 @@ from apps.mcp.constants import (
     MCP_MAX_BODY_BYTES,
     MCP_SCOPE_READ,
     MCP_SCOPE_WRITE,
+    MCP_SENTRY_TAG,
     SUPPORTED_PROTOCOL_VERSIONS,
 )
 from apps.mcp.models import McpToolCall
@@ -50,6 +51,9 @@ _NAMED_METHODS = frozenset({"initialize", "ping", "tools/list", "tools/call", "n
 def mcp_endpoint(request: HttpRequest) -> HttpResponse:
     if not settings.MCP_ENABLED:
         return _no_store(HttpResponse(status=404))
+    if sentry_sdk is not None:
+        # On the request's isolation scope, so the in-process portal calls' events carry it too (S13).
+        sentry_sdk.set_tag(MCP_SENTRY_TAG, "true")
 
     # Neither Claude client sends Origin; one that is present must be allowlisted (DNS rebinding, browsers).
     origin = request.headers.get("Origin")
