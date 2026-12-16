@@ -66,7 +66,7 @@ There are no tools to delete, publish, upload or change many things at once.
 
 ## Connections
 
-- Every sign-in is its own connection. Two devices, or two Claude apps, each have their own, with their own publisher and scopes.
+- Every sign-in is its own connection, with its own publisher and scopes. claude.ai, Claude Desktop and mobile share one connection, because they use the connectors of your Claude account. Claude Code has its own, one per machine you sign in on.
 - You can have up to 10 active connections. To add another, revoke one first.
 - A connection that is not used for 90 days is revoked automatically. Connect again to use it.
 - To revoke a connection yourself, open your profile in Fanar. It stops working at once. Your other connections keep working.
@@ -74,7 +74,7 @@ There are no tools to delete, publish, upload or change many things at once.
 
 ## Audit
 
-Fanar keeps a row for every tool call: which tool, who, which publisher, which app, when, and whether it worked. It does not keep what you asked or what the tool was given, only a fingerprint of it. These rows are kept forever, even after the connection, the user or the publisher is deleted.
+Fanar keeps a row for every tool call: which tool, who, which publisher, which app, when, and whether it worked. It does not keep what you asked or what the tool was given, only a fingerprint of it. These rows are kept forever. When the connection, the user, the publisher or the app is deleted, the row stays and only its link to that record is cleared; the app's `client_id` is kept as text.
 
 ## For operators
 
@@ -99,4 +99,11 @@ A daily task at 04:20 (Riyadh time) revokes connections unused for 90 days.
 
 ### Cloudflare
 
-`POST /mcp/` and `/o/token/` must not be cached and must not be challenged (no bot check, no managed challenge). They are called by Claude's servers and by Claude Code, not by a browser, so they cannot pass a challenge. `/mcp/` answers with `Cache-Control: no-store`.
+These paths on the API host must not be cached and must not be challenged (no bot check, no managed challenge):
+
+- `POST /mcp/` (and `/mcp`) and `/o/token/`: called by Claude's servers and by Claude Code, not by a browser, so they cannot pass a challenge. `/mcp/` answers with `Cache-Control: no-store`.
+- `/.well-known/oauth-protected-resource*` and `/.well-known/oauth-authorization-server/o`: claude.ai fetches these from its servers.
+- `/o/authorize/`: it redirects to the consent page with the client's query.
+- `/portal/mcp/*`: the consent page and connected apps call it.
+
+Check them on staging before announcing the server. The live test went through ngrok, never through Cloudflare.
