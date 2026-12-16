@@ -787,8 +787,9 @@ class OAuthMetadataTests(_ConsentTestCase):
             body = response.json()
             self.assertEqual(settings.MCP_RESOURCE_URI, body["resource"])
             self.assertEqual([self._issuer()], body["authorization_servers"])
-            self.assertIn(MCP_SCOPE_READ, body["scopes_supported"])
-            self.assertIn(MCP_SCOPE_WRITE, body["scopes_supported"])
+            # Only the MCP scopes: Claude Code requests every scope listed here, and the consent page
+            # refuses the developer API's read/write.
+            self.assertEqual([MCP_SCOPE_READ, MCP_SCOPE_WRITE], body["scopes_supported"])
 
     @issuer_mode(_CONFIGURED_RESOURCE_URI)
     def test_as_metadata_at_rfc8414_path_insertion(self):
