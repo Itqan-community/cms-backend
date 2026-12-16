@@ -325,6 +325,26 @@ class AuthorizationSummaryTests(_ConsentTestCase):
         self.assertFalse(Grant.objects.exists())
         self.assertFalse(McpConnection.objects.exists())
 
+    def test_authorize_where_stored_cimd_client_no_longer_allowlisted_should_return_invalid_client(self):
+        # Arrange: Claude registered earlier; an operator then drops its client_id from the allowlist. DOT serves
+        # the stored client without consulting the allowlist while its metadata is fresh.
+        self.fetch.side_effect = None
+        self.fetch.return_value = (claude_ai_document(), 3600)
+        self.authenticate_user(self.user)
+        self.assertEqual(200, self._summary(self._query()).status_code)
+
+        with override_settings(CIMD_ALLOWED_CLIENT_IDS=[]):
+            # Act
+            summary = self._summary(self._query())
+            decision = self._decide(self._query(), self.publisher.id, [MCP_SCOPE_READ])
+
+        # Assert
+        for response in (summary, decision):
+            self.assertEqual(400, response.status_code, response.content)
+            self.assertEqual("invalid_client", response.json()["error_name"])
+        self.assertFalse(Grant.objects.exists())
+        self.assertFalse(McpConnection.objects.exists())
+
     def test_decide_authorization_where_client_registered_by_staff_should_connect(self):
         # Arrange
         app = _registered_app(owner=_staff_user(), name="Acme Assistant", client_id="consent-prereg-client")
