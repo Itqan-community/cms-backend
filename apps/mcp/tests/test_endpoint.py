@@ -9,6 +9,7 @@ from unittest.mock import patch
 from django.core.cache import cache
 from django.test import override_settings
 from django.utils import timezone
+from freezegun import freeze_time
 from oauth2_provider.models import AccessToken, Application
 
 from apps.core.tests.base import BaseTestCase
@@ -731,12 +732,17 @@ class McpEndpointTests(BaseTestCase):
     def _tool_call(self, request_id: int = 1, name: str = "nope") -> dict:
         return self._request("tools/call", {"name": name, "arguments": {}}, request_id)
 
+    @staticmethod
+    def _one_window() -> freeze_time:
+        """Hold the clock still: the counters are per minute, so a sequence crossing a minute would reset them."""
+        return freeze_time(timezone.now())
+
     def test_rate_limit_429_retry_after(self) -> None:
         # Arrange
         token = self._token()
 
         # Act
-        with patch.object(throttle, "MCP_RATE_PER_MIN", 2):
+        with self._one_window(), patch.object(throttle, "MCP_RATE_PER_MIN", 2):
             responses = [self._post(self._tool_call(n), token) for n in range(3)]
 
         # Assert
@@ -758,7 +764,7 @@ class McpEndpointTests(BaseTestCase):
         ]
 
         # Act
-        with patch.object(throttle, "MCP_RATE_PER_MIN", 1):
+        with self._one_window(), patch.object(throttle, "MCP_RATE_PER_MIN", 1):
             protocol_statuses = [self._post(message, token).status_code for message in protocol_messages]
             tool_call = self._post(self._tool_call(5), token)
             second_tool_call = self._post(self._tool_call(6), token)
@@ -772,7 +778,7 @@ class McpEndpointTests(BaseTestCase):
         token = self._token()
 
         # Act
-        with patch.object(throttle, "MCP_PROTOCOL_RATE_PER_MIN", 2):
+        with self._one_window(), patch.object(throttle, "MCP_PROTOCOL_RATE_PER_MIN", 2):
             responses = [self._post(self._request("tools/list", request_id=n), token) for n in range(3)]
             tool_call = self._post(self._tool_call(9), token)
 
@@ -811,6 +817,7 @@ class McpEndpointTests(BaseTestCase):
 
         # Act
         with (
+            self._one_window(),
             patch.object(protocol, get_tools.__name__, return_value=[write_tool]),
             patch.object(throttle, "MCP_WRITE_RATE_PER_MIN", 1),
         ):
@@ -834,6 +841,7 @@ class McpEndpointTests(BaseTestCase):
 
         # Act
         with (
+            self._one_window(),
             patch.object(protocol, get_tools.__name__, return_value=[write_tool]),
             patch.object(throttle, "MCP_RATE_PER_MIN", 1),
         ):
