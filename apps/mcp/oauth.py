@@ -43,6 +43,19 @@ def oauth_issuer_settings(configured_resource_uri: str | None) -> dict[str, Any]
     return {"OIDC_ISS_ENDPOINT": issuer, "OAUTH2_PROTECTED_RESOURCE_AUTHORIZATION_SERVERS": [issuer]}
 
 
+def is_mcp_token(token: Any) -> bool:
+    """True for a token issued for the MCP endpoint, which nothing but that endpoint may accept.
+
+    The ``mcp:*`` scopes are stored on the token and only MCP consent grants them, so they classify it for its
+    whole lifetime even if ``MCP_RESOURCE_URI`` later changes or is unset. The resource check also covers a token
+    bound to the MCP endpoint without MCP scopes.
+    """
+    scopes = (getattr(token, "scope", None) or "").split()
+    return any(scope.startswith(MCP_SCOPE_PREFIX) for scope in scopes) or is_mcp_resource(
+        getattr(token, "resource", None)
+    )
+
+
 def is_mcp_resource(resource: list[str] | str | None) -> bool:
     """True when a token with these RFC 8707 resource indicator(s) would be accepted for the MCP endpoint.
 

@@ -97,6 +97,15 @@ Set `MCP_RESOURCE_URI` before, or in, the deploy that turns `MCP_ENABLED` on. It
 
 A daily task at 04:20 (Riyadh time) revokes connections unused for 90 days.
 
+Tokens Claude holds stay MCP-only for their whole life: the rest of the API refuses any token with an `mcp:` scope, whatever `MCP_RESOURCE_URI` says now. Removing an app from `CIMD_ALLOWED_CLIENT_IDS` stops new connections at once; revoke its existing ones with the command below, filtered by `application__client_id`.
+
+Before you roll the backend back to a release without MCP, revoke every MCP connection first. Older code does not know MCP tokens and would accept them on the rest of the API until they expire:
+
+```bash
+python manage.py shell -c "from apps.mcp.models import McpConnection
+for c in McpConnection.objects.filter(revoked_at__isnull=True): c.revoke()"
+```
+
 ### Cloudflare
 
 These paths on the API host must not be cached and must not be challenged (no bot check, no managed challenge):
