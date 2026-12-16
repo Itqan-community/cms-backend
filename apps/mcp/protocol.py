@@ -11,6 +11,7 @@ so a request for it gets 2025-11-25. The 2026-07-28 header is still accepted so 
 import functools
 import tomllib
 from typing import Any
+from urllib.parse import urlsplit
 
 from django.conf import settings
 
@@ -31,6 +32,12 @@ UNSUPPORTED_PROTOCOL_VERSION = -32022
 RATE_LIMITED = -31000
 
 SERVER_NAME = "fanar"
+SERVER_TITLE = "Fanar"
+# Implementation.icons and .websiteUrl arrived in this revision; older ones only know name, title and version.
+ICONS_PROTOCOL_VERSION = "2025-11-25"
+# Served by apps.mcp.views.mcp_icon on the API host (the server's own origin, as the spec asks clients to check).
+ICON_PATH = "/mcp/icon.png"
+ICON_SIZE = "192x192"
 ALL_SCOPES = frozenset({MCP_SCOPE_READ, MCP_SCOPE_WRITE})
 
 
@@ -115,8 +122,24 @@ def _initialize(params: dict) -> dict:
     return {
         "protocolVersion": version,
         "capabilities": {"tools": {}},
-        "serverInfo": {"name": SERVER_NAME, "version": server_version()},
+        "serverInfo": _server_info(version),
     }
+
+
+def _server_info(version: str) -> dict[str, Any]:
+    """The server's ``Implementation``: with the Fanar icon (C16) for clients on 2025-11-25.
+
+    The icon is an https URL on the API host rather than a ``data:`` URI: it is fetched once and cached, while
+    claude.ai re-initializes several times per chat and would carry the image in every answer.
+    """
+    info: dict[str, Any] = {"name": SERVER_NAME, "title": SERVER_TITLE, "version": server_version()}
+    if version == ICONS_PROTOCOL_VERSION:
+        resource = urlsplit(settings.MCP_RESOURCE_URI)
+        info["websiteUrl"] = settings.FRONTEND_BASE_URL
+        info["icons"] = [
+            {"src": f"{resource.scheme}://{resource.netloc}{ICON_PATH}", "mimeType": "image/png", "sizes": [ICON_SIZE]}
+        ]
+    return info
 
 
 def handle_tool_call(ctx: McpContext, message: dict) -> tuple[dict, ToolResult | None]:

@@ -7,7 +7,14 @@ from django.utils import timezone
 from django.views.generic import TemplateView
 from oauth2_provider import urls as oauth2_urls
 
-from apps.mcp.views import McpProtectedResourceMetadataView, mcp_enabled_only, mcp_endpoint, not_found
+from apps.mcp.views import (
+    McpProtectedResourceMetadataView,
+    favicon,
+    mcp_enabled_only,
+    mcp_endpoint,
+    mcp_icon,
+    not_found,
+)
 from apps.mcp.views_oauth import FanarOAuthServerMetadataView, McpAwareAuthorizationView
 from config.cms_api import cms_api, cms_auth_api
 from config.developers_api import developers_api
@@ -55,6 +62,9 @@ urlpatterns = [
     # identifier <api>/mcp, and APPEND_SLASH cannot redirect a POST. Before the "" developers API mount.
     path("mcp", mcp_endpoint),
     path("mcp/", mcp_endpoint),
+    # The Fanar icon for MCP clients (C16): named in serverInfo.icons, and the host's favicon.
+    path("mcp/icon.png", mcp_icon),
+    path("favicon.ico", favicon),
     # Internal API mount
     path("cms-api/", cms_api.urls),
     # Tenant API mount
