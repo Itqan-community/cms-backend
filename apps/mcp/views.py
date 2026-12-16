@@ -17,12 +17,14 @@ from typing import Any
 from django.conf import settings
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
+from oauth2_provider.views import OAuthProtectedResourceMetadataView
 
 from apps.mcp import protocol, tools
 from apps.mcp.auth import McpAuthError, McpContext, authenticate_mcp_request, require_scope
 from apps.mcp.constants import (
     LEGACY_PROTOCOL_VERSIONS,
     MCP_MAX_BODY_BYTES,
+    MCP_SCOPE_READ,
     MCP_SCOPE_WRITE,
     SUPPORTED_PROTOCOL_VERSIONS,
 )
@@ -181,3 +183,14 @@ def _json(body: dict[str, Any], status: int) -> HttpResponse:
 def _no_store(response: HttpResponse) -> HttpResponse:
     response["Cache-Control"] = "no-store"
     return response
+
+
+class McpProtectedResourceMetadataView(OAuthProtectedResourceMetadataView):
+    """RFC 9728 metadata for ``/mcp``, listing only the MCP scopes.
+
+    DOT lists every scope the authorization server knows, including the developer API's ``read`` and
+    ``write``. Claude Code requests everything listed here, and the consent page refuses non-MCP scopes.
+    """
+
+    def get_scopes_supported(self) -> list[str]:
+        return [MCP_SCOPE_READ, MCP_SCOPE_WRITE]
