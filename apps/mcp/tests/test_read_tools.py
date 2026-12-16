@@ -446,6 +446,12 @@ class ReadToolsTests(BaseTestCase):
         # Arrange: audit rows are kept forever, so they carry who, where and which client themselves. A publisher
         # of its own (no assets protecting it from deletion), with its own connection and token.
         publisher = Publisher.objects.create(name="Short-lived Publisher")
+        PublisherMember.objects.create(
+            user=self.user,
+            publisher=publisher,
+            group=admin_group(*READ_PERMISSIONS, publisher=publisher),
+            status=PublisherMember.StatusChoice.ACTIVE,
+        )
         connection = McpConnection.objects.create(
             user=self.user, application=self.application, publisher=publisher, scope=MCP_SCOPE_READ
         )

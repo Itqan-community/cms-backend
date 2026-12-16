@@ -23,7 +23,8 @@ from apps.mcp.constants import (
 )
 from apps.mcp.models import McpConnection, McpTokenLink
 from apps.mcp.tools import get_tools
-from apps.publishers.models import Publisher
+from apps.publishers.models import Publisher, PublisherMember
+from apps.publishers.tests.group_helpers import member_group
 from apps.users.models import User
 
 RESOURCE_URI = "https://api.example.test/mcp"
@@ -39,6 +40,9 @@ class McpEndpointTests(BaseTestCase):
         cache.clear()
         self.user = User.objects.create_user(email="mcp-endpoint@example.com", password="pass123", name="Admin")
         self.publisher = Publisher.objects.create(name="Endpoint Publisher")
+        self.membership = PublisherMember.objects.create(
+            user=self.user, publisher=self.publisher, group=member_group(), status=PublisherMember.StatusChoice.ACTIVE
+        )
         self.app = Application.objects.create(
             user=None,
             name="Claude",
@@ -264,6 +268,51 @@ class McpEndpointTests(BaseTestCase):
 
         # Assert
         self._assert_challenge(response)
+
+    def test_authenticate_where_user_left_the_publisher_should_return_401(self) -> None:
+        # Arrange: a membership that is not active (pending); some portal endpoints would answer an empty page.
+        token = self._token()
+        statuses = [s for s in PublisherMember.StatusChoice.values if s != PublisherMember.StatusChoice.ACTIVE]
+
+        for status in statuses:
+            with self.subTest(status=status):
+                PublisherMember.objects.filter(pk=self.membership.pk).update(status=status)
+
+                # Act
+                response = self._post(self._request("tools/list"), token)
+
+                # Assert
+                self._assert_challenge(response)
+                self.assertTrue(response["WWW-Authenticate"].startswith('Bearer error="invalid_token"'))
+
+    def test_authenticate_where_membership_deleted_should_return_401(self) -> None:
+        # Arrange: an active membership in another publisher does not count.
+        token = self._token()
+        self.membership.delete()
+        PublisherMember.objects.create(
+            user=self.user,
+            publisher=Publisher.objects.create(name="Elsewhere"),
+            group=member_group(),
+            status=PublisherMember.StatusChoice.ACTIVE,
+        )
+
+        # Act
+        response = self._post(self._request("tools/list"), token)
+
+        # Assert
+        self._assert_challenge(response)
+
+    def test_authenticate_where_staff_without_membership_should_accept(self) -> None:
+        # Arrange: Itqan staff may connect any publisher.
+        token = self._token()
+        self.membership.delete()
+        User.objects.filter(pk=self.user.pk).update(is_staff=True)
+
+        # Act
+        response = self._post(self._request("tools/list"), token)
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
 
     def test_lowercase_bearer_scheme_accepted(self) -> None:
         # Arrange
@@ -736,6 +785,9 @@ class McpEndpointTests(BaseTestCase):
         # Arrange
         token = self._token()
         other = User.objects.create_user(email="mcp-other-conn@example.com", password="pass123", name="Other")
+        PublisherMember.objects.create(
+            user=other, publisher=self.publisher, group=member_group(), status=PublisherMember.StatusChoice.ACTIVE
+        )
         other_connection = McpConnection.objects.create(
             user=other, application=self.app, publisher=self.publisher, scope=MCP_SCOPE_READ
         )
