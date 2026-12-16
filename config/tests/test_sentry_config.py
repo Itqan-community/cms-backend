@@ -1,5 +1,7 @@
 """Tests for Sentry tracing configuration."""
 
+import json
+
 from django.test import SimpleTestCase
 from tornado.web import HTTPError
 
@@ -244,3 +246,66 @@ class TestBeforeSendTransactionMcpRequestBody(SimpleTestCase):
 
         # Assert
         self.assertEqual({"arguments": "secret"}, result["request"]["data"])
+
+
+_FRAME_SENTINEL = "mcp-frame-secret-7f3a"
+
+
+def frames_event(request: dict | None = None, **extra) -> dict:
+    """An error event whose stack frames captured a tool argument in their local variables."""
+
+    def frames() -> list[dict]:
+        return [
+            {"function": "call_tool", "vars": {"args": {"reply": _FRAME_SENTINEL}}},
+            {"function": "update_issue_report", "vars": {"validated": f"reply='{_FRAME_SENTINEL}'"}},
+        ]
+
+    event = {
+        "level": "error",
+        "exception": {"values": [{"type": "ValueError", "stacktrace": {"frames": frames()}}]},
+        "threads": {"values": [{"id": 1, "stacktrace": {"frames": frames()}}]},
+        **extra,
+    }
+    if request is not None:
+        event["request"] = request
+    return event
+
+
+class TestMcpFrameVariables(SimpleTestCase):
+    """Frame locals hold the raw tool arguments, so MCP events lose them even without a request body (S13)."""
+
+    def test_callbacks_where_event_is_mcp_should_drop_frame_variables(self):
+        # Arrange: from /mcp/ without a body, and an inner portal call tagged MCP (with and without a request).
+        events = {
+            "mcp-url-no-body": lambda: frames_event({"url": "https://api.cms.itqan.dev/mcp/", "method": "POST"}),
+            "tagged": lambda: frames_event(
+                {"url": "https://api.cms.itqan.dev/portal/issue-reports/1/"}, tags={MCP_SENTRY_TAG: "true"}
+            ),
+            "tagged-no-request": lambda: frames_event(tags=[[MCP_SENTRY_TAG, "true"]]),
+        }
+
+        for callback in (before_send, before_send_transaction):
+            for label, make_event in events.items():
+                with self.subTest(callback=callback.__name__, event=label):
+                    # Act
+                    result = callback(make_event(), {})
+
+                    # Assert
+                    self.assertNotIn(_FRAME_SENTINEL, json.dumps(result))
+                    frame = result["exception"]["values"][0]["stacktrace"]["frames"][0]
+                    self.assertEqual("call_tool", frame["function"])
+                    self.assertNotIn("vars", frame)
+
+    def test_callbacks_where_event_is_not_mcp_should_keep_frame_variables(self):
+        for callback in (before_send, before_send_transaction):
+            with self.subTest(callback=callback.__name__):
+                # Arrange
+                event = frames_event({"url": "https://api.cms.itqan.dev/portal/issue-reports/1/"})
+
+                # Act
+                result = callback(event, {})
+
+                # Assert
+                frames = result["exception"]["values"][0]["stacktrace"]["frames"]
+                self.assertEqual({"args": {"reply": _FRAME_SENTINEL}}, frames[0]["vars"])
+                self.assertIn(_FRAME_SENTINEL, json.dumps(result["threads"]))
