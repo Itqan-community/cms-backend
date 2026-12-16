@@ -196,7 +196,7 @@ class WriteToolsTests(BaseTestCase):
         )
         # So a publisher's model replies instead of retrying a status change the portal refuses.
         self.assertIn(
-            "Only Fanar staff can change a report's status; publishers can only reply.",
+            "Only Itqan staff can change a report's status; publishers can only reply.",
             listed["update_issue_report"]["description"],
         )
 
@@ -276,10 +276,38 @@ class WriteToolsTests(BaseTestCase):
 
         # Assert
         self.assertTrue(result["isError"])
-        self.assertIn("staff", result["content"][0]["text"])
+        self.assertEqual(
+            "The status was not changed: only Itqan staff can change an issue report's status.",
+            result["content"][0]["text"],
+        )
         own.refresh_from_db()
         self.assertEqual("pending", own.status)
         self.assertFalse(ContentIssueReportComment.objects.filter(report=own).exists())
+
+    def test_update_issue_report_where_portal_ignores_status_in_arabic_should_say_so_in_arabic(self) -> None:
+        # Arrange
+        own = self._report(self.mushaf, reporter=self.user)
+        message = self._call_message("update_issue_report", {"report_id": own.id, "status": "resolved"})
+
+        # Act
+        response = self.client.generic(
+            "POST",
+            "/mcp/",
+            json.dumps(message),
+            content_type="application/json",
+            headers={
+                "authorization": f"Bearer {self.token}",
+                "mcp-protocol-version": "2025-11-25",
+                "accept-language": "ar",
+            },
+        )
+
+        # Assert
+        result = response.json()["result"]
+        self.assertTrue(result["isError"])
+        self.assertEqual(
+            "لم تتغيّر الحالة: فريق إتقان وحده يمكنه تغيير حالة بلاغ المشكلة.", result["content"][0]["text"]
+        )
 
     def test_update_issue_report_where_reply_fails_after_status_should_say_status_changed(self) -> None:
         # Arrange: a reply of only markup is empty once the portal strips the tags.
