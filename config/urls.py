@@ -7,7 +7,7 @@ from django.utils import timezone
 from django.views.generic import TemplateView
 from oauth2_provider import urls as oauth2_urls
 
-from apps.mcp.views import McpProtectedResourceMetadataView, mcp_enabled_only, mcp_endpoint
+from apps.mcp.views import McpProtectedResourceMetadataView, mcp_enabled_only, mcp_endpoint, not_found
 from apps.mcp.views_oauth import FanarOAuthServerMetadataView, McpAwareAuthorizationView
 from config.cms_api import cms_api, cms_auth_api
 from config.developers_api import developers_api
@@ -40,10 +40,13 @@ urlpatterns = [
     # DOT's RFC 8414 metadata, with "none" left out of the introspection auth methods (also mounted below).
     path("o/.well-known/oauth-authorization-server", FanarOAuthServerMetadataView.as_view()),
     path("o/.well-known/oauth-authorization-server/<path:issuer_path>", FanarOAuthServerMetadataView.as_view()),
+    # DOT's protected-resource metadata under /o/ describes no resource Fanar serves and lists every scope.
+    path("o/.well-known/oauth-protected-resource", not_found),
+    path("o/.well-known/oauth-protected-resource/<path:resource_path>", not_found),
     path("o/", include(oauth2_urls)),
-    # RFC 9728 protected-resource metadata for /mcp, at the root and in the path-component form.
+    # RFC 9728 protected-resource metadata for <api>/mcp, in the path-component form the 401 challenge names.
+    # Not at the root: a document there must describe the resource <api> itself (RFC 9728 §3.3).
     # 404 while MCP_ENABLED is off, like the routes below that only MCP clients use.
-    path(".well-known/oauth-protected-resource", mcp_enabled_only(McpProtectedResourceMetadataView.as_view())),
     path(".well-known/oauth-protected-resource/mcp", mcp_enabled_only(McpProtectedResourceMetadataView.as_view())),
     # RFC 8414 path insertion for the issuer <api>/o, which both Claude clients fetch; DOT only serves
     # /o/.well-known/oauth-authorization-server.
