@@ -8,6 +8,7 @@ from urllib.parse import urlencode, urlsplit
 from django.conf import settings
 from django.core.cache import cache
 from django.db import connection
+from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from oauth2_provider.cimd import SafeMetadataFetcher
@@ -43,6 +44,7 @@ def _fetch_documents(client_id: str) -> tuple[dict, int]:
     return documents[client_id], 3600
 
 
+@override_settings(MCP_ENABLED=True)
 class _ConsentTestCase(BaseTestCase):
     def setUp(self) -> None:
         super().setUp()
@@ -865,3 +867,95 @@ class OAuthMetadataTests(_ConsentTestCase):
         response = self.client.post(_AUTHORIZE_URL, data=body, format="json", headers={"host": host})
         self.assertEqual(200, response.status_code, response.content)
         return response.json()["redirect_to"]
+
+
+@override_settings(MCP_ENABLED=False)
+class McpDisabledTests(_ConsentTestCase):
+    """With MCP_ENABLED off (the default) no part of the MCP surface answers: it is not launched (I1)."""
+
+    def test_consent_endpoints_where_mcp_disabled_should_return_404(self):
+        # Arrange
+        connection = McpConnection.objects.create(
+            user=self.user,
+            application=Application.objects.create(
+                name="Disabled client",
+                client_type=Application.CLIENT_PUBLIC,
+                authorization_grant_type=Application.GRANT_AUTHORIZATION_CODE,
+                redirect_uris=_PREREGISTERED_REDIRECT_URI,
+            ),
+            publisher=self.publisher,
+            scope=MCP_SCOPE_READ,
+        )
+        self.authenticate_user(self.user)
+
+        # Act
+        responses = [
+            self._summary(self._query()),
+            self._decide(self._query(), self.publisher.id, [MCP_SCOPE_READ]),
+            self.client.get(_CONNECTIONS_URL),
+            self.client.delete(f"{_CONNECTIONS_URL}{connection.id}/"),
+        ]
+
+        # Assert
+        for response in responses:
+            self.assertEqual(404, response.status_code, response.content)
+            self.assertEqual("mcp_not_enabled", response.json()["error_name"])
+        self.fetch.assert_not_called()
+        self.assertFalse(Grant.objects.exists())
+        connection.refresh_from_db()
+        self.assertIsNone(connection.revoked_at)
+
+    def test_authorize_where_mcp_disabled_and_request_is_mcp_should_return_404(self):
+        # Arrange
+        self.client.force_login(self.user)
+
+        # Act
+        response = self.client.get(f"/o/authorize/?{self._query()}")
+
+        # Assert
+        self.assertEqual(404, response.status_code)
+        self.fetch.assert_not_called()
+        self.assertFalse(Application.objects.filter(client_id=CLAUDE_AI_CIMD_URL).exists())
+
+    def test_authorize_where_mcp_disabled_and_request_not_mcp_should_reach_dot(self):
+        # Arrange
+        Application.objects.create(
+            name="Developer app",
+            client_id="disabled-dev-client",
+            client_type=Application.CLIENT_PUBLIC,
+            authorization_grant_type=Application.GRANT_AUTHORIZATION_CODE,
+            redirect_uris=_PREREGISTERED_REDIRECT_URI,
+        )
+        params = self._params(
+            client_id="disabled-dev-client", redirect_uri=_PREREGISTERED_REDIRECT_URI, scope="read", resource=None
+        )
+        self.client.force_login(self.user)
+
+        # Act
+        response = self.client.get("/o/authorize/", params)
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertTemplateUsed(response, "oauth2_provider/authorize.html")
+
+    def test_mcp_metadata_where_mcp_disabled_should_return_404(self):
+        # Arrange
+        urls = ["/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server/o"]
+
+        # Act
+        responses = [self.client.get(url) for url in urls]
+
+        # Assert
+        for url, response in zip(urls, responses, strict=True):
+            self.assertEqual(404, response.status_code, url)
+
+    def test_dot_metadata_where_mcp_disabled_should_still_be_served(self):
+        # Arrange: DOT's own discovery documents predate MCP and serve the developer OAuth flow.
+        urls = ["/o/.well-known/oauth-authorization-server", "/o/.well-known/openid-configuration"]
+
+        # Act
+        responses = [self.client.get(url) for url in urls]
+
+        # Assert
+        for url, response in zip(urls, responses, strict=True):
+            self.assertEqual(200, response.status_code, url)

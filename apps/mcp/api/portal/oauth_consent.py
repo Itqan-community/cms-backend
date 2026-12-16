@@ -3,11 +3,16 @@
 No portal permission is needed beyond being signed in: the publisher choice is limited to the user's own
 active memberships (staff: any publisher), and every MCP tool call is checked again by the portal's own
 permissions.
+
+Every endpoint answers 404 ``mcp_not_enabled`` while ``MCP_ENABLED`` is off, like ``/mcp/`` itself.
 """
 
 from typing import Literal
 
-from apps.core.ninja_utils.errors import NinjaErrorResponse
+from django.conf import settings
+from django.utils.translation import gettext_lazy as _
+
+from apps.core.ninja_utils.errors import ItqanError, NinjaErrorResponse
 from apps.core.ninja_utils.request import Request
 from apps.core.ninja_utils.router import ItqanRouter
 from apps.core.ninja_utils.tags import NinjaTag
@@ -30,11 +35,18 @@ _OAuthRequestError = (
     | NinjaErrorResponse[Literal["unauthorized_client"], dict]
     | NinjaErrorResponse[Literal["unsupported_response_type"], dict]
 )
+_McpNotEnabled = NinjaErrorResponse[Literal["mcp_not_enabled"]]
+
+
+def _ensure_mcp_enabled() -> None:
+    """404 while MCP is off: the web app then hides connected apps and the consent page says it is unavailable."""
+    if not settings.MCP_ENABLED:
+        raise ItqanError("mcp_not_enabled", _("Connecting apps to Fanar is not available."), status_code=404)
 
 
 @router.get(
     "mcp/authorize/",
-    response={200: AuthorizationSummaryOut, 400: _OAuthRequestError},
+    response={200: AuthorizationSummaryOut, 400: _OAuthRequestError, 404: _McpNotEnabled},
 )
 def describe_mcp_authorization(request: Request):
     """Validate the MCP authorization request in this endpoint's query string (the client's `/o/authorize/`
@@ -44,6 +56,7 @@ def describe_mcp_authorization(request: Request):
     could not be fetched within 5 s, or the redirect URI is not one it registered): show the message only.
     Other errors carry `extra.redirect_to`, which returns the user to the client with the OAuth error.
     """
+    _ensure_mcp_enabled()
     return describe_authorization(request.user, request.META.get("QUERY_STRING", ""), http_request=request)
 
 
@@ -55,7 +68,7 @@ def describe_mcp_authorization(request: Request):
         | NinjaErrorResponse[Literal["scope_not_requested"]]
         | NinjaErrorResponse[Literal["read_scope_required"]],
         403: NinjaErrorResponse[Literal["permission_denied"]],
-        404: NinjaErrorResponse[Literal["publisher_not_found"]],
+        404: NinjaErrorResponse[Literal["publisher_not_found"]] | _McpNotEnabled,
         409: NinjaErrorResponse[Literal["connection_limit_reached"]],
     },
 )
@@ -64,16 +77,18 @@ def decide_mcp_authorization(request: Request, data: AuthorizationDecisionIn):
     publisher with the granted scopes. The user's other connections, including earlier ones to the same client
     (e.g. another device), are kept. `connection_limit_reached` once the user has 10 active connections. Either
     way the response says where to send the browser."""
+    _ensure_mcp_enabled()
     redirect_to = decide_authorization(
         request.user, data.query, data.publisher_id, data.scopes, data.allow, http_request=request
     )
     return {"redirect_to": redirect_to}
 
 
-@router.get("mcp/connections/", response=list[McpConnectionOut])
+@router.get("mcp/connections/", response={200: list[McpConnectionOut], 404: _McpNotEnabled})
 def list_mcp_connections(request: Request):
     """The signed-in user's active MCP connections, newest first. An approval whose code expired before the app
     exchanged it is left out: it never gets a token (the next approval revokes it)."""
+    _ensure_mcp_enabled()
     return list(
         McpConnection.objects.in_use()
         .filter(user=request.user)
@@ -84,10 +99,11 @@ def list_mcp_connections(request: Request):
 
 @router.delete(
     "mcp/connections/{connection_id}/",
-    response={204: None, 404: NinjaErrorResponse[Literal["connection_not_found"]]},
+    response={204: None, 404: NinjaErrorResponse[Literal["connection_not_found"]] | _McpNotEnabled},
 )
 def revoke_mcp_connection(request: Request, connection_id: int):
     """Disconnect one of the user's own connections. Its access and refresh tokens stop working at once; the
     user's other connections, to the same client or not, keep working."""
+    _ensure_mcp_enabled()
     revoke_connection(request.user, connection_id)
     return 204, None

@@ -9,6 +9,8 @@ args digest, plus the connection, user, publisher and client it was made for (ke
 write it is logged, never turned into an error for a call that worked.
 """
 
+from collections.abc import Callable
+import functools
 import json
 import logging
 import time
@@ -160,6 +162,18 @@ def _name_sentry_transaction(message: dict) -> None:
     else:
         transaction = f"mcp:{method}" if method in _NAMED_METHODS else "mcp:other"
     sentry_sdk.get_current_scope().set_transaction_name(transaction, source="custom")
+
+
+def mcp_enabled_only(view: Callable[..., HttpResponse]) -> Callable[..., HttpResponse]:
+    """404 for an MCP-only route while ``MCP_ENABLED`` is off, as ``/mcp/`` itself answers."""
+
+    @functools.wraps(view)
+    def wrapped(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
+        if not settings.MCP_ENABLED:
+            return _no_store(HttpResponse(status=404))
+        return view(request, *args, **kwargs)
+
+    return wrapped
 
 
 def _content_length(request: HttpRequest) -> int:

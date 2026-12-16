@@ -2,12 +2,12 @@
 
 DOT's built-in approval page has no publisher choice, shows the client's self-chosen name and can grant
 any scope, so it must never grant an MCP scope or an MCP-resource code. Every MCP request, GET or POST,
-signed in or not, is redirected to ``MCP_CONSENT_URL`` with the OAuth parameters unchanged. Everything
-else (the documented developer flow) runs through DOT exactly as before.
+signed in or not, is redirected to ``MCP_CONSENT_URL`` with the OAuth parameters unchanged, or answered 404
+while ``MCP_ENABLED`` is off. Everything else (the documented developer flow) runs through DOT exactly as before.
 """
 
 from django.conf import settings
-from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
+from django.http import HttpRequest, HttpResponse, HttpResponseNotFound, HttpResponseRedirect
 from oauth2_provider.views import AuthorizationView
 
 from apps.mcp.oauth import is_mcp_authorization_request
@@ -21,6 +21,8 @@ class McpAwareAuthorizationView(AuthorizationView):
         # DOT's form posts to the same URL, so a POST carries the query string too: check both.
         sources = [request.GET, request.POST] if request.method == "POST" else [request.GET]
         if any(is_mcp_authorization_request(params) for params in sources):
+            if not settings.MCP_ENABLED:
+                return HttpResponseNotFound()
             return HttpResponseRedirect(consent_url(request))
         return super().dispatch(request, *args, **kwargs)
 
