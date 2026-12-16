@@ -59,11 +59,24 @@ def quality_cache_token(quality: str | None) -> str:
     return hashlib.blake2b(normalized.encode("utf-8"), digest_size=8).hexdigest()
 
 
-def recitation_response_cache_key(asset_id: int, page: int, page_size: int, quality_slug: str) -> str:
+def recitation_response_cache_key(
+    asset_id: int,
+    page: int,
+    page_size: int,
+    quality_slug: str,
+    *,
+    surahs: list[int] | None = None,
+    words: bool = False,
+    sentences: bool = False,
+) -> str:
     # The quality is part of the key: two variants of the same recitation share an
-    # asset_id, so omitting it would serve one variant's audio for the other.
-    # v2: the payload gained the generated/audio fields; old entries must not be served.
-    return f"public_recitation_resp:v2:{asset_id}:{quality_slug}:{page}:{page_size}"
+    # asset_id, so omitting it would serve one variant's audio for the other. So are the
+    # ``?surah=`` filter and the word/sentence includes, which change the payload.
+    # v2: the payload gained the generated/audio fields; v3: `timing_levels` per track.
+    # Old entries must not be served.
+    surah_token = ",".join(map(str, surahs)) if surahs else "all"
+    includes = f"{'w' if words else ''}{'s' if sentences else ''}" or "-"
+    return f"public_recitation_resp:v3:{asset_id}:{quality_slug}:{page}:{page_size}:{surah_token}:{includes}"
 
 
 def recitation_range_cache_key(

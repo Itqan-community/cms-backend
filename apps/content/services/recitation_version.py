@@ -27,6 +27,7 @@ from apps.content.models import (
 )
 from apps.content.repositories.recitation_version import RecitationVersionRepository, TrackState
 from apps.content.services.asset_content import VersionBump, next_version_number
+from apps.content.services.recitation_timing_levels import levels_of_snapshot
 from apps.core.ninja_utils.errors import ItqanError
 
 logger = logging.getLogger(__name__)
@@ -185,7 +186,8 @@ class RecitationVersionService:
         return version
 
     def public_tracks(self, version: AssetVersion) -> list[dict]:
-        """The version's surahs as the public track list serves them (audio name + ayah timings)."""
+        """The version's surahs as the public track list serves them (audio name, ayah timings,
+        the timing levels each has, and the frozen snapshot data for word and sentence timings)."""
         tracks = []
         for entry in self.repo.entries_with_timings(version.id):
             ayahs = entry.timings.data["ayahs"] if entry.timings_id else []
@@ -199,6 +201,8 @@ class RecitationVersionService:
                         {"ayah_key": a[0], "start_ms": a[1], "end_ms": a[2], "duration_ms": max(0, a[2] - a[1])}
                         for a in ayahs
                     ],
+                    "timing_levels": levels_of_snapshot(entry.timings),
+                    "timings_data": entry.timings.data if entry.timings_id else None,
                 }
             )
         return tracks

@@ -1020,6 +1020,10 @@ msgstr "انتهت مهلة تجهيز المقطع الصوتي لنطاق ال
 msgid "Failed to build ayah-range audio with ffmpeg."
 msgstr "تعذر إنشاء المقطع الصوتي لنطاق الآيات باستخدام ffmpeg."
 
+#, python-brace-format
+msgid "surah must be a surah number from 1 to 114, got {value}."
+msgstr "يجب أن تكون قيمة surah رقم سورة من 1 إلى 114، والقيمة المرسلة {value}."
+
 msgid "A generated quality is versioned and published together with its source quality. Use the source quality's versions."
 msgstr "تُرقَّم الجودة المولّدة وتُنشر مع جودتها الأصلية. استخدم نسخ الجودة الأصلية."
 
