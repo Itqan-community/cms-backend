@@ -4,7 +4,7 @@ from django.test import SimpleTestCase
 from tornado.web import HTTPError
 
 from apps.mcp.constants import MCP_SENTRY_TAG
-from config.helpers.sentry import before_send, traces_sampler
+from config.helpers.sentry import before_send, before_send_transaction, traces_sampler
 
 
 def wsgi_context(path: str) -> dict:
@@ -218,3 +218,29 @@ class TestBeforeSendMcpRequestBody(SimpleTestCase):
 
                 # Assert
                 self.assertEqual({"arguments": "secret"}, result["request"]["data"])
+
+
+class TestBeforeSendTransactionMcpRequestBody(SimpleTestCase):
+    """Performance (transaction) events carry the request body too; before_send never sees them."""
+
+    def test_before_send_transaction_where_event_is_mcp_should_drop_request_body(self):
+        # Arrange
+        events = [
+            request_event("https://api.cms.itqan.dev/mcp/"),
+            request_event("https://api.cms.itqan.dev/portal/issue-reports/1/", tags={MCP_SENTRY_TAG: "true"}),
+        ]
+
+        for event in events:
+            with self.subTest(url=event["request"]["url"]):
+                # Act
+                result = before_send_transaction(event, {})
+
+                # Assert
+                self.assertNotIn("data", result["request"])
+
+    def test_before_send_transaction_where_event_is_not_mcp_should_keep_request_body(self):
+        # Act
+        result = before_send_transaction(request_event("https://api.cms.itqan.dev/portal/issue-reports/1/"), {})
+
+        # Assert
+        self.assertEqual({"arguments": "secret"}, result["request"]["data"])
