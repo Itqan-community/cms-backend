@@ -14,7 +14,7 @@ from oauth2_provider.models import AccessToken, Application
 from oauth2_provider.settings import oauth2_settings
 
 from apps.core.tests.base import BaseTestCase
-from apps.mcp.cimd import IssuedGrantsMetadataFetcher
+from apps.mcp.cimd import ClientIdAllowlistCIMDPermission, IssuedGrantsMetadataFetcher
 from apps.mcp.constants import MCP_ACCESS_TOKEN_SECONDS, MCP_SCOPE_READ, MCP_SCOPE_WRITE
 from apps.mcp.models import McpConnection, McpTokenLink
 from apps.mcp.oauth import is_mcp_resource, oauth_issuer_settings
@@ -457,6 +457,11 @@ class McpOAuthSettingsTests(BaseTestCase):
         self.assertFalse(dcr_enabled)
         self.assertTrue(oauth2_settings.CIMD_ENABLED)
         self.assertEqual(["claude.ai"], allowed_hosts)
+        self.assertEqual(
+            [_CLAUDE_AI_CIMD_URL, "https://claude.ai/oauth/claude-code-client-metadata"],
+            settings.CIMD_ALLOWED_CLIENT_IDS,
+        )
+        self.assertIn(ClientIdAllowlistCIMDPermission, oauth2_settings.CIMD_REGISTRATION_PERMISSION_CLASSES)
         self.assertIn(MCP_SCOPE_READ, oauth2_settings.SCOPES)
         self.assertIn(MCP_SCOPE_WRITE, oauth2_settings.SCOPES)
         configured = settings.MCP_RESOURCE_URI if settings.MCP_RESOURCE_URI_CONFIGURED else None
@@ -558,6 +563,36 @@ class McpOAuthSettingsTests(BaseTestCase):
         self.assertEqual("invalid_request", response.context["error"].error)
         self.assertIn("client_id", response.context["error"].description)
         self.assertFalse(Application.objects.filter(client_id=client_id).exists())
+
+
+class ClientIdAllowlistCIMDPermissionTests(BaseTestCase):
+    @override_settings(CIMD_ALLOWED_CLIENT_IDS=[_CLAUDE_AI_CIMD_URL])
+    def test_has_permission_where_client_id_listed_exactly_should_allow(self):
+        # Arrange
+        permission = ClientIdAllowlistCIMDPermission()
+
+        # Act
+        allowed = permission.has_permission(None, _CLAUDE_AI_CIMD_URL)
+
+        # Assert
+        self.assertTrue(allowed)
+
+    @override_settings(CIMD_ALLOWED_CLIENT_IDS=[_CLAUDE_AI_CIMD_URL])
+    def test_has_permission_where_client_id_not_listed_should_refuse(self):
+        # Arrange: same host, other paths, or the listed URL with a suffix.
+        permission = ClientIdAllowlistCIMDPermission()
+        client_ids = [
+            "https://claude.ai/oauth/other-client-metadata",
+            f"{_CLAUDE_AI_CIMD_URL}/",
+            f"{_CLAUDE_AI_CIMD_URL}?x=1",
+            "https://claude.ai/public/artifacts/client.json",
+        ]
+
+        # Act
+        results = [permission.has_permission(None, client_id) for client_id in client_ids]
+
+        # Assert
+        self.assertEqual([False] * len(client_ids), results)
 
 
 class IssuedGrantsMetadataFetcherTests(BaseTestCase):
