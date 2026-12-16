@@ -6,19 +6,31 @@ from apps.content.models import (
     RecitationSurahTrack,
     RecitationWordTiming,
 )
+from apps.content.tests.quran_data import QuranDataMixin
 from apps.content.tests.services.test_recitation_version_service import RecitationVersionTestMixin
 from apps.core.tests.base import BaseTestCase
+from apps.quran.models import Ayah
+
+FATIHA_1 = "بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ"
+FATIHA_2 = "ٱلۡحَمۡدُ لِلَّهِ رَبِّ ٱلۡعَٰلَمِينَ"
 
 
-class PublicRecitationTrackTimingsTest(RecitationVersionTestMixin, BaseTestCase):
-    """`GET /recitations/{id}/` with `surah=`, `include_words` and `include_sentences` (A14)."""
+class PublicRecitationTrackTimingsTest(QuranDataMixin, RecitationVersionTestMixin, BaseTestCase):
+    """`GET /recitations/{id}/` with `surah=`, `include_words` and `include_sentences` (A14).
+    Word and sentence text is served in our Quran text, whatever the timing file's spelling."""
 
     def setUp(self):
         super().setUp()
         cache.clear()
+        self.bake_quran()
+        Ayah.objects.filter(surah_id=1, number_in_surah=1).update(text=FATIHA_1)
+        Ayah.objects.filter(surah_id=1, number_in_surah=2).update(text=FATIHA_2)
         self.make_recitation()
         for surah in (1, 67):
             self.make_track(surah)
+        # The timing file's spelling (other diacritics) of 1:1's first word and first sentence
+        RecitationWordTiming.objects.update(text="بِسْمِ", position=None)
+        RecitationSentenceTiming.objects.update(text="بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ")
         self.create_and_publish()
         self.published = RecitationSurahTrack.objects.get(asset=self.asset, surah_number=1, is_published=True)
 
@@ -38,16 +50,22 @@ class PublicRecitationTrackTimingsTest(RecitationVersionTestMixin, BaseTestCase)
         self.assertEqual(len(track["ayahs_timings"]), 2)
 
     def test_list_recitation_tracks_where_include_words_should_return_words_in_play_order_with_repetitions(self):
-        # Arrange: a word of 1:2 ("1:2" sorts after "1:10" as text) and a restart of 1:1's first word
+        # Arrange: two words of 1:2 timed as one segment, and a restart of 1:1's first word
         RecitationWordTiming.objects.create(
-            track=self.published, ayah_key="1:2", order=1, position=1, text="b", start_ms=1000, end_ms=1400
+            track=self.published,
+            ayah_key="1:2",
+            order=1,
+            position=None,
+            text="رَبِّ ٱلْعَـٰلَمِينَ",
+            start_ms=1000,
+            end_ms=1400,
         )
         RecitationWordTiming.objects.create(
             track=self.published,
             ayah_key="1:1",
             order=2,
-            position=1,
-            text="w",
+            position=None,
+            text="بِسْمِ",
             start_ms=600,
             end_ms=900,
             repetition_type="waqf_ibtida",
@@ -66,19 +84,29 @@ class PublicRecitationTrackTimingsTest(RecitationVersionTestMixin, BaseTestCase)
                 "ayah_key": "1:1",
                 "order": 1,
                 "position": 1,
-                "text": "w",
+                "end_position": 1,
+                "text": "بِسۡمِ",
                 "start_ms": 0,
                 "end_ms": 500,
                 "repetition_type": None,
             },
         )
-        self.assertEqual(words[1]["repetition_type"], "waqf_ibtida")
+        self.assertEqual((words[1]["position"], words[1]["repetition_type"]), (1, "waqf_ibtida"))
+        self.assertEqual(
+            (words[2]["position"], words[2]["end_position"], words[2]["text"]), (3, 4, "رَبِّ ٱلۡعَٰلَمِينَ")
+        )
         self.assertNotIn("sentences_timings", response.json()["results"][0])
 
-    def test_list_recitation_tracks_where_include_sentences_should_return_sentences_with_ayah_keys(self):
+    def test_list_recitation_tracks_where_include_sentences_should_place_them_on_our_text_across_ayahs(self):
         # Arrange
         RecitationSentenceTiming.objects.create(
-            track=self.published, index=2, start_ayah=1, end_ayah=2, text="t", start_ms=1000, end_ms=2000
+            track=self.published,
+            index=2,
+            start_ayah=1,
+            end_ayah=2,
+            text="ٱلرَّحِيمِ ٱلْحَمْدُ لِلَّهِ",
+            start_ms=1000,
+            end_ms=2000,
         )
 
         # Act
@@ -92,13 +120,26 @@ class PublicRecitationTrackTimingsTest(RecitationVersionTestMixin, BaseTestCase)
             {
                 "index": 2,
                 "start_ayah_key": "1:1",
+                "start_position": 4,
                 "end_ayah_key": "1:2",
-                "text": "t",
+                "end_position": 2,
+                "text": "ٱلرَّحِيمِ ٱلۡحَمۡدُ لِلَّهِ",
                 "start_ms": 1000,
                 "end_ms": 2000,
                 "repetition_type": None,
             },
         )
+
+    def test_list_recitation_tracks_where_word_matches_nothing_should_have_no_place_and_empty_text(self):
+        # Arrange: a word that is not in the ayah, and no place given by the file
+        RecitationWordTiming.objects.filter(track=self.published).update(text="كَلِمَةٌ")
+
+        # Act
+        response = self._get("surah=1&include_words=true")
+
+        # Assert
+        word = response.json()["results"][0]["words_timings"][0]
+        self.assertEqual((word["position"], word["end_position"], word["text"]), (None, None, ""))
 
     def test_list_recitation_tracks_where_include_words_and_surah_has_none_should_return_empty_list(self):
         # Arrange
@@ -138,17 +179,17 @@ class PublicRecitationTrackTimingsTest(RecitationVersionTestMixin, BaseTestCase)
 
     def test_list_recitation_tracks_where_only_draft_changed_should_serve_the_published_words(self):
         # Arrange
-        RecitationWordTiming.objects.filter(track__is_published=False).update(text="draft")
+        RecitationWordTiming.objects.filter(track__is_published=False).update(start_ms=7000, end_ms=7500)
 
         # Act
         response = self._get("surah=1&include_words=true")
 
         # Assert
-        self.assertEqual(response.json()["results"][0]["words_timings"][0]["text"], "w")
+        self.assertEqual(response.json()["results"][0]["words_timings"][0]["start_ms"], 0)
 
     def test_list_recitation_tracks_where_version_and_includes_should_serve_frozen_words_and_sentences(self):
         # Arrange: the live rows change after version 1.0 was frozen
-        RecitationWordTiming.objects.filter(track=self.published).update(text="later")
+        RecitationWordTiming.objects.filter(track=self.published).update(start_ms=7000, end_ms=7500)
         RecitationSentenceTiming.objects.filter(track=self.published).delete()
 
         # Act
@@ -159,8 +200,9 @@ class PublicRecitationTrackTimingsTest(RecitationVersionTestMixin, BaseTestCase)
         body = response.json()
         self.assertEqual(body["count"], 1)
         track = body["results"][0]
-        self.assertEqual(track["words_timings"][0]["text"], "w")
-        self.assertEqual(track["sentences_timings"][0]["text"], "s")
+        self.assertEqual(track["words_timings"][0]["start_ms"], 0)
+        self.assertEqual(track["words_timings"][0]["text"], "بِسۡمِ")
+        self.assertEqual(track["sentences_timings"][0]["text"], FATIHA_1)
         self.assertEqual(track["timing_levels"], ["ayah", "sentence", "word"])
 
     def test_list_recitation_tracks_where_includes_change_should_not_share_a_cached_response(self):
@@ -190,8 +232,8 @@ class PublicRecitationTrackTimingsTest(RecitationVersionTestMixin, BaseTestCase)
             self._get()
         cache.clear()
 
-        # Act / Assert: one more query, for this page's words only; nothing once cached
-        with self.assertNumQueries(4):
+        # Act / Assert: this page's words and their surahs' ayah text; nothing once cached
+        with self.assertNumQueries(5):
             self._get("include_words=true")
         with self.assertNumQueries(0):
             self._get("include_words=true")

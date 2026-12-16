@@ -1432,7 +1432,21 @@ and/or repeated, 1-114, else 400 `validation_error`) filters the tracks before p
 Word and sentence rows are read only for the page's tracks, one query per level
 (`services/recitation_timing_levels.py`); `?version=` reads them from the version's
 `RecitationTimingSnapshot`, whose rows share the live layout. The response cache key includes the
-surah filter and the includes. Aligner `confidence` stays portal-only.
+surah filter and the includes. Aligner `confidence` stays portal-only (decided 2026-12-17).
+Word and sentence `text` is always our `Ayah.text` (one source of truth, decided 2026-12-17), never
+the timing file's spelling: `services/quran_text_matching.py` places each entry on the ayah's
+written words (tokens with a letter, so a lone ۞ is skipped) by comparing letters without
+diacritics, in recited order. Rules, in order: the words the recitation has reached (exact or
+loose spelling), the rest of a word split at the last match, the same spelling elsewhere
+(repetitions go back), the start of the next word (a pause inside one word, e.g. لَّوۡمَا), a looser
+spelling elsewhere. Unplaced entries get null positions and empty text (a v1 file's own word
+number is the fallback). Words get `position`/`end_position`, sentences
+`start_position`/`end_position` within `start_ayah_key`/`end_ayah_key`. It runs at read time (one
+extra query for the page's ayah text), so already uploaded timings and frozen versions benefit
+without a backfill. Checked 2026-12-17 on 114 surah files plus the Munajjam v2 Al-Anfal sample:
+78,800 of 78,800 words and 10,779 of 10,779 sentences placed, first recitations covering every
+ayah in order except Ar-Rum 30:7, whose file starts the ayah a word late; Al-Baqarah takes
+about 50 ms (the response is then cached).
 
 **Ayah-timing coverage (portal).** The portal recitation list, quality list and track list
 return `ayahs_count`, `timed_ayahs_count` and `timing_status` (`none` / `partial` / `full`)

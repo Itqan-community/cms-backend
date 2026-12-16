@@ -200,16 +200,18 @@ curl "{{API_BASE}}/recitations/7/?surah=67&include_words=true&include_sentences=
         {
           "index": 1,
           "start_ayah_key": "67:1",
+          "start_position": 1,
           "end_ayah_key": "67:1",
-          "text": "تَبَٰرَكَ ٱلَّذِى بِيَدِهِ ٱلْمُلْكُ",
+          "end_position": 4,
+          "text": "تَبَٰرَكَ ٱلَّذِي بِيَدِهِ ٱلۡمُلۡكُ",
           "start_ms": 5120,
           "end_ms": 8010,
           "repetition_type": null
         }
       ],
       "words_timings": [
-        { "ayah_key": "67:1", "order": 1, "position": 1, "text": "تَبَٰرَكَ", "start_ms": 5120, "end_ms": 5790, "repetition_type": null },
-        { "ayah_key": "67:1", "order": 2, "position": 2, "text": "ٱلَّذِى",  "start_ms": 5790, "end_ms": 6210, "repetition_type": null }
+        { "ayah_key": "67:1", "order": 1, "position": 1, "end_position": 1, "text": "تَبَٰرَكَ", "start_ms": 5120, "end_ms": 5790, "repetition_type": null },
+        { "ayah_key": "67:1", "order": 2, "position": 2, "end_position": 2, "text": "ٱلَّذِي",  "start_ms": 5790, "end_ms": 6210, "repetition_type": null }
       ]
     }
   ]
@@ -218,14 +220,19 @@ curl "{{API_BASE}}/recitations/7/?surah=67&include_words=true&include_sentences=
 
 (Shortened: a real track has every ayah, sentence and word, plus the audio fields shown earlier. The times are illustrative.)
 
+### One Quran text
+
+The `text` of every word and sentence is **Fanar's Quran text**: the same text, with the same spelling and marks, as the [ayah text](/docs/guides/ayah-text) everywhere else in Fanar, never the timing file's own spelling. Each timed word and sentence is placed on that text (`position` / `end_position`, `start_position` / `end_position`), so you can show it as it is, or match it to your own copy of the Uthmani text by `ayah_key` and word position. If you spot an error in the text, there is one place to fix it: [report it](/docs/guides/issue-reports).
+
 ### Word Timing Fields
 
 | Field | Type | Description |
 |---|---|---|
 | `ayah_key` | string | The ayah the word belongs to, `"surah:ayah"` |
 | `order` | integer | 1-based place of this entry in what was **recited** of the ayah, repetitions included. Unique within an ayah |
-| `position` | integer or null | 1-based place of the word in the ayah's **written text**. The same for a word and its repetitions, so it is what you highlight on screen. `null` when the timing file didn't give it: some aligners time spoken segments that can cover several written words |
-| `text` | string | The word as the timing file spells it. May be empty |
+| `position` | integer or null | 1-based place of the (first) word in the ayah's **written text**. The same for a word and its repetitions, so it is what you highlight on screen. `null` in the rare case the entry could not be placed on the text |
+| `end_position` | integer or null | 1-based place of the last written word this entry covers. Usually equal to `position`; larger when the reciter joins words into one timed segment, so highlight `position` through `end_position` |
+| `text` | string | The written word(s) from `position` to `end_position`, in Fanar's Quran text. Empty when the entry could not be placed |
 | `start_ms` | integer | Where the word starts, in ms from the start of `audio_url` |
 | `end_ms` | integer | Where the word ends |
 | `repetition_type` | string or null | Why the word is recited again, e.g. `waqf_ibtida`. `null` for its first recitation |
@@ -236,8 +243,10 @@ curl "{{API_BASE}}/recitations/7/?surah=67&include_words=true&include_sentences=
 |---|---|---|
 | `index` | integer | 1-based order of the sentence in the surah |
 | `start_ayah_key` | string | The ayah the sentence starts in |
+| `start_position` | integer or null | 1-based place of its first word in that ayah's written text |
 | `end_ayah_key` | string | The ayah it ends in; the same as `start_ayah_key` unless it runs across ayahs |
-| `text` | string | The sentence as the timing file spells it. May be empty |
+| `end_position` | integer or null | 1-based place of its last word in that ayah's written text |
+| `text` | string | The sentence's written words, in Fanar's Quran text. Empty (and both positions `null`) when it could not be placed |
 | `start_ms` | integer | Where the sentence starts, in ms from the start of `audio_url` |
 | `end_ms` | integer | Where it ends |
 | `repetition_type` | string or null | Why the sentence is recited again, e.g. `waqf_ibtida`. `null` for its first recitation |
@@ -248,9 +257,9 @@ A reciter sometimes stops, then goes back and recites a few words again before c
 
 ```json
 [
-  { "ayah_key": "2:255", "order": 7, "position": 7, "text": "…", "start_ms": 41200, "end_ms": 41800, "repetition_type": null },
-  { "ayah_key": "2:255", "order": 8, "position": 8, "text": "…", "start_ms": 41800, "end_ms": 42500, "repetition_type": null },
-  { "ayah_key": "2:255", "order": 9, "position": 7, "text": "…", "start_ms": 43100, "end_ms": 43700, "repetition_type": "waqf_ibtida" }
+  { "ayah_key": "2:255", "order": 7, "position": 7, "end_position": 7, "text": "…", "start_ms": 41200, "end_ms": 41800, "repetition_type": null },
+  { "ayah_key": "2:255", "order": 8, "position": 8, "end_position": 8, "text": "…", "start_ms": 41800, "end_ms": 42500, "repetition_type": null },
+  { "ayah_key": "2:255", "order": 9, "position": 7, "end_position": 7, "text": "…", "start_ms": 43100, "end_ms": 43700, "repetition_type": "waqf_ibtida" }
 ]
 ```
 
@@ -261,7 +270,8 @@ A reciter sometimes stops, then goes back and recites a few words again before c
 ### Things to know
 
 - **Gaps are normal.** Between entries there can be silence, the *isti'adha*, the *basmala* or a breath. At such a moment no entry is active.
-- **The text in timings is the timing file's spelling.** It can differ in small marks from the Quran text you display. Show your own Quran text and use `ayah_key` and `position` to match words to it.
+- **One entry can cover several words.** Some reciters join words without a pause, and the timing then covers them together: `position` 3, `end_position` 4. Highlight the whole range.
+- **Rarely, an entry has no place.** When a timed word or sentence can't be matched to the text, its positions are `null` and its `text` is empty. Keep it for timing (it is still being recited) and just don't highlight anything for it.
 - **Missing levels are empty, not errors.** If you ask for words on a surah without word timings, `words_timings` is `[]`. Check `timing_levels` first if you want to hide a feature.
 
 ## Following the Audio
@@ -297,7 +307,7 @@ async function playWithWords(recitationId, surahNumber, container) {
   const audio = new Audio(track.audio_url);
 
   // Render each written word once (first recitations), keyed by ayah + position.
-  for (const w of words.filter(w => w.repetition_type === null)) {
+  for (const w of words.filter(w => w.repetition_type === null && w.position !== null)) {
     const span = document.createElement("span");
     span.textContent = w.text + " ";
     span.dataset.word = `${w.ayah_key}#${w.position}`;
@@ -510,8 +520,9 @@ interface AyahTiming { ayah_key: string; start_ms: number; end_ms: number; durat
 interface WordTiming {
   ayah_key: string;               // "67:1"
   order: number;                  // place in what was recited of the ayah (repetitions included)
-  position: number | null;        // place in the ayah's written text; same for repetitions
-  text: string;                   // may be ""
+  position: number | null;        // first written word covered (1-based); same for repetitions; null if unplaced
+  end_position: number | null;    // last written word covered; usually === position
+  text: string;                   // Fanar's Quran text of position..end_position; "" if unplaced
   start_ms: number;
   end_ms: number;
   repetition_type: string | null; // e.g. "waqf_ibtida"; null for the first recitation
@@ -520,8 +531,10 @@ interface WordTiming {
 interface SentenceTiming {
   index: number;                  // order in the surah
   start_ayah_key: string;
+  start_position: number | null;  // first word, in start_ayah_key's written text; null if unplaced
   end_ayah_key: string;
-  text: string;                   // may be ""
+  end_position: number | null;    // last word, in end_ayah_key's written text
+  text: string;                   // Fanar's Quran text of the sentence; "" if unplaced
   start_ms: number;
   end_ms: number;
   repetition_type: string | null;

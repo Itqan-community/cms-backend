@@ -24,6 +24,7 @@ from apps.content.tests.publishing import publish
 from apps.content.tests.quran_data import QuranDataMixin
 from apps.content.tests.served_tracks import baker_served_track
 from apps.core.tests.base import BaseTestCase
+from apps.quran.models import Ayah
 
 CDN = "https://storage.example.com"
 
@@ -135,11 +136,17 @@ class RecitationPreviewTests(BaseTestCase):
         self.assertEqual(response.status_code, 404, response.content)
 
 
+FATIHA_1 = "بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ"
+FATIHA_2 = "ٱلۡحَمۡدُ لِلَّهِ رَبِّ ٱلۡعَٰلَمِينَ"
+
+
 @override_settings(CLOUDFLARE_R2_PUBLIC_BASE_URL=CDN)
 class RecitationPreviewTimingsTests(QuranDataMixin, BaseTestCase):
     def setUp(self):
         super().setUp()
         self.bake_quran()
+        Ayah.objects.filter(surah_id=1, number_in_surah=1).update(text=FATIHA_1)
+        Ayah.objects.filter(surah_id=1, number_in_surah=2).update(text=FATIHA_2)
         self.asset = baker.make(
             Asset,
             category=CategoryChoice.RECITATION,
@@ -164,10 +171,10 @@ class RecitationPreviewTimingsTests(QuranDataMixin, BaseTestCase):
         RecitationAyahTiming.objects.create(track=track, ayah_key="1:2", start_ms=1000, end_ms=2000)
         RecitationAyahTiming.objects.create(track=track, ayah_key="1:1", start_ms=0, end_ms=1000)
         RecitationWordTiming.objects.create(
-            track=track, ayah_key="1:1", order=1, position=1, text="w1", start_ms=0, end_ms=400
+            track=track, ayah_key="1:1", order=1, position=None, text="بِسْمِ ٱللَّهِ", start_ms=0, end_ms=400
         )
         RecitationSentenceTiming.objects.create(
-            track=track, index=1, start_ayah=1, end_ayah=2, text="s", start_ms=0, end_ms=2000
+            track=track, index=1, start_ayah=1, end_ayah=2, text="ٱلرَّحِيمِ ٱلْحَمْدُ", start_ms=0, end_ms=2000
         )
 
     def _url(self, surah: int, level: str = "ayah") -> str:
@@ -196,11 +203,11 @@ class RecitationPreviewTimingsTests(QuranDataMixin, BaseTestCase):
         self.assertEqual(response.status_code, 200, response.content)
         body = response.json()
         self.assertEqual([e["ayah_key"] for e in body["entries"]], ["1:1", "1:2"])
-        self.assertEqual(body["ayahs"], [{"ayah_key": "1:1", "text": "ayah 1"}, {"ayah_key": "1:2", "text": "ayah 2"}])
+        self.assertEqual(body["ayahs"], [{"ayah_key": "1:1", "text": FATIHA_1}, {"ayah_key": "1:2", "text": FATIHA_2}])
         self.assertEqual(body["levels"], ["ayah", "sentence", "word"])
 
-    def test_recitation_preview_timings_where_word_level_should_return_words(self):
-        # Arrange
+    def test_recitation_preview_timings_where_word_level_should_return_words_in_our_text(self):
+        # Arrange: the file times two words as one segment, in its own spelling
         url = self._url(1, "word")
 
         # Act
@@ -208,7 +215,29 @@ class RecitationPreviewTimingsTests(QuranDataMixin, BaseTestCase):
 
         # Assert
         self.assertEqual(response.status_code, 200, response.content)
-        self.assertEqual(response.json()["entries"][0]["text"], "w1")
+        word = response.json()["entries"][0]
+        self.assertEqual((word["position"], word["end_position"], word["text"]), (1, 2, "بِسۡمِ ٱللَّهِ"))
+
+    def test_recitation_preview_timings_where_sentence_level_should_place_it_across_ayahs_in_our_text(self):
+        # Arrange
+        url = self._url(1, "sentence")
+
+        # Act
+        response = self.client.get(url)
+
+        # Assert
+        self.assertEqual(response.status_code, 200, response.content)
+        sentence = response.json()["entries"][0]
+        self.assertEqual(
+            (
+                sentence["start_ayah_key"],
+                sentence["start_position"],
+                sentence["end_ayah_key"],
+                sentence["end_position"],
+            ),
+            ("1:1", 4, "1:2", 1),
+        )
+        self.assertEqual(sentence["text"], "ٱلرَّحِيمِ ٱلۡحَمۡدُ")
 
     def test_recitation_preview_timings_where_surah_outside_preview_should_return_recitation_preview_unavailable(
         self,
