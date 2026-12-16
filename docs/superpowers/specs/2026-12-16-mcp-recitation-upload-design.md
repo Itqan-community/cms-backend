@@ -1,0 +1,68 @@
+# MCP: upload a recitation and its timings from Claude (C17)
+
+Date: 2026-12-16. Roadmap item: C17 in `cms/TODO.md`. Builds on the admin MCP server (C8, `2026-12-09-admin-mcp-design.md`).
+
+## 1. Goal
+
+From Claude, a publisher admin can create a recitation, upload its surah audio (new or replacing a draft track) and upload its ayah and word timings. Everything lands in the recitation's **draft** (B40). Apps see nothing until someone publishes a version in the portal, so these tools never publish.
+
+## 2. Rules (same as the existing write tools)
+
+- Scope `mcp:write` to see and call them, and the user's own portal permission on the connection's publisher. Each tool calls the portal endpoint in-process through `call_portal`, so `@permission_required`, `PublisherMiddleware` and the endpoint's own validation run unchanged. Missing permission comes back as the portal's 403.
+- The publisher is always the connection's. No tool takes a publisher. `create_recitation` sends the connection's publisher as `publisher_id`. The upload endpoints scope the recitation with `request.publisher_q()` (the connection's `X-Tenant`), so another publisher's recitation id gets the portal's 404.
+- One object per call (one recitation, one surah file, one timing upload of a few surahs). Every call leaves an `McpToolCall` audit row. Writes count toward the 20 writes/min limit.
+- No business rule is re-implemented. Names, slug, reciter/qiraah/riwayah checks: `RecitationService.create_recitation`. File name, surah number, duplicates, quality, storage key: `AssetRecitationAudioTracksDirectUploadService`. Timing format and checks: `bulk_upload_recitation_ayah_timestamps`.
+
+## 3. Tools
+
+### Read (`mcp:read`), to find the ids `create_recitation` needs
+
+| Tool | Portal endpoint | Permission |
+|---|---|---|
+| `list_reciters` (search, page) | `GET /portal/reciters/` | `portal_read_reciter` |
+| `list_riwayahs` (search, qiraah_id, page) | `GET /portal/filters/riwayahs/` | signed in |
+
+### Write (`mcp:write`)
+
+| Tool | Arguments | Portal endpoint(s) | Permission |
+|---|---|---|---|
+| `create_recitation` | names and descriptions (ar/en), `reciter_id`, `qiraah_id`, `riwayah_id`, `madd_level`, `meem_behaviour`, `year`, `license`, `is_open_access`, `slug` | `POST /portal/recitations/` | `portal_create_recitation` |
+| `start_recitation_track_upload` | `recitation_id`, `filename` (`002.mp3`), `size_bytes`, `quality_id`?, `replace`? | `POST /portal/recitation-tracks/uploads/start/`; with `replace` and a draft track for that surah: `DELETE /portal/recitation-tracks/` first | update or create recitation; `replace` also needs delete recitation |
+| `finish_recitation_track_upload` | `recitation_id`, `filename`, `key`, `upload_id`, `size_bytes`, `parts` [{`part_number`, `etag`}], `duration_ms`?, `generate_lower_qualities`? | `POST /portal/recitation-tracks/uploads/finish/` (completes the R2 upload, creates the track, rebuilds the JSON) | update or create recitation |
+| `abort_recitation_track_upload` | `key`, `upload_id` | `POST /portal/recitation-tracks/uploads/abort/` | update or create recitation |
+| `upload_recitation_timings` | `recitation_id`, `quality_id`?, `surahs` (timing objects) | `POST /portal/timing/upload/` (multipart, one file per object) | `portal_upload_timing` |
+
+## 4. Audio: how the bytes travel
+
+Audio can't go in tool arguments (the MCP body limit is 1 MiB, and the model would have to hold the file). The tools wrap the portal's direct-to-R2 multipart flow that the web app already uses:
+
+1. `start_recitation_track_upload` calls the portal's start endpoint (all its checks: file name, surah, quality, duplicate). It then presigns a `PUT` URL for every part with the same service (`sign_part`). The answer has the `key`, `upload_id`, the part size and, per part, its number, URL and byte range, plus a short how-to.
+2. The client PUTs each byte range to its URL (for example `curl --upload-file`) and keeps each response's `ETag` header.
+3. `finish_recitation_track_upload` sends the ETags to the portal's finish endpoint. That completes the upload, creates the draft track (waveform and lower-bitrate copies are queued as in the portal) and rebuilds the recitations JSON.
+4. `abort_recitation_track_upload` drops an unfinished upload. Uploads left behind are also cleaned up by the existing stuck-upload task.
+
+Parts are signed in the tool rather than with one in-process call to `sign-part/` per part. Signing is local (no network, no query). The key was issued a moment earlier by the portal's start call, which already checked the user, the publisher and the recitation. A file of N parts would otherwise cost N extra portal calls (about 5 queries each).
+
+Part size: 8 MiB (the web app's chunk), raised so that a file has at most 20 parts (all parts but the last the same size, as R2 requires). Files up to 1 GiB. URLs last 1 hour.
+
+`finish` takes the quality from the storage key (not from an argument) and refuses a file name whose surah differs from the key's, so the track row always matches its file.
+
+**Replace.** The portal refuses a second draft track for the same surah and quality (`duplicate_track`, 409). With `replace=true` the tool deletes that surah's draft track first (with its timings and generated copies) through the portal's delete endpoint, then starts the upload. Published versions keep their own files (B40). The tool is annotated `destructiveHint` for that reason, and its description asks the client to confirm with the user.
+
+## 5. Timings
+
+Timings are small JSON, so they travel in the arguments: `surahs` is a list of timing objects in the portal's upload format (one per surah: `surah_number`, `ayahs` with `start`/`end` in seconds and optional `words`, optional `breath_groups`; Munajjam v1/v2). The tool sends each object as one JSON file to the portal's upload endpoint, so it is parsed and checked exactly like a portal upload: riwayah check, `audio_sha256` manifest check, end before start, missing tracks. One bad file rolls back the whole upload, and the tool returns the portal's per-file errors. Word timings come in the ayahs' `words` arrays, as in the portal file. Limits: 114 objects per call, and the whole request must stay under the endpoint's 1 MiB.
+
+## 6. Results
+
+Shaped like the read tools: ids, slugs, names, status and counts. No file URLs except the presigned upload URLs `start` must return. The recitation from `create_recitation` has the same shape as `get_recitation`.
+
+## 7. Performance
+
+Each tool costs its portal endpoint's queries plus 3 (MCP auth: token, connection; the audit insert). `replace` adds one lookup of the draft track plus the delete endpoint's own queries. Signing parts costs no query. Pinned with query-count tests.
+
+## 8. Decisions to confirm
+
+- The `tools/list` budget goes from 15 KB to 20 KB (20 tools).
+- Audio needs a client that can reach the storage host (`*.r2.cloudflarestorage.com`): Claude Code can; claude.ai only if its code sandbox allows that host.
+- One file per `start`/`finish` call: a full 114-surah recitation is 228 write calls, about 12 minutes at the 20 writes/min limit.
