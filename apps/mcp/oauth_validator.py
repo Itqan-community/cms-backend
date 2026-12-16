@@ -94,7 +94,9 @@ class McpOAuth2Validator(OAuth2Validator):
                 .first()
             )
         if request.grant_type == "refresh_token":
-            return getattr(request, _REFRESH_CONNECTION_ID, None)
+            # Only what _save_bearer_token set on the request itself: getattr() would also find a body or query
+            # parameter of that name (a developer refresh that narrows to the MCP resource never sets it).
+            return vars(request).get(_REFRESH_CONNECTION_ID)
         return None
 
 

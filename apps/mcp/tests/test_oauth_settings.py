@@ -215,6 +215,34 @@ class McpOAuthSettingsTests(BaseTestCase):
         self.assertEqual("invalid_grant", response.json()["error"])
         self.assertFalse(AccessToken.objects.filter(application=self.public_app).exists())  # family revoked
 
+    def test_refresh_where_developer_token_names_a_connection_should_not_link_it(self):
+        # Arrange: an MCP connection, and an unrestricted developer token for the same client.
+        _, mcp_challenge = _pkce_pair()
+        self._mcp_authorization_code(mcp_challenge)
+        connection = McpConnection.objects.get()
+        self.client.force_login(self.user)
+        verifier, challenge = _pkce_pair()
+        developer = self._exchange_code(self._authorization_code(challenge), verifier).json()
+        self.client.logout()
+
+        # Act: the refresh narrows to the MCP resource and names the connection as a body parameter.
+        response = self.client.post(
+            "/o/token/",
+            {
+                "grant_type": "refresh_token",
+                "refresh_token": developer["refresh_token"],
+                "client_id": self.public_app.client_id,
+                "resource": settings.MCP_RESOURCE_URI,
+                "mcp_refresh_connection_id": str(connection.pk),
+            },
+        )
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        token = AccessToken.objects.get(token=response.json()["access_token"])
+        self.assertEqual([settings.MCP_RESOURCE_URI], token.resource)
+        self.assertFalse(McpTokenLink.objects.exists())
+
     def test_non_mcp_authorization_code_token_keeps_24h(self):
         # Arrange
         self.client.force_login(self.user)
