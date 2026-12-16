@@ -43,8 +43,8 @@ curl {{API_BASE}}/recitations/
       "qiraah": { "id": 2, "name": "Asim", "bio": "One of the seven canonical readers." },
       "surahs_count": 114,
       "qualities": [
-        { "name": "Default", "slug": "default", "is_default": true },
-        { "name": "With echo", "slug": "with-echo", "is_default": false }
+        { "name": "Default", "slug": "default", "is_default": true, "generated": false, "generated_from": null, "bitrate_kbps": null },
+        { "name": "With echo", "slug": "with-echo", "is_default": false, "generated": false, "generated_from": null, "bitrate_kbps": null }
       ],
       "timing_level": "ayah"
     }
@@ -82,6 +82,11 @@ curl {{API_BASE}}/recitations/7/
       "revelation_order": 5,
       "revelation_place": "Makkah",
       "ayahs_count": 7,
+      "generated": false,
+      "bitrate_kbps": 128,
+      "sha256": "1e82007d1dc37fa879c217db756c379f348e8414a4749b07eddac14b007394d2",
+      "sample_rate_hz": 44100,
+      "channels": 2,
       "ayahs_timings": [
         { "ayah_key": "1:1", "start_ms": 0,     "end_ms": 4200,  "duration_ms": 4200 },
         { "ayah_key": "1:2", "start_ms": 4200,  "end_ms": 9800,  "duration_ms": 5600 },
@@ -109,6 +114,11 @@ curl {{API_BASE}}/recitations/7/
 | `revelation_order` | integer | Order of revelation (1–114) |
 | `revelation_place` | string | `"Makkah"` or `"Madinah"` |
 | `ayahs_count` | integer | Number of ayat in this surah |
+| `generated` | boolean | `true` when the file is a lower-bitrate copy Fanar made from another quality. See [Lower-bitrate copies](#lower-bitrate-copies) |
+| `bitrate_kbps` | integer or null | Bitrate of the file in kbps; `null` until the file is measured |
+| `sha256` | string or null | SHA-256 of the file (hex), to check a download; `null` until measured |
+| `sample_rate_hz` | integer or null | Sample rate in Hz; `null` until measured |
+| `channels` | integer or null | Number of audio channels; `null` until measured |
 | `ayahs_timings` | array | Per-ayah timing entries (see below) |
 
 ### Ayah Timing Fields
@@ -130,10 +140,19 @@ Some recitations are published in several renderings of the same reading — for
 
 ```json
 "qualities": [
-  { "name": "Default",   "slug": "default",   "is_default": true },
-  { "name": "With echo", "slug": "with-echo", "is_default": false }
+  { "name": "Default",   "slug": "default",   "is_default": true,  "generated": false, "generated_from": null, "bitrate_kbps": null },
+  { "name": "With echo", "slug": "with-echo", "is_default": false, "generated": false, "generated_from": null, "bitrate_kbps": null }
 ]
 ```
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | string | Display name, in the request language |
+| `slug` | string | The value to pass as `?quality=` |
+| `is_default` | boolean | `true` for the quality returned when `?quality=` is omitted |
+| `generated` | boolean | `true` for a lower-bitrate copy Fanar made from another quality |
+| `generated_from` | string or null | Generated qualities: the slug of the quality they were made from |
+| `bitrate_kbps` | integer or null | Generated qualities: the bitrate of their files in kbps; `null` for uploaded qualities |
 
 Pass `?quality=` to `GET /recitations/{id}/` to choose one. The value accepts either the quality's **slug** or its **name**:
 
@@ -178,6 +197,29 @@ Requests that still send `?folder=` are rejected with `400` and `error_name: "fo
 :::note
 Most recitations have only a default quality. Unless you specifically need an alternative rendering, you can ignore the `quality` parameter entirely.
 :::
+
+### Lower-bitrate copies
+
+A publisher can ask Fanar to make smaller copies of a quality's uploaded files, at 64 kbps and 32 kbps. Each copy is a quality of its own with `generated: true`, a slug such as `64-kbps`, the slug of its source in `generated_from` and its bitrate in `bitrate_kbps`:
+
+```json
+"qualities": [
+  { "name": "Default", "slug": "default", "is_default": true,  "generated": false, "generated_from": null,      "bitrate_kbps": null },
+  { "name": "32 kbps", "slug": "32-kbps", "is_default": false, "generated": true,  "generated_from": "default", "bitrate_kbps": 32 },
+  { "name": "64 kbps", "slug": "64-kbps", "is_default": false, "generated": true,  "generated_from": "default", "bitrate_kbps": 64 }
+]
+```
+
+Fetch one like any other quality:
+
+```bash
+curl "{{API_BASE}}/recitations/7/?quality=64-kbps"
+```
+
+- The copies are re-encoded from the same recording, so their `ayahs_timings` are the source's timings and line up with their audio.
+- They follow their source: a new published version of the source publishes new copies with the same version number, and when the source is hidden or unpublished its copies are too.
+- Use them for slow or metered connections and offline downloads, where a much smaller file matters more than audio quality.
+- Recitations without copies have no generated entries in `qualities`; check for one before offering a "smaller download" option.
 
 ## Versions
 
