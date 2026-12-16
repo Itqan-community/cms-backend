@@ -169,6 +169,37 @@ class McpAwareAuthorizationViewTests(_ConsentTestCase):
             self.assertEqual(302, response.status_code, query)
             self.assertEqual(f"{settings.MCP_CONSENT_URL}?{query}", response["Location"])
 
+    def test_authorize_where_client_id_is_url_should_redirect_to_consent(self):
+        # Arrange: a CIMD client asking for developer scopes, with no resource. DOT's own page would show the
+        # client's self-chosen name and could mint a 24 h developer token.
+        queries = [
+            self._query(scope="read write", resource=None),
+            self._query(scope=None, resource=None),
+            self._query(client_id="HTTPS://claude.ai/oauth/mcp-oauth-client-metadata", scope="read", resource=None),
+        ]
+        self.client.force_login(self.user)
+
+        # Act
+        responses = [self.client.get(f"/o/authorize/?{query}") for query in queries]
+
+        # Assert
+        for query, response in zip(queries, responses, strict=True):
+            self.assertEqual(302, response.status_code, query)
+            self.assertEqual(f"{settings.MCP_CONSENT_URL}?{query}", response["Location"])
+        self.fetch.assert_not_called()
+        self.assertFalse(Grant.objects.exists())
+
+    def test_describe_authorization_where_client_id_is_url_and_scope_not_mcp_should_return_invalid_scope(self):
+        # Arrange: the consent step refuses what the redirect sent it.
+        self.authenticate_user(self.user)
+
+        # Act
+        response = self._summary(self._query(scope="read write"))
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("invalid_scope", response.json()["error_name"])
+
     def test_authorize_where_mcp_post_should_redirect_without_granting(self):
         # Arrange: a hand-made approval POST to DOT's page, with skip_authorization on.
         Application.objects.create(

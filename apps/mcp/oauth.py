@@ -63,11 +63,19 @@ def is_mcp_resource(resource: list[str] | str | None) -> bool:
 
 
 def is_mcp_authorization_request(params: "QueryDict") -> bool:
-    """True when an authorize request asks for an MCP scope or for the MCP resource (spec S2).
+    """True when an authorize request asks for an MCP scope or for the MCP resource, or comes from a client
+    that registers through its metadata document (spec S2, S3).
 
-    Such a request must go through Fanar's consent step, never DOT's approval page. ``resource`` values are
-    split on whitespace because DOT's approval form posts several resources as one space-separated field.
+    Such a request must go through Fanar's consent step, never DOT's approval page. CIMD clients (an
+    ``https://`` ``client_id``) are only for MCP: on DOT's page they could get developer-API tokens under a
+    self-chosen name, so consent refuses their non-``mcp:`` scopes instead. ``resource`` values are split on
+    whitespace because DOT's approval form posts several resources as one space-separated field.
     """
+    # Imported here: config.settings imports this module, and DOT's cimd module imports its models.
+    from oauth2_provider.cimd import is_cimd_client_id
+
+    if any(is_cimd_client_id(client_id) for client_id in params.getlist("client_id")):
+        return True
     scopes = " ".join(params.getlist("scope")).split()
     if any(scope.startswith(MCP_SCOPE_PREFIX) for scope in scopes):
         return True
