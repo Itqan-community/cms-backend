@@ -4,11 +4,15 @@ DOT's built-in approval page has no publisher choice, shows the client's self-ch
 any scope, so it must never grant an MCP scope or an MCP-resource code. Every MCP request, GET or POST,
 signed in or not, is redirected to ``MCP_CONSENT_URL`` with the OAuth parameters unchanged, or answered 404
 while ``MCP_ENABLED`` is off. Everything else (the documented developer flow) runs through DOT exactly as before.
+
+Also DOT's RFC 8414 metadata view, corrected for the auth methods a public client may use.
 """
 
+import json
+
 from django.conf import settings
-from django.http import HttpRequest, HttpResponse, HttpResponseNotFound, HttpResponseRedirect
-from oauth2_provider.views import AuthorizationView
+from django.http import HttpRequest, HttpResponse, HttpResponseNotFound, HttpResponseRedirect, JsonResponse
+from oauth2_provider.views import AuthorizationView, OAuthServerMetadataView
 
 from apps.mcp.oauth import is_mcp_authorization_request
 
@@ -42,3 +46,22 @@ def consent_url(request: HttpRequest) -> str:
         query = request.META.get("QUERY_STRING", "")
     separator = "&" if "?" in settings.MCP_CONSENT_URL else "?"
     return f"{settings.MCP_CONSENT_URL}{separator}{query}"
+
+
+class FanarOAuthServerMetadataView(OAuthServerMetadataView):
+    """DOT's RFC 8414 metadata, with ``"none"`` only where a client may really send no secret.
+
+    ``OAUTH2_TOKEN_ENDPOINT_AUTH_METHODS_SUPPORTED`` lists ``"none"`` for public (CIMD) clients, and DOT reuses
+    that list for the revocation and introspection endpoints. Revocation does accept public clients;
+    introspection always needs client credentials or a token with the ``introspection`` scope.
+    """
+
+    def get(self, request: HttpRequest, *args: object, **kwargs: object) -> HttpResponse:
+        response = super().get(request, *args, **kwargs)
+        data = json.loads(response.content)
+        introspection_methods = data.get("introspection_endpoint_auth_methods_supported")
+        if introspection_methods is not None:
+            data["introspection_endpoint_auth_methods_supported"] = [m for m in introspection_methods if m != "none"]
+        filtered = JsonResponse(data)
+        filtered["Access-Control-Allow-Origin"] = response["Access-Control-Allow-Origin"]
+        return filtered
