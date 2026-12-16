@@ -14,6 +14,7 @@ from apps.content.services.admin import asset_recitation_audio_tracks_direct_upl
 from apps.content.services.admin.asset_recitation_audio_tracks_direct_upload_service import (
     AssetRecitationAudioTracksDirectUploadService,
 )
+from apps.content.tasks import generate_track_qualities_task
 from apps.core.ninja_utils.errors import ItqanError
 from apps.core.tests.base import BaseTestCase
 
@@ -35,7 +36,7 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
     def test_parse_key_where_key_was_built_by_service_should_return_parts(self):
         # Arrange
         service = AssetRecitationAudioTracksDirectUploadService()
-        key = service._build_key(asset_id=12, quality_id=34, surah_number=5)
+        key = service._build_key(asset_id=12, quality_id=34, surah_number=5, token="0123456789ab")
 
         # Act
         parts = service.parse_key(key)
@@ -45,18 +46,23 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
         self.assertEqual(12, parts.asset_id)
         self.assertEqual(34, parts.quality_id)
         self.assertEqual(5, parts.surah_number)
+        self.assertEqual("0123456789ab", parts.token)
 
     def test_parse_key_where_key_is_not_canonical_should_return_none(self):
         # Arrange
         service = AssetRecitationAudioTracksDirectUploadService()
         invalid_keys = [
-            "media/uploads/assets/12/recitations/34/005.mp3",
-            "uploads/assets/012/recitations/34/005.mp3",
-            "uploads/assets/12/recitations/034/005.mp3",
-            "uploads/assets/12/recitations/34/5.mp3",
-            "uploads/assets/12/recitations/005.mp3",
-            "uploads/assets/12/recitations/34/005.wav",
-            "uploads/assets/12/recitations/34/005.mp3/extra",
+            "media/uploads/assets/12/recitations/34/005-0123456789ab.mp3",
+            "uploads/assets/012/recitations/34/005-0123456789ab.mp3",
+            "uploads/assets/12/recitations/034/005-0123456789ab.mp3",
+            "uploads/assets/12/recitations/34/5-0123456789ab.mp3",
+            "uploads/assets/12/recitations/005-0123456789ab.mp3",
+            "uploads/assets/12/recitations/34/005-0123456789ab.wav",
+            "uploads/assets/12/recitations/34/005-0123456789ab.mp3/extra",
+            # the old fixed key: nothing uploads to it any more
+            "uploads/assets/12/recitations/34/005.mp3",
+            "uploads/assets/12/recitations/34/005-0123456789AB.mp3",
+            "uploads/assets/12/recitations/34/005-0123.mp3",
         ]
 
         # Act & Assert
@@ -67,11 +73,11 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
     def test_parse_key_where_key_is_canonical_should_round_trip_through_build_key(self):
         # Arrange
         service = AssetRecitationAudioTracksDirectUploadService()
-        key = service._build_key(asset_id=987, quality_id=654, surah_number=114)
+        key = service._build_key(asset_id=987, quality_id=654, surah_number=114, token="ba9876543210")
 
         # Act
         parts = service.parse_key(key)
-        rebuilt_key = service._build_key(parts.asset_id, parts.quality_id, parts.surah_number)
+        rebuilt_key = service._build_key(parts.asset_id, parts.quality_id, parts.surah_number, parts.token)
 
         # Assert
         self.assertEqual(key, rebuilt_key)
@@ -89,7 +95,10 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
             result = service.start_upload(asset_id=asset.id, filename=filename)
 
         # Assert
-        self.assertEqual(f"uploads/assets/{asset.id}/recitations/{quality.id}/001.mp3", result["key"])
+        self.assertRegex(
+            result["key"], rf"^uploads/assets/{asset.id}/recitations/{quality.id}/001-[0-9a-f]{{12}}\.mp3$"
+        )
+        self.assertIsNotNone(service.parse_key(result["key"]))
         self.assertEqual("upload-1", result["uploadId"])
         self.assertEqual("audio/mpeg", result["contentType"])
         self.assertEqual(1, result["surahNumber"])
@@ -112,7 +121,7 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
             result = service.start_upload(asset_id=asset.id, filename=filename)
 
         # Assert
-        self.assertEqual(result["key"], f"uploads/assets/{asset.id}/recitations/{quality.id}/001.mp3")
+        self.assertTrue(result["key"].startswith(f"uploads/assets/{asset.id}/recitations/{quality.id}/001-"))
         self.assertEqual(result["filename"], filename)
 
         # No DB row created
@@ -153,7 +162,7 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
         encoded = metadata["original-filename"]
         self.assertTrue(encoded.isascii())
         self.assertEqual(filename, unquote(encoded))
-        self.assertTrue(s3.create_multipart_upload.call_args.kwargs["Key"].endswith("/001.mp3"))
+        self.assertRegex(s3.create_multipart_upload.call_args.kwargs["Key"], r"/001-[0-9a-f]{12}\.mp3$")
 
     def test_start_upload_where_encoded_filename_is_too_long_should_skip_metadata(self):
         # Arrange
@@ -248,6 +257,86 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
         # Assert
         mock_delay.assert_called_once_with(result["trackId"])
 
+    def test_finish_upload_where_generation_queue_unavailable_should_keep_the_upload_and_mark_failed(self):
+        # Arrange
+        asset, quality = self._make_asset_with_default_quality()
+        key = f"uploads/assets/{asset.id}/recitations/{quality.id}/002.mp3"
+        s3 = Mock()
+        s3.complete_multipart_upload.return_value = {}
+        service = AssetRecitationAudioTracksDirectUploadService()
+
+        # Act
+        with (
+            patch.object(service, "_get_s3_client", return_value=s3),
+            patch.object(
+                asset_recitation_audio_tracks_direct_upload_service.compute_track_waveform_peaks_task, "delay"
+            ),
+            patch.object(generate_track_qualities_task, "delay", side_effect=ConnectionError("broker down")),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            result = service.finish_upload(
+                key=key,
+                upload_id="upload-1",
+                parts=[{"ETag": "etag-1", "PartNumber": 1}],
+                asset_id=asset.id,
+                filename="002.mp3",
+                size_bytes=1024,
+                duration_ms=1000,
+                generation_bitrates_kbps=[64],
+            )
+
+        # Assert
+        track = RecitationSurahTrack.objects.get(pk=result["trackId"])
+        self.assertEqual(RecitationSurahTrack.GenerationStatus.FAILED, track.generation_status)
+        self.assertEqual("queue_unavailable", track.generation_error)
+
+    def _finish_with_generation_choice(self, asset, quality, **choice) -> RecitationSurahTrack:
+        s3 = Mock()
+        s3.complete_multipart_upload.return_value = {}
+        service = AssetRecitationAudioTracksDirectUploadService()
+        with (
+            patch.object(service, "_get_s3_client", return_value=s3),
+            patch.object(
+                asset_recitation_audio_tracks_direct_upload_service.compute_track_waveform_peaks_task, "delay"
+            ),
+            patch.object(generate_track_qualities_task, "delay"),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            result = service.finish_upload(
+                key=f"uploads/assets/{asset.id}/recitations/{quality.id}/002-0123456789ab.mp3",
+                upload_id="upload-1",
+                parts=[{"ETag": "etag-1", "PartNumber": 1}],
+                asset_id=asset.id,
+                filename="002.mp3",
+                size_bytes=1024,
+                duration_ms=1000,
+                **choice,
+            )
+        return RecitationSurahTrack.objects.get(pk=result["trackId"])
+
+    def test_finish_upload_where_caller_has_no_generation_choice_should_use_the_recitation_default(self):
+        # Arrange: the Django admin upload passes no choice.
+        asset, quality = self._make_asset_with_default_quality()
+        Asset.objects.filter(pk=asset.pk).update(generate_lower_qualities=True, generated_bitrates_kbps=[64])
+
+        # Act
+        track = self._finish_with_generation_choice(asset, quality)
+
+        # Assert
+        self.assertEqual(RecitationSurahTrack.GenerationStatus.PENDING, track.generation_status)
+        self.assertEqual([64], track.generation_bitrates_kbps)
+
+    def test_finish_upload_where_caller_opts_out_should_not_generate_despite_the_default(self):
+        # Arrange
+        asset, quality = self._make_asset_with_default_quality()
+        Asset.objects.filter(pk=asset.pk).update(generate_lower_qualities=True, generated_bitrates_kbps=[64])
+
+        # Act
+        track = self._finish_with_generation_choice(asset, quality, generation_bitrates_kbps=[])
+
+        # Assert
+        self.assertEqual(RecitationSurahTrack.GenerationStatus.NONE, track.generation_status)
+
     def test_finish_upload_where_size_and_duration_not_provided_should_compute_via_server_fallback(self):
         # Frontend omits size_bytes and duration_ms — server falls back to head_object for
         # size and mutagen (via get_object) for duration.
@@ -315,33 +404,48 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
             )
         return s3, ctx.exception
 
-    def test_finish_upload_where_track_already_exists_should_keep_its_object_and_raise_duplicate_track(self):
-        # Arrange (the existing track stores the same fixed key the losing upload wrote to)
+    def test_finish_upload_where_draft_track_already_exists_should_delete_the_orphan_object(self):
+        # Arrange (every upload has its own key, so the losing upload's object is named by no row)
         asset, quality = self._make_asset_with_default_quality()
-        key = f"uploads/assets/{asset.id}/recitations/{quality.id}/001.mp3"
-        baker.make(RecitationSurahTrack, asset=asset, quality=quality, surah_number=1, audio_file=key)
+        existing_key = f"uploads/assets/{asset.id}/recitations/{quality.id}/001-aaaaaaaaaaaa.mp3"
+        baker.make(RecitationSurahTrack, asset=asset, quality=quality, surah_number=1, audio_file=existing_key)
+        key = f"uploads/assets/{asset.id}/recitations/{quality.id}/001-bbbbbbbbbbbb.mp3"
 
         # Act
         s3, error = self._finish_duplicate(asset, quality, key)
 
         # Assert
         self.assertEqual(("duplicate_track", 409), (error.error_name, error.status_code))
-        s3.delete_object.assert_not_called()
+        s3.delete_object.assert_called_once_with(Bucket=settings.CLOUDFLARE_R2_BUCKET, Key=f"media/{key}")
         self.assertEqual(1, RecitationSurahTrack.objects.filter(asset_id=asset.id, surah_number=1).count())
 
-    def test_finish_upload_where_existing_track_has_another_key_should_delete_the_orphan_object(self):
-        # Arrange (an older track uses the legacy flat key, so the new object belongs to no track)
+    def test_finish_upload_where_surah_is_only_published_should_create_the_draft_track(self):
+        # Arrange (B40: the published row of a surah never blocks a new draft upload)
         asset, quality = self._make_asset_with_default_quality()
-        legacy_key = f"uploads/assets/{asset.id}/recitations/001.mp3"
-        baker.make(RecitationSurahTrack, asset=asset, quality=quality, surah_number=1, audio_file=legacy_key)
-        key = f"uploads/assets/{asset.id}/recitations/{quality.id}/001.mp3"
+        RecitationSurahTrack.objects.create(
+            asset=asset, quality=quality, surah_number=1, audio_file="old/001.mp3", is_published=True
+        )
+        key = f"uploads/assets/{asset.id}/recitations/{quality.id}/001-cccccccccccc.mp3"
+        s3 = Mock()
+        service = AssetRecitationAudioTracksDirectUploadService()
 
         # Act
-        s3, error = self._finish_duplicate(asset, quality, key)
+        with patch.object(service, "_get_s3_client", return_value=s3):
+            result = service.finish_upload(
+                key=key,
+                upload_id="u",
+                parts=[{"ETag": "e", "PartNumber": 1}],
+                asset_id=asset.id,
+                filename="001.mp3",
+                duration_ms=1000,
+                size_bytes=10,
+            )
 
         # Assert
-        self.assertEqual("duplicate_track", error.error_name)
-        s3.delete_object.assert_called_once_with(Bucket=settings.CLOUDFLARE_R2_BUCKET, Key=f"media/{key}")
+        draft = RecitationSurahTrack.objects.get(pk=result["trackId"])
+        self.assertFalse(draft.is_published)
+        self.assertEqual(key, draft.audio_file.name)
+        self.assertEqual(2, RecitationSurahTrack.objects.filter(quality=quality, surah_number=1).count())
 
     def test_start_upload_where_surah_already_has_a_track_should_raise_duplicate_track_before_writing(self):
         # Arrange

@@ -4,11 +4,18 @@ from typing import TYPE_CHECKING
 
 from django.db.models import Count, OuterRef, Q
 
-from apps.content.models import RecitationQuality
+from apps.content.models import RecitationQuality, RecitationSurahTrack
+from apps.content.repositories.generation_state import generation_in_progress_q, generation_interrupted_q
 from apps.content.timing_coverage import timing_coverage_subqueries
 
 if TYPE_CHECKING:
     from django.db.models import QuerySet
+
+
+# The state a generated quality copies from its source quality: set when it is created and
+# kept in sync when the source changes. One list, so a later publish/version state (B40)
+# only needs adding here.
+GENERATED_QUALITY_STATE_FIELDS: tuple[str, ...] = ("is_visible",)
 
 
 class RecitationQualityRepository:
@@ -17,9 +24,19 @@ class RecitationQualityRepository:
 
     def list_for_asset(self, asset_id: int, annotate_tracks_count: bool = False) -> QuerySet[RecitationQuality]:
         """Return an asset's qualities, default first then alphabetically."""
-        qs = self.model.objects.filter(asset_id=asset_id)
+        qs = self.model.objects.filter(asset_id=asset_id).select_related("published_version")
         if annotate_tracks_count:
-            qs = qs.annotate(tracks_count=Count("tracks"), **timing_coverage_subqueries(Q(quality=OuterRef("pk"))))
+            qs = qs.annotate(
+                tracks_count=Count("tracks", filter=Q(tracks__is_published=False)),
+                # Source tracks whose lower-bitrate copies are still being made, and those that failed.
+                generating_tracks_count=Count("tracks", filter=generation_in_progress_q("tracks__")),
+                failed_generation_tracks_count=Count(
+                    "tracks",
+                    filter=Q(tracks__generation_status=RecitationSurahTrack.GenerationStatus.FAILED)
+                    | generation_interrupted_q("tracks__"),
+                ),
+                **timing_coverage_subqueries(Q(quality=OuterRef("pk"))),
+            )
         return qs.order_by("-is_default", "name")
 
     def get_by_slug(self, asset_id: int, slug: str, publisher_q: Q | None = None) -> RecitationQuality | None:
@@ -57,13 +74,47 @@ class RecitationQualityRepository:
             is_default=is_default,
         )
 
-    def update_quality(self, quality: RecitationQuality, fields: dict[str, str | bool | None]) -> RecitationQuality:
-        """Apply field updates to a quality and save it."""
+    def update_quality(
+        self, quality: RecitationQuality, fields: dict[str, str | bool | None], also_save: tuple[str, ...] = ()
+    ) -> RecitationQuality:
+        """Apply field updates to a quality and save only those fields (plus ``also_save``).
+
+        A full save would also write the other loaded values, such as a visibility a source
+        change has updated since this quality was read.
+        """
         for field, value in fields.items():
             setattr(quality, field, value)
-        quality.save()
+        update_fields = list(dict.fromkeys([*fields, *also_save, "updated_at"]))
+        if "name" in fields:
+            # Assigning ``name`` writes the active language's translation field too.
+            update_fields = list(dict.fromkeys([*update_fields, "name_ar", "name_en"]))
+        quality.save(update_fields=update_fields)
         return quality
 
-    def delete_quality(self, quality: RecitationQuality) -> None:
-        """Delete a quality. Its tracks and their ayah timings cascade with it."""
+    def current_names(self, quality_id: int) -> tuple[str | None, str | None]:
+        """The quality's stored (name_ar, name_en)."""
+        return self.model.objects.values_list("name_ar", "name_en").get(pk=quality_id)
+
+    def lock_quality(self, quality_id: int) -> None:
+        """Row-lock a quality until commit (call inside a transaction)."""
+        list(self.model.objects.select_for_update().filter(pk=quality_id).values_list("pk", flat=True))
+
+    def copy_state_to_generated(self, source: RecitationQuality) -> list[RecitationQuality]:
+        """Give every quality generated from ``source`` the source's state; return the ones changed."""
+        changed = []
+        for generated in RecitationQuality.objects.filter(generated_from=source):
+            fields = [f for f in GENERATED_QUALITY_STATE_FIELDS if getattr(generated, f) != getattr(source, f)]
+            if not fields:
+                continue
+            for field in fields:
+                setattr(generated, field, getattr(source, field))
+            generated.save(update_fields=[*fields, "updated_at"])
+            changed.append(generated)
+        return changed
+
+    def delete_quality(self, quality: RecitationQuality) -> list[RecitationQuality]:
+        """Delete a quality. Its tracks and their ayah timings cascade with it, and so do the
+        qualities generated from it (B43), which are returned so their caches can be cleared."""
+        generated = list(RecitationQuality.objects.filter(generated_from=quality))
         quality.delete()
+        return generated

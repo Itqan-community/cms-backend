@@ -32,8 +32,10 @@ from apps.content.models import (
 )
 from apps.content.services.admin.recitation_audio_slicing_service import RecitationAudioSlicingService
 from apps.content.services.recitation import RecitationService
+from apps.content.tests.served_tracks import served_track
 from apps.core.mixins.storage import DeleteFilesOnDeleteMixin
 from apps.core.tests.base import BaseTestCase
+from apps.core.uploads import recitation_ayah_slice_key
 
 SOURCE_BODY = b"fake-source-mp3-bytes"
 
@@ -50,7 +52,7 @@ class TestSlicingServicePersistsAyahAudioReference(BaseTestCase):
             riwayah=baker.make(Riwayah, name="Slicer Riwayah"),
         )
         self.quality = RecitationQuality.objects.get(asset=self.asset, is_default=True)
-        self.track = RecitationSurahTrack.objects.create(
+        self.track = served_track(
             asset=self.asset,
             quality=self.quality,
             surah_number=1,
@@ -86,7 +88,15 @@ class TestSlicingServicePersistsAyahAudioReference(BaseTestCase):
 
         # Assert - timing row updated with the R2 key and exact byte count
         self.timing.refresh_from_db()
-        expected_key = f"uploads/assets/{self.asset.id}/recitations/{self.quality.id}/001/ayah_001.mp3"
+        expected_key = recitation_ayah_slice_key(
+            self.asset.id,
+            self.quality.id,
+            1,
+            1,
+            self.track.audio_file.name,
+            self.timing.start_ms,
+            self.timing.end_ms,
+        )
         self.assertEqual(expected_key, self.timing.audio_file.name)
         self.assertEqual(len(ayah_bytes), self.timing.size_bytes)
 
@@ -154,7 +164,7 @@ class TestGetAyahAudioDataSizeBytes(BaseTestCase):
             riwayah=baker.make(Riwayah, name="Service Riwayah"),
         )
         self.quality = RecitationQuality.objects.get(asset=self.asset, is_default=True)
-        self.track = RecitationSurahTrack.objects.create(
+        self.track = served_track(
             asset=self.asset,
             quality=self.quality,
             surah_number=2,
@@ -242,7 +252,7 @@ class TestRecitationAyahTimingDeleteFilesOnDeleteMixin(BaseTestCase):
             riwayah=baker.make(Riwayah, name="Del Riwayah"),
         )
         quality = RecitationQuality.objects.get(asset=asset, is_default=True)
-        track = RecitationSurahTrack.objects.create(
+        track = served_track(
             asset=asset,
             quality=quality,
             surah_number=3,

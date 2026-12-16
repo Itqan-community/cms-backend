@@ -3,6 +3,7 @@ import logging
 
 from django.contrib import admin
 from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.db.models import Count
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
@@ -122,6 +123,7 @@ class AssetAdmin(AuditedModelAdmin):
         "in_public_api",
         "in_cli",
         "in_tenants",
+        "shelf",
         "publisher",
         "format",
         "created_at",
@@ -189,7 +191,7 @@ class AssetAdmin(AuditedModelAdmin):
         (
             "Distribution channels",
             {
-                "fields": ("in_gallery", "in_public_api", "in_cli", "in_tenants"),
+                "fields": ("in_gallery", "in_public_api", "in_cli", "in_tenants", "shelf"),
             },
         ),
         (
@@ -586,6 +588,7 @@ class AssetAdmin(AuditedModelAdmin):
                             asset_id=int(asset_id),
                             quality__is_default=True,
                             surah_number=surah_number,
+                            is_published=False,
                         ).exists()
 
                     # Get surah names
@@ -896,7 +899,25 @@ class RecitationQualityAdmin(AuditedModelAdmin):
     list_display = ["id", "asset", "name", "slug", "is_default", "tracks_count", "created_at"]
     list_filter = ["is_default", "created_at"]
     search_fields = ["name", "slug", "asset__name"]
-    readonly_fields = ["slug", "created_at", "updated_at"]
+    # Generation lineage is written by the generation service only (B43): set by hand, it would
+    # make an ordinary quality read-only and tie its deletion to another quality.
+    readonly_fields = ["slug", "generated_from", "generated_bitrate_kbps", "created_at", "updated_at"]
+
+    def get_readonly_fields(self, request, obj=None):
+        readonly = list(super().get_readonly_fields(request, obj))
+        if obj is not None and obj.generated_from_id is not None:
+            # A generated quality follows its source's visibility and is never the default.
+            readonly += ["is_visible", "is_default"]
+        return readonly
+
+    def save_model(self, request, obj, form, change):
+        from apps.content.services.recitation_quality import RecitationQualityService
+
+        with transaction.atomic():
+            super().save_model(request, obj, form, change)
+            if change and "is_visible" in form.changed_data:
+                # Generated qualities follow their source's visibility, as through the portal.
+                RecitationQualityService().sync_generated_state(obj)
 
     @admin.display(description="Tracks")
     def tracks_count(self, obj: RecitationQuality) -> int:
@@ -931,7 +952,24 @@ class RecitationSurahTrackAdmin(AuditedModelAdmin):
         "created_at",
         "updated_at",
         "upload_finished_at",
+        # Generation lineage, job state and measurements are written by their jobs only (B43).
+        "generated_from",
+        "timing_offset_ms",
+        "generation_status",
+        "generation_error",
+        "generation_bitrates_kbps",
+        "bitrate_kbps",
+        "sha256",
+        "sample_rate_hz",
+        "channels",
     ]
+
+    def get_readonly_fields(self, request, obj=None):
+        readonly = list(super().get_readonly_fields(request, obj))
+        if obj is not None and obj.generated_from_id is not None:
+            # A copy's file is made by the generation job, with its duration, size and measurements.
+            readonly.append("audio_file")
+        return readonly
 
     @admin.display(description="Surah Name (AR)", ordering="surah_number")
     def surah_name(self, obj: RecitationSurahTrack) -> str | None:
@@ -983,7 +1021,8 @@ class ContentIssueReportAdmin(AuditedModelAdmin):
         "status",
         "created_at",
     ]
-    list_filter = ["status", "created_at"]
+    # Reports on community shelf packages are how Itqan staff find shelves to take down.
+    list_filter = ["status", ("asset__shelf", admin.EmptyFieldListFilter), "created_at"]
     search_fields = ["reporter__email", "contact_email", "source_app__name", "description", "asset__name"]
     readonly_fields = [
         "context_display",

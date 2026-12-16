@@ -9,6 +9,7 @@ import logging
 from typing import TYPE_CHECKING, TypedDict
 
 from celery import shared_task
+from celery.exceptions import Retry
 from django.db import transaction
 
 if TYPE_CHECKING:
@@ -192,7 +193,7 @@ def notify_publishers_pending_access_requests() -> None:
     soft_time_limit=1500,
     time_limit=1800,
 )
-def compute_track_waveform_peaks_task(self, track_id: int) -> dict | None:
+def compute_track_waveform_peaks_task(self, track_id: int, audio_fields_only: bool = False) -> dict | None:
     """
     Precompute the waveform peaks the portal's timestamp editor draws for one track.
 
@@ -211,7 +212,7 @@ def compute_track_waveform_peaks_task(self, track_id: int) -> dict | None:
     from apps.core.ninja_utils.errors import ItqanError
 
     try:
-        result = RecitationWaveformPeaksService().compute_for_track(track_id)
+        result = RecitationWaveformPeaksService().compute_for_track(track_id, audio_fields_only=audio_fields_only)
     except ItqanError as exc:
         if exc.error_name == "storage_error" and self.request.retries < self.max_retries:
             logger.warning(
@@ -261,11 +262,10 @@ def sync_recitations_json_task(self, asset_id: int, quality_id: int) -> None:
         f"Task started [task=sync_recitations_json_task, task_id={self.request.id}, "
         f"asset_id={asset_id}, quality_id={quality_id}, retry={self.request.retries}]"
     )
-    from apps.content.models import RecitationQuality
     from apps.content.services.admin import asset_recitation_json_file_sync_service as sync_service
 
     with transaction.atomic():
-        RecitationQuality.objects.select_for_update(no_key=True).filter(pk=quality_id).exists()
+        sync_service.lock_quality_for_export(quality_id)
         sync_service.sync_asset_recitations_json_file(asset_id=asset_id, quality_id=quality_id)
 
 
@@ -413,7 +413,8 @@ def compute_personalized_recommendations_task() -> dict:
 )
 def slice_all_recitation_tracks_task() -> dict:
     """
-    Enqueue slice_recitation_track_task for every existing recitation track.
+    Enqueue slice_recitation_track_task for every published recitation track (drafts are
+    never served, so never sliced).
 
     Only track IDs are loaded (values_list) and each track is scheduled as its
     own child task; no slicing happens inside this task. Intended for manual or
@@ -424,11 +425,25 @@ def slice_all_recitation_tracks_task() -> dict:
     """
     from apps.content.models import RecitationSurahTrack
 
-    track_ids = list(RecitationSurahTrack.objects.values_list("id", flat=True))
+    track_ids = list(RecitationSurahTrack.objects.filter(is_published=True).values_list("id", flat=True))
     for track_id in track_ids:
         slice_recitation_track_task.delay(track_id)
     logger.info(f"Task completed [task=slice_all_recitation_tracks_task, scheduled={len(track_ids)}]")
     return {"scheduled_count": len(track_ids)}
+
+
+@shared_task(bind=True, max_retries=3, ignore_result=True)
+def delete_withdrawn_export_task(self, name: str) -> None:
+    """Delete a withdrawn recitation export's file, then purge its URL (see
+    ``delete_withdrawn_export``). A failed delete is retried a few times; the withdrawal also
+    recorded it in ``StorageDeletion``, so the daily cleanup deletes it if every retry fails."""
+    from apps.content.services.admin.asset_recitation_json_file_sync_service import delete_withdrawn_export
+
+    logger.info(f"Task started [task=delete_withdrawn_export_task, name={name}, retry={self.request.retries}]")
+    deleted = delete_withdrawn_export(name)
+    if deleted is None and self.request.retries < self.max_retries:
+        raise self.retry(countdown=60 * 2**self.request.retries)
+    logger.info(f"Task completed [task=delete_withdrawn_export_task, name={name}, deleted={deleted}]")
 
 
 @shared_task(soft_time_limit=1500, time_limit=1560, ignore_result=True)
@@ -450,15 +465,69 @@ def delete_storage_files_task(file_names: list[str]) -> None:
 _FILE_CLEANUP_CHUNK = 100
 
 
+def default_storage_delete(name: str) -> None:
+    from django.core.files.storage import default_storage
+
+    default_storage.delete(name)
+
+
+@shared_task(soft_time_limit=1500, time_limit=1560, ignore_result=True)
+def delete_expired_storage_files_task() -> None:
+    """Delete the deferred files whose retention has passed (B40-245), daily.
+
+    Each chunk is locked like ``delete_recitation_track_files_task`` and re-checked: a name
+    that a row stores again (say, an older version published once more) is kept and only
+    forgotten, so a file in use is never deleted.
+    """
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.content.repositories.recitation_track import RecitationTrackRepository
+    from apps.content.repositories.storage_deletion import StorageDeletionRepository
+    from apps.content.repositories.storage_key_locks import lock_storage_keys
+    from apps.content.services.admin.asset_recitation_json_file_sync_service import purge_deleted_exports
+
+    repo, tracks = StorageDeletionRepository(), RecitationTrackRepository()
+    now = timezone.now()
+    deleted = kept = failed = 0
+    gone: list[str] = []
+    while chunk := repo.due(now=now, limit=_FILE_CLEANUP_CHUNK):
+        with transaction.atomic():
+            lock_storage_keys(chunk)
+            in_use = tracks.get_file_names_in_use(chunk)
+            kept += len(in_use)
+            retry = []
+            for name in chunk:
+                if name in in_use:
+                    continue
+                try:
+                    default_storage_delete(name)
+                    deleted += 1
+                    gone.append(name)
+                except Exception as e:
+                    failed += 1
+                    retry.append(name)
+                    logger.warning(f"Failed to delete file {name}: {e}")
+            repo.forget(chunk, now=now)
+            repo.defer(retry, keep_for=timedelta(days=1))
+    # Withdrawn exports are purged once deleted, so the edge can't serve them from cache.
+    if gone:
+        purge_deleted_exports(gone)
+    logger.info(
+        f"Task completed [task=delete_expired_storage_files_task, deleted={deleted}, kept={kept}, failed={failed}]"
+    )
+
+
 @shared_task(soft_time_limit=1500, time_limit=1560, ignore_result=True)
 def delete_recitation_track_files_task(file_names: list[str]) -> None:
     """
-    Best-effort removal of the files of bulk-deleted recitation tracks and their ayah timings.
+    Best-effort removal of the files of deleted recitation tracks and their ayah timings.
 
-    Track, peaks and sliced-ayah keys are fixed per surah/ayah, so a track re-uploaded before
-    or while this task runs owns the same key again. Each chunk of names is locked
-    (``lock_storage_keys``, also held by every writer of those keys), re-checked against the
-    rows, and only names no row stores are deleted, all under the lock.
+    Files are shared: a draft row, the published row and recitation versions may name the
+    same audio (B40). Each chunk of names is locked (``lock_storage_keys``, also held by the
+    writers of fixed keys), re-checked against every row that can name a file, and only
+    names nothing references are deleted, all under the lock.
     """
     from django.core.files.storage import default_storage
 
@@ -485,3 +554,111 @@ def delete_recitation_track_files_task(file_names: list[str]) -> None:
         f"Task completed [task=delete_recitation_track_files_task, files={len(file_names)}, "
         f"kept_in_use={kept}, failed={failed}]"
     )
+
+
+def queue_recitation_track_files_cleanup(file_names: list[str]) -> None:
+    """After the current transaction commits, delete those of ``file_names`` that no track row
+    (draft or published) or recitation version names any more (B40). Call it inside the
+    transaction that deleted or repointed the rows."""
+    names = sorted({name for name in file_names if name})
+    if names:
+        transaction.on_commit(lambda: delete_recitation_track_files_task.delay(names), robust=True)
+
+
+def queue_recitation_track_slicing(track_ids: list[int]) -> None:
+    """After the current transaction commits, slice the ayahs of these (published) tracks.
+    Draft tracks are skipped by the slicer itself."""
+    for track_id in dict.fromkeys(track_ids):
+        transaction.on_commit(lambda t=track_id: slice_recitation_track_task.delay(t), robust=True)
+
+
+@shared_task(
+    bind=True,
+    max_retries=3,
+    soft_time_limit=3000,
+    time_limit=3300,
+)
+def generate_track_qualities_task(self, track_id: int) -> dict | None:
+    """
+    Transcode one uploaded track into its requested lower bitrates (generated qualities).
+
+    Routed to the "transcode" queue (CELERY_TASK_ROUTES), which only the
+    celery-transcode-worker consumes, one job at a time: transcoding is CPU-heavy and must
+    not hold the default worker's slots. Retries transient storage failures with the same
+    linear backoff as the peaks task; any other failure is stored on the track
+    (generation_status "failed") for the portal to show, and not retried.
+
+    Time limits: LAME encodes a two-hour surah in about two to three minutes per bitrate on
+    one thread; up to six bitrates plus the offset analysis stay well inside 50 minutes.
+    """
+    logger.info(f"Task started [task=generate_track_qualities_task, task_id={self.request.id}, track_id={track_id}]")
+    from apps.content.services.admin.recitation_quality_generation_service import RecitationQualityGenerationService
+    from apps.core.ninja_utils.errors import ItqanError
+
+    service = RecitationQualityGenerationService()
+    try:
+        result = service.generate_for_track(track_id)
+    except ItqanError as exc:
+        if exc.error_name == "storage_error":
+            # The file the job claimed: a restore may have given the track other audio, with its own job.
+            audio_name = (exc.extra or {}).get("audio_name")
+            if self.request.retries < self.max_retries:
+                logger.warning(
+                    f"Retrying generate_track_qualities_task [task_id={self.request.id}, track_id={track_id}, "
+                    f"retry={self.request.retries + 1}/{self.max_retries}]"
+                )
+                # Pending again until the retry claims it, so a long queue doesn't make it look interrupted.
+                service.repository.release_generation(track_id, audio_name=audio_name)
+                try:
+                    raise self.retry(exc=exc, countdown=60 * (self.request.retries + 1)) from exc
+                except Retry:
+                    raise
+                except Exception:
+                    # The retry could not be queued: record it, or the track waits for a job forever.
+                    logger.exception(f"Failed to queue the generation retry [track_id={track_id}]")
+                    service.repository.fail_pending_generation(track_id, "queue_unavailable", audio_name=audio_name)
+                    return None
+            service.mark_failed(track_id, exc.error_name, audio_name=audio_name)
+        logger.error(
+            f"Task failed [task=generate_track_qualities_task, task_id={self.request.id}, track_id={track_id}, "
+            f"error_name={exc.error_name}]"
+        )
+        return None
+
+    logger.info(
+        f"Task completed [task=generate_track_qualities_task, task_id={self.request.id}, track_id={track_id}, "
+        f"generated={len(result['generated'])}, skipped={result['skipped']}]"
+    )
+    return result
+
+
+@shared_task(
+    bind=True,
+    autoretry_for=(Exception,),
+    retry_backoff=30,
+    retry_backoff_max=600,
+    retry_jitter=True,
+    max_retries=5,
+    soft_time_limit=300,
+    time_limit=360,
+)
+def sync_generated_timings_task(self, source_track_ids: list[int]) -> int:
+    """Copy the current timings of these source tracks onto their generated tracks (with each offset)."""
+    from apps.content.services.admin.recitation_quality_generation_service import RecitationQualityGenerationService
+
+    updated = RecitationQualityGenerationService().sync_timings(source_track_ids)
+    logger.info(
+        f"Task completed [task=sync_generated_timings_task, task_id={self.request.id}, "
+        f"sources={len(source_track_ids)}, updated={updated}]"
+    )
+    return updated
+
+
+@shared_task
+def requeue_lost_generation_jobs_task() -> int:
+    """Every 15 minutes (beat): queue again the generation jobs whose message never reached the queue."""
+    from apps.content.services.admin.recitation_quality_generation_service import requeue_lost_generation_jobs
+
+    count = requeue_lost_generation_jobs()
+    logger.info(f"Task completed [task=requeue_lost_generation_jobs_task, requeued={count}]")
+    return count

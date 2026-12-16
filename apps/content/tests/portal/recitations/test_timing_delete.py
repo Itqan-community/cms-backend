@@ -3,6 +3,8 @@ from unittest.mock import patch
 
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from model_bakery import baker
 
 from apps.content.api.portal import timing_delete
@@ -23,6 +25,7 @@ from apps.content.models import (
     StatusChoice,
 )
 from apps.content.tasks import delete_storage_files_task
+from apps.content.tests.served_tracks import serve_quality, served_track
 from apps.core.permissions import PermissionChoice
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher, PublisherMember
@@ -84,8 +87,21 @@ class TimingDeleteBaseTest(BaseTestCase):
 
 
 class TimingDeleteSuccessTest(TimingDeleteBaseTest):
+    def test_delete_timing_where_quality_never_published_should_return_no_export_url(self):
+        # Arrange: apps don't get this quality, so its export is withdrawn.
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPLOAD_TIMING)
+
+        # Act
+        response = self.client.delete(f"{URL}?asset_id={self.asset.id}&quality_id={self.echo_quality.id}")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertIsNone(response.json()["synced_file_url"])
+
     def test_delete_timing_where_quality_given_should_delete_only_that_qualitys_timings(self):
-        # Arrange
+        # Arrange: a published quality, whose export is served.
+        serve_quality(self.echo_quality)
         self.authenticate_user(self.staff_user)
         self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPLOAD_TIMING)
 
@@ -103,6 +119,19 @@ class TimingDeleteSuccessTest(TimingDeleteBaseTest):
         self.assertFalse(RecitationAyahTiming.objects.filter(track=self.echo_track).exists())
         self.assertEqual(4, RecitationAyahTiming.objects.filter(track__quality=self.default_quality).count())
         self.assertTrue(RecitationSurahTrack.objects.filter(pk=self.echo_track.pk).exists())
+
+    def test_delete_timing_should_lock_the_quality_before_its_tracks_as_version_creation_does(self):
+        # Arrange
+        from apps.content.repositories.recitation import RecitationRepository  # imported late: import cycle
+
+        # Act
+        with CaptureQueriesContext(connection) as ctx:
+            RecitationRepository().delete_ayah_timings(self.asset.id, self.echo_quality.id)
+
+        # Assert
+        locks = [q["sql"] for q in ctx.captured_queries if "FOR UPDATE" in q["sql"]]
+        self.assertIn('"content_recitationquality"', locks[0])
+        self.assertIn('"content_recitationsurahtrack"', locks[1])
 
     def test_delete_timing_where_track_has_words_and_sentences_should_delete_them_too(self):
         # Arrange
@@ -142,21 +171,28 @@ class TimingDeleteSuccessTest(TimingDeleteBaseTest):
         self.assertFalse(RecitationAyahTiming.objects.filter(track__quality=self.default_quality).exists())
         self.assertEqual(2, RecitationAyahTiming.objects.filter(track=self.echo_track).count())
 
-    def test_delete_timing_where_deleted_should_resync_json_without_timings(self):
-        # Arrange
+    def test_delete_timing_where_deleted_should_delete_draft_timings_and_keep_the_published_export(self):
+        # Arrange - the published version of surah 1 has its own timing rows (B40)
         self.authenticate_user(self.staff_user)
         self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPLOAD_TIMING)
+        published = served_track(asset=self.asset, quality=self.default_quality, surah_number=1, audio_file="p/1.mp3")
+        RecitationAyahTiming.objects.create(track=published, ayah_key="1:1", start_ms=0, end_ms=900)
 
         # Act
         response = self.client.delete(f"{URL}?asset_id={self.asset.id}&quality_id={self.default_quality.id}")
 
-        # Assert
+        # Assert - the drafts lost their timings; apps still get the published ones
         self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(4, response.json()["deleted_total"])
+        self.assertFalse(
+            RecitationAyahTiming.objects.filter(track__in=[self.default_track, self.default_track_2]).exists()
+        )
+        self.assertTrue(RecitationAyahTiming.objects.filter(track=published).exists())
         version = AssetVersion.objects.get(asset=self.asset, name=self.default_quality.slug)
         with version.file_url.open("rb") as f:
             payload = json.loads(f.read().decode("utf-8"))
-        self.assertEqual([1, 2], [t["surah_number"] for t in payload])
-        self.assertTrue(all(t["ayahs_timings"] == [] for t in payload))
+        self.assertEqual([1], [t["surah_number"] for t in payload])
+        self.assertEqual([900], [a["end_ms"] for a in payload[0]["ayahs_timings"]])
 
     def test_delete_timing_where_no_timings_should_return_zero_deleted(self):
         # Arrange

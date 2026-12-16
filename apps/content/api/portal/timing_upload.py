@@ -10,6 +10,7 @@ from apps.content.services.admin.asset_recitation_ayah_timestamps_upload_service
     bulk_upload_recitation_ayah_timestamps,
 )
 from apps.content.services.admin.asset_recitation_json_file_sync_service import sync_asset_recitations_json_file
+from apps.content.services.admin.recitation_quality_generation_service import schedule_generated_timings_sync
 from apps.content.services.recitation import RecitationService
 from apps.content.services.recitation_quality_resolution import resolve_quality_for_asset
 from apps.core.mixins.storage import absolute_file_url
@@ -53,7 +54,8 @@ class TimingUploadOut(Schema):
     "timing/upload/",
     response={
         200: TimingUploadOut,
-        400: NinjaErrorResponse[Literal["upload_failed"], ResultDict],
+        400: NinjaErrorResponse[Literal["upload_failed"], ResultDict]
+        | NinjaErrorResponse[Literal["generated_quality_read_only"]],
         401: NinjaErrorResponse[Literal["authentication_error"]],
         403: NinjaErrorResponse[Literal["permission_denied"]],
         404: NinjaErrorResponse[Literal["asset_not_found"]] | NinjaErrorResponse[Literal["quality_not_found"]],
@@ -80,6 +82,7 @@ def upload_timing(
             )
 
         asset_version, filename = sync_asset_recitations_json_file(asset_id=asset.id, quality_id=quality.id)
+        schedule_generated_timings_sync(quality_id=quality.id)
 
     # bulk_create/bulk_update bypass Django signals, so invalidate explicitly.
     invalidate_recitation_tracks_cache(asset.id)

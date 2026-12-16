@@ -19,6 +19,18 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _sync_exports_after_commit(qualities: list[RecitationQuality]) -> None:
+    """After commit, rebuild the JSON export of each quality whose visibility changed: hidden, its
+    export is withdrawn; shown again, it is written again (when it has a published version)."""
+    from apps.content.tasks import sync_recitations_json_task
+
+    for quality in qualities:
+        asset_id, quality_id = quality.asset_id, quality.pk
+        transaction.on_commit(
+            lambda a=asset_id, q=quality_id: sync_recitations_json_task.delay(asset_id=a, quality_id=q), robust=True
+        )
+
+
 class RecitationQualityService:
     def __init__(self, repo: RecitationQualityRepository | None = None) -> None:
         self.repo = repo or RecitationQualityRepository()
@@ -108,6 +120,13 @@ class RecitationQualityService:
         """
         quality = self.get_quality_or_404(asset_id, quality_slug, publisher_q=publisher_q)
 
+        if quality.generated_from_id and (fields.get("is_visible") is not None or fields.get("is_default")):
+            raise ItqanError(
+                error_name="generated_quality_read_only",
+                message=_("A generated quality follows its source quality's visibility. Change the source quality."),
+                status_code=400,
+            )
+
         if "is_default" in fields:
             is_default = fields.pop("is_default")
             if is_default is False:
@@ -148,18 +167,62 @@ class RecitationQualityService:
                     status_code=400,
                 )
 
-            ordered_fields: dict[str, str | None] = {"name": final_name_ar or final_name_en}
-            ordered_fields.update(name_fields)
-            quality = self.repo.update_quality(quality, fields=ordered_fields)
-        elif visibility_changed:
-            quality.save(update_fields=["is_visible", "updated_at"])
+        changed_copies: list[RecitationQuality] = []
+        with transaction.atomic():
+            if visibility_changed or name_fields:
+                # The lock a generation job takes before creating a copy of this quality:
+                # the job either sees the new visibility or finishes before the copies are updated.
+                # A rename takes it too, so two renames of one language each keep the other's.
+                self.repo.lock_quality(quality.pk)
+            if name_fields:
+                # Merge with the names as stored now, not as loaded before the lock.
+                stored_ar, stored_en = self.repo.current_names(quality.pk)
+                merged_ar = name_fields.get("name_ar", stored_ar)
+                merged_en = name_fields.get("name_en", stored_en)
+                if not merged_ar and not merged_en:
+                    # The check above saw the names as loaded; a concurrent rename may have
+                    # cleared the other language since.
+                    raise ItqanError(
+                        error_name="quality_name_required",
+                        message=_("Quality name (Arabic or English) is required."),
+                        status_code=400,
+                    )
+                # ``name`` first: assigning it also writes the active language's translation, which
+                # both translations then overwrite with their merged values.
+                ordered_fields: dict[str, str | None] = {
+                    "name": merged_ar or merged_en,
+                    "name_ar": merged_ar,
+                    "name_en": merged_en,
+                }
+                quality = self.repo.update_quality(
+                    quality, fields=ordered_fields, also_save=("is_visible",) if visibility_changed else ()
+                )
+            elif visibility_changed:
+                quality.save(update_fields=["is_visible", "updated_at"])
+            if visibility_changed:
+                changed_copies = self.repo.copy_state_to_generated(quality)
+                _sync_exports_after_commit([quality, *changed_copies])
 
         if visibility_changed:
             invalidate_recitation_quality_cache(asset_id, quality)
+            for generated in changed_copies:
+                invalidate_recitation_quality_cache(asset_id, generated)
 
         if name_fields or visibility_changed:
             logger.info(f"Recitation quality updated [quality_id={quality.pk}, asset_id={asset_id}]")
         return quality
+
+    def sync_generated_state(self, quality: RecitationQuality) -> None:
+        """Give the qualities generated from ``quality`` its visibility after it was saved outside
+        ``update_quality`` (the Django admin), and clear the caches of every quality that changed.
+        Call it inside the transaction that saved it."""
+        self.repo.lock_quality(quality.pk)
+        changed = self.repo.copy_state_to_generated(quality)
+        _sync_exports_after_commit([quality, *changed])
+        asset_id = quality.asset_id
+        transaction.on_commit(lambda: invalidate_recitation_quality_cache(asset_id, quality), robust=True)
+        for generated in changed:
+            transaction.on_commit(lambda g=generated: invalidate_recitation_quality_cache(asset_id, g), robust=True)
 
     def _promote_to_default(self, quality: RecitationQuality) -> RecitationQuality:
         if quality.is_default:
@@ -202,7 +265,13 @@ class RecitationQualityService:
                 status_code=400,
             )
 
+        from apps.content.services.admin.asset_recitation_json_file_sync_service import withdraw_recitation_exports
+
         asset_id = quality.asset_id
-        self.repo.delete_quality(quality)
-        invalidate_recitation_quality_cache(asset_id, quality)
+        with transaction.atomic():
+            generated = self.repo.delete_quality(quality)
+            # Apps no longer get these qualities: their exports must not stay downloadable.
+            withdraw_recitation_exports(asset_id, [q.slug for q in (quality, *generated)])
+        for deleted in (quality, *generated):
+            invalidate_recitation_quality_cache(asset_id, deleted)
         logger.info(f"Recitation quality deleted [asset_id={asset_id}, slug={quality_slug}]")

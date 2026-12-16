@@ -68,3 +68,12 @@ class TestCeleryConfig(SimpleTestCase):
         self.assertEqual(clean_entry["schedule"].minute, {30})
         self.assertEqual(clean_entry["schedule"].hour, {4})
         self.assertEqual(clean_entry["schedule"].day_of_week, {5})
+
+    def test_lost_generation_jobs_are_requeued_every_15_minutes(self):
+        from datetime import timedelta
+
+        from config.celery import app
+
+        entry = app.conf.beat_schedule["requeue-lost-generation-jobs"]
+        self.assertEqual("apps.content.tasks.requeue_lost_generation_jobs_task", entry["task"])
+        self.assertEqual(timedelta(minutes=15), entry["schedule"])

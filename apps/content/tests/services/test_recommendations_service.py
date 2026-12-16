@@ -10,6 +10,7 @@ import redis as redis_lib
 from apps.content.models import (
     Asset,
     AssetTemplateChoice,
+    AssetVersion,
     CategoryChoice,
     EditorialRecommendation,
     EditorialRecommendationAsset,
@@ -30,6 +31,7 @@ from apps.content.services.recommendations import (
 )
 from apps.content.services.recommendations_redis import similar_key
 from apps.content.tests.publishing import make_visible
+from apps.content.tests.served_tracks import ServeNewRecitationsMixin
 from apps.content.tests.tagging import tagged
 from apps.core.tests.base import BaseTestCase
 from apps.users.models import User
@@ -51,7 +53,7 @@ def _test_redis_client() -> redis_lib.Redis:
     return redis_lib.Redis(host=parsed.hostname, port=parsed.port, db=15, decode_responses=True)
 
 
-class RecommendationsServiceTest(BaseTestCase):
+class RecommendationsServiceTest(ServeNewRecitationsMixin, BaseTestCase):
     def setUp(self):
         super().setUp()
         self.redis_client = _test_redis_client()
@@ -162,6 +164,8 @@ class RecommendationsServiceTest(BaseTestCase):
         compute_similar_recommendations()
         self.assertEqual([sibling.id], get_similar_asset_ids(source.id))
 
+        # Its versions protect the asset's language rows: drop them first, as an admin would.
+        AssetVersion.objects.filter(asset=sibling).delete()
         sibling.delete()
         compute_similar_recommendations()
 
@@ -302,7 +306,7 @@ class TrendingRecommendationsServiceTest(BaseTestCase):
         self.assertEqual([], get_trending_asset_ids(category=CategoryChoice.TEXT))
 
 
-class PersonalizedRecommendationsServiceTest(BaseTestCase):
+class PersonalizedRecommendationsServiceTest(ServeNewRecitationsMixin, BaseTestCase):
     def setUp(self):
         super().setUp()
         self.redis_client = _test_redis_client()
@@ -370,6 +374,8 @@ class PersonalizedRecommendationsServiceTest(BaseTestCase):
         compute_personalized_recommendations()
         self.assertEqual([matching.id], get_personalized_asset_ids(self.user.id))
 
+        # Its versions protect the asset's language rows: drop them first, as an admin would.
+        AssetVersion.objects.filter(asset=matching).delete()
         matching.delete()
         compute_personalized_recommendations()
 

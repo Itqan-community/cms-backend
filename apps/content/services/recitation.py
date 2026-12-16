@@ -13,8 +13,9 @@ from apps.content.repositories.recitation import RecitationRepository
 from apps.content.repositories.recitation_track import RecitationTrackRepository
 from apps.content.services.asset_access import guard_channel_changes
 from apps.content.services.asset_slug import AssetSlugService
-from apps.content.services.recitation_quality_resolution import find_quality_by_token
+from apps.content.services.recitation_quality_resolution import find_quality_by_token, is_served_quality
 from apps.core.ninja_utils.errors import ItqanError
+from apps.package_manager.services.shelf import guard_shelf_suspension
 from apps.publishers.models import Publisher
 from config.settings.base import CLOUDFLARE_R2_PUBLIC_BASE_URL
 
@@ -85,6 +86,8 @@ class RecitationService:
         """
         Delete surah tracks (with their timings) in one go; return the qualities they belonged to.
 
+        The generated (lower-bitrate) copies of the tracks are deleted with them.
+
         Every id must name a track inside the caller's publisher scope, or nothing is deleted.
         After commit, a task removes the files and each affected quality's recitations JSON is
         rebuilt; the caller clears the public caches of the returned qualities.
@@ -102,6 +105,8 @@ class RecitationService:
                     status_code=400,
                 )
 
+            # Lower-bitrate copies the server generated from these tracks go with them.
+            tracks += track_repo.get_generated_tracks_of([t.id for t in tracks], exclude_ids=unique_ids)
             file_names = track_repo.delete_recitation_tracks(tracks)
             qualities = list({track.quality_id: track.quality for track in tracks}.values())
 
@@ -221,6 +226,16 @@ class RecitationService:
         asset = self._get_recitation_or_404(recitation_slug, publisher_q=publisher_q)
 
         guard_channel_changes(asset, fields)
+        guard_shelf_suspension(asset, fields)
+
+        # Defaults for generated (lower-bitrate) qualities: None means "leave as is".
+        for field in ("generate_lower_qualities", "generated_bitrates_kbps"):
+            if field in fields and fields[field] is None:
+                fields.pop(field)
+        if "generated_bitrates_kbps" in fields:
+            from apps.content.services.admin.recitation_quality_generation_service import validate_bitrates
+
+            fields["generated_bitrates_kbps"] = validate_bitrates(fields["generated_bitrates_kbps"])
 
         # Trim input fields if present
         for field in ["name_ar", "name_en", "description_ar", "description_en"]:
@@ -295,6 +310,16 @@ class RecitationService:
         Business Logic: Delete a recitation and its resource.
         """
         asset = self._get_recitation_or_404(recitation_slug, publisher_q=publisher_q)
+        # Once apps got any version (the migrated 1.0 included) a recitation stays: apps and
+        # projects may pin it. Unpublishing or hiding it is the way out (B40 decision B).
+        if self.repo.was_ever_published(asset):
+            raise ItqanError(
+                error_name="related_objects_exist",
+                message=_(
+                    "This recitation has been published, so it can't be deleted. Unpublish its qualities or hide it instead."
+                ),
+                status_code=400,
+            )
         try:
             self.repo.delete_recitation(asset)
             logger.info(f"Recitation deleted [asset_id={asset.pk}, slug={recitation_slug}]")
@@ -441,7 +466,7 @@ class RecitationService:
 
         if matched_quality is None:
             matched_quality = track.quality
-            if require_visible_quality and not matched_quality.is_visible:
+            if require_visible_quality and not is_served_quality(matched_quality):
                 # The omitted-quality path resolves the default variant without
                 # consulting visibility (the repo lookup filters is_default
                 # only). A hidden default must 404 like an explicitly requested
@@ -563,7 +588,7 @@ class RecitationService:
             default_qs = asset.recitation_qualities.filter(is_default=True)
 
             if require_visible_quality:
-                default_qs = default_qs.filter(is_visible=True)
+                default_qs = default_qs.filter(is_visible=True, published_version__isnull=False)
 
             quality_obj = default_qs.first()
 
@@ -600,10 +625,14 @@ class RecitationService:
             CLOUDFLARE_R2_PUBLIC_BASE_URL,
         ).rstrip("/")
 
+        # The slicer stores each ayah's MP3 under a content-addressed name on the row, so
+        # read it from there. A row not sliced yet falls back to the old fixed key, as
+        # before slices were content-addressed (the URL answers once slicing has run).
         slice_key = (
-            f"uploads/assets/{asset_id}/recitations/{quality_obj.id}/{surah_number:03}/ayah_{ayah_number:03}.mp3"
+            timing.audio_file.name
+            if timing.audio_file
+            else f"uploads/assets/{asset_id}/recitations/{quality_obj.id}/{surah_number:03}/ayah_{ayah_number:03}.mp3"
         )
-
         audio_url = f"{base_url}/media/{slice_key}"
 
         # Prefer the exact size stored by the slicer on the timing row itself.

@@ -23,6 +23,7 @@ from apps.content.services.recitation import RecitationService
 from apps.content.services.recitation_quality_resolution import resolve_quality_for_asset
 from apps.content.tasks import compute_track_waveform_peaks_task
 from apps.core.ninja_utils.errors import ItqanError
+from apps.core.uploads import recitation_draft_audio_key
 from apps.mixins.recitations_helpers import extract_surah_number_from_mp3_filename, get_mp3_duration_ms
 
 logger = logging.getLogger(__name__)
@@ -33,6 +34,7 @@ class RecitationUploadKeyParts:
     asset_id: int
     quality_id: int
     surah_number: int
+    token: str
 
 
 class AssetRecitationAudioTracksDirectUploadService:
@@ -44,10 +46,18 @@ class AssetRecitationAudioTracksDirectUploadService:
     _MAX_ENCODED_FILENAME_LEN = 1024
     _UPLOAD_KEY_RE = re.compile(
         r"^uploads/assets/(?P<asset_id>[1-9]\d{0,18})/recitations/"
-        r"(?P<quality_id>[1-9]\d{0,18})/(?P<surah_number>\d{3})\.mp3$"
+        r"(?P<quality_id>[1-9]\d{0,18})/(?P<surah_number>\d{3})-(?P<token>[0-9a-f]{12})\.mp3$"
     )
 
     def _get_s3_client(self):
+        # Direct uploads go straight to R2; without an endpoint boto3 raises a bare
+        # ValueError, which surfaced as an unexplained 500 in the portal.
+        if not settings.CLOUDFLARE_R2_ENDPOINT:
+            raise ItqanError(
+                "upload_storage_unavailable",
+                _("File storage is not set up on this server, so audio files cannot be uploaded."),
+                status_code=503,
+            )
         return boto3.client(
             "s3",
             endpoint_url=settings.CLOUDFLARE_R2_ENDPOINT,
@@ -57,16 +67,17 @@ class AssetRecitationAudioTracksDirectUploadService:
             config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
         )
 
-    def _build_key(self, asset_id: int, quality_id: int, surah_number: int) -> str:
+    def _build_key(self, asset_id: int, quality_id: int, surah_number: int, token: str) -> str:
         """
-        Build the storage key for a track.
+        The storage key of one upload: ``.../recitations/{quality}/{surah:03}-{token}.mp3``.
 
-        The quality segment is what keeps two variants of the same surah from
-        overwriting each other in R2. Tracks uploaded before qualities existed keep
-        their old flat keys (`.../recitations/001.mp3`) — those objects are never
-        moved, and each row stores its own full key, so both layouts coexist.
+        The quality segment keeps variants of the same surah apart, and the token (fresh per
+        upload, see ``recitation_draft_audio_key``) means an upload never overwrites a file a
+        published track or a recitation version still serves (B40). Older tracks keep their
+        old keys (``{quality}/{surah:03}.mp3``, ``recitations/{surah:03}.mp3``); each row
+        stores its full key, so the layouts coexist, and nothing writes to the old keys.
         """
-        return f"uploads/assets/{asset_id}/recitations/{quality_id}/{surah_number:03}.mp3"
+        return f"uploads/assets/{asset_id}/recitations/{quality_id}/{surah_number:03}-{token}.mp3"
 
     def parse_key(self, key: str) -> RecitationUploadKeyParts | None:
         """Parse a canonical key, rejecting anything that does not round-trip through _build_key."""
@@ -78,6 +89,7 @@ class AssetRecitationAudioTracksDirectUploadService:
             asset_id=int(match.group("asset_id")),
             quality_id=int(match.group("quality_id")),
             surah_number=int(match.group("surah_number")),
+            token=match.group("token"),
         )
         if parts.asset_id > self._MAX_BIGINT_ID or parts.quality_id > self._MAX_BIGINT_ID:
             return None
@@ -86,6 +98,7 @@ class AssetRecitationAudioTracksDirectUploadService:
             asset_id=parts.asset_id,
             quality_id=parts.quality_id,
             surah_number=parts.surah_number,
+            token=parts.token,
         )
         if key != expected_key:
             return None
@@ -138,14 +151,15 @@ class AssetRecitationAudioTracksDirectUploadService:
         surah_number = extract_surah_number_from_mp3_filename(filename)
         resolved_quality_id = self._resolve_quality_id(asset_id, quality_id)
 
-        # Refuse before any bytes are written: the key is fixed per surah, so an upload for a
-        # surah that already has a track would overwrite that track's file in R2.
+        # One draft track per surah: refuse before any bytes are written (the draft track has
+        # to be deleted first, as before).
         if RecitationTrackRepository().track_exists(
             asset_id=asset_id, quality_id=resolved_quality_id, surah_number=surah_number
         ):
             raise _duplicate_track_error(surah_number, resolved_quality_id)
 
-        key = self._build_key(asset_id, resolved_quality_id, surah_number)  # DB/storage name (no "media/" prefix)
+        # DB/storage name (no "media/" prefix), new for every upload.
+        key = recitation_draft_audio_key(asset_id, resolved_quality_id, surah_number)
         r2_key = self._to_r2_key(key)  # R2 object key with "media/" prefix
 
         try:
@@ -201,14 +215,37 @@ class AssetRecitationAudioTracksDirectUploadService:
         duration_ms: int | None = None,
         size_bytes: int | None = None,
         quality_id: int | None = None,
+        generation_bitrates_kbps: list[int] | None = None,
     ) -> dict[str, Any]:
-        # The key is fixed per surah: hold its lock from publishing the object until the
-        # track row exists, so the file cleanup of a just-deleted track of the same surah
-        # can't delete the new object in between (it re-checks the rows under this lock).
+        """Complete the multipart upload and create the track.
+
+        ``generation_bitrates_kbps`` (already resolved and validated by the caller) queues the
+        job that makes lower-bitrate copies of the track; empty means none, and None (a
+        caller with no choice of its own, such as the Django admin upload) means the
+        recitation's default.
+        """
+        if generation_bitrates_kbps is None:
+            # Imported here: the generation service's imports lead back to this module via admin.
+            from apps.content.models import Asset
+            from apps.content.services.admin.recitation_quality_generation_service import resolve_generation_bitrates
+
+            generation_bitrates_kbps = resolve_generation_bitrates(
+                Asset.objects.get(pk=asset_id), resolve_quality_for_asset(asset_id, quality_id)
+            )
+        # Hold the key's lock from publishing the object until the track row exists, so the
+        # reference-checked file cleanup never sees the object with no row naming it.
         with transaction.atomic():
             lock_storage_keys([key])
             return self._finish_upload_locked(
-                key, upload_id, parts, asset_id, filename, duration_ms, size_bytes, quality_id
+                key,
+                upload_id,
+                parts,
+                asset_id,
+                filename,
+                duration_ms,
+                size_bytes,
+                quality_id,
+                list(generation_bitrates_kbps or []),
             )
 
     def _finish_upload_locked(
@@ -221,6 +258,7 @@ class AssetRecitationAudioTracksDirectUploadService:
         duration_ms: int | None,
         size_bytes: int | None,
         quality_id: int | None,
+        generation_bitrates_kbps: list[int],
     ) -> dict[str, Any]:
         s3 = self._get_s3_client()
         r2_key = self._to_r2_key(key)
@@ -272,18 +310,15 @@ class AssetRecitationAudioTracksDirectUploadService:
                     duration_ms=duration_ms,
                     size_bytes=size_bytes,
                     upload_finished_at=timezone.now(),
+                    generation_bitrates_kbps=generation_bitrates_kbps,
                 )
         except IntegrityError as exc:
-            # Another upload for this surah won. The key is fixed per surah, so the object is
-            # usually the winning track's own file: deleting it would leave that track with no
-            # audio (27 production tracks, Sentry 165371156). Delete only a true orphan.
-            if repo.audio_file_in_use(key):
-                logger.warning(f"Duplicate track upload kept the existing track's object [key={key}]")
-            else:
-                try:
-                    s3.delete_object(Bucket=settings.CLOUDFLARE_R2_BUCKET, Key=r2_key)
-                except Exception as e:
-                    logger.warning(f"Failed to delete orphaned object in R2 {r2_key}: {e}")
+            # Another upload for this surah won. Every upload has its own key, so this object
+            # is an orphan no row names: delete it.
+            try:
+                s3.delete_object(Bucket=settings.CLOUDFLARE_R2_BUCKET, Key=r2_key)
+            except Exception as e:
+                logger.warning(f"Failed to delete orphaned object in R2 {r2_key}: {e}")
 
             raise _duplicate_track_error(surah_number, resolved_quality_id) from exc
 
@@ -291,6 +326,11 @@ class AssetRecitationAudioTracksDirectUploadService:
         # ffmpeg) must never fail an upload that has already been stored.
         track_id = track.id
         transaction.on_commit(lambda: compute_track_waveform_peaks_task.delay(track_id), robust=True)
+        if generation_bitrates_kbps:
+            # Imported here: the generation service's imports lead back to this module via admin.
+            from apps.content.services.admin.recitation_quality_generation_service import dispatch_generation
+
+            transaction.on_commit(lambda: dispatch_generation(track_id), robust=True)
 
         logger.info(
             f"Multipart upload complete [asset_id={asset_id}, quality_id={resolved_quality_id}, "
@@ -304,6 +344,7 @@ class AssetRecitationAudioTracksDirectUploadService:
             "sizeBytes": track.size_bytes,
             "finishedAt": track.upload_finished_at.isoformat(),
             "key": key,
+            "generationStatus": track.generation_status,
         }
 
     def abort_upload(self, key: str, upload_id: str) -> dict[str, Any]:

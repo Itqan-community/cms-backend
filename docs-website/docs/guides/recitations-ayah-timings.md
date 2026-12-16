@@ -179,6 +179,29 @@ Requests that still send `?folder=` are rejected with `400` and `error_name: "fo
 Most recitations have only a default quality. Unless you specifically need an alternative rendering, you can ignore the `quality` parameter entirely.
 :::
 
+## Versions
+
+Each quality of a recitation has numbered versions (`1.0`, `1.1`, `2.0`, …). A version is a frozen copy of that quality's audio files and ayah timings. Publishers fix timings and replace files in a draft that apps never see. A version reaches apps only after it is reviewed and published. `GET /recitations/{id}/` returns the published version. Pin a version when your app must not change until you decide to update.
+
+```bash
+# The versions of the default quality, newest first
+curl {{API_BASE}}/recitations/7/versions/
+
+# The versions of another quality
+curl "{{API_BASE}}/recitations/7/versions/?quality=with-echo"
+
+# Tracks and ayah timings exactly as they were in version 1.2
+curl "{{API_BASE}}/recitations/7/?version=1.2"
+```
+
+`/versions/` lists the versions that were published. Each entry has `name` (the number to pass as `?version=`), `label`, `summary` (what changed, in the request language), `tracks_count` and `created_at`. With `?version=` the response has the same shape as without it, and its `audio_url`s point at files that stay the same for that version.
+
+| Behaviour | Result |
+|---|---|
+| `version` omitted | The published version's tracks and timings. |
+| `version` matches a published version of the quality | That version's tracks and ayah timings. |
+| `version` matches nothing | `404` with `error_name: "version_not_found"`. |
+
 ## Worked Example: Ayah-Synchronized Player
 
 The following pseudocode shows how to build a karaoke-style recitation player that highlights the active ayah during playback.

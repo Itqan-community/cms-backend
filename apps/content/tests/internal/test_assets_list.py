@@ -11,16 +11,16 @@ from apps.content.models import (
     MushafLayout,
     RecitationAyahTiming,
     RecitationQuality,
-    RecitationSurahTrack,
     RecitationWordTiming,
     StatusChoice,
 )
 from apps.content.tests.publishing import make_visible
+from apps.content.tests.served_tracks import ServeNewRecitationsMixin, baker_served_track
 from apps.content.tests.tagging import tagged
 from apps.core.tests.base import BaseTestCase
 
 
-class ListAssetTest(BaseTestCase):
+class ListAssetTest(ServeNewRecitationsMixin, BaseTestCase):
     def test_list_asset_should_return_all_available_assets(self):
         # Arrange
         make_visible(
@@ -343,6 +343,81 @@ class ListAssetTest(BaseTestCase):
         response_body = response.json()
         self.assertEqual(1, len(response_body["results"]))
         self.assertEqual("Muhammad Refaat", response_body["results"][0]["name"])
+
+    def test_list_assets_where_arabic_ui_searches_english_only_names_should_find_them(self):
+        # Arrange — names, publishers and tags often have only an English value
+        publisher = baker.make("publishers.Publisher", name_en="Quran Foundation", name_ar=None)
+        tag = baker.make("content.AssetTag", slug="word-by-word", name_en="Word by word", name_ar=None)
+        by_name = make_visible(
+            baker.make(
+                Asset,
+                name_en="Hafs Uthmani",
+                name_ar=None,
+                description_en="",
+                category=CategoryChoice.MUSHAF,
+                status=StatusChoice.READY,
+            )
+        )
+        by_publisher = make_visible(
+            baker.make(
+                Asset,
+                name_en="Other",
+                name_ar=None,
+                publisher=publisher,
+                category=CategoryChoice.MUSHAF,
+                status=StatusChoice.READY,
+            )
+        )
+        by_tag = make_visible(
+            baker.make(
+                Asset,
+                name_en="Tagged",
+                name_ar=None,
+                category=CategoryChoice.TEXT,
+                template=AssetTemplateChoice.AYAH,
+                status=StatusChoice.READY,
+            )
+        )
+        by_tag.tags.add(tag)
+        make_visible(
+            baker.make(
+                Asset,
+                name_en="Unrelated",
+                name_ar="غير ذي صلة",
+                category=CategoryChoice.MUSHAF,
+                status=StatusChoice.READY,
+            )
+        )
+
+        # Act
+        def search(term: str) -> list[int]:
+            response = self.client.get("/cms-api/assets/", data={"search": term}, headers={"accept-language": "ar"})
+            self.assertEqual(200, response.status_code, response.content)
+            return [row["id"] for row in response.json()["results"]]
+
+        # Assert
+        self.assertEqual([by_name.id], search("uthmani"))
+        self.assertEqual([by_publisher.id], search("foundation"))
+        self.assertEqual([by_tag.id], search("word by"))
+
+    def test_list_assets_where_english_ui_searches_arabic_name_should_find_it(self):
+        # Arrange
+        asset = make_visible(
+            baker.make(
+                Asset,
+                name_en="King Fahd Mushaf",
+                name_ar="مصحف الملك فهد",
+                category=CategoryChoice.MUSHAF,
+                status=StatusChoice.READY,
+            )
+        )
+
+        # Act
+        response = self.client.get("/cms-api/assets/", data={"search": "الملك"}, headers={"accept-language": "en"})
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual([asset.id], [row["id"] for row in response.json()["results"]])
 
     def test_list_asset_should_include_is_open_access_field(self):
         # Arrange
@@ -688,8 +763,7 @@ class ListAssetTest(BaseTestCase):
         )
 
     def _add_timing(self, quality: RecitationQuality) -> None:
-        track = baker.make(
-            RecitationSurahTrack,
+        track = baker_served_track(
             asset=quality.asset,
             quality=quality,
             surah_number=1,
@@ -730,8 +804,7 @@ class ListAssetTest(BaseTestCase):
     def test_list_asset_where_recitation_has_no_ayah_timings_should_report_has_ayah_timings_false(self):
         # Arrange
         asset = self._make_recitation("Untimed Recitation")
-        baker.make(
-            RecitationSurahTrack,
+        baker_served_track(
             asset=asset,
             quality=asset.recitation_qualities.get(is_default=True),
             surah_number=1,

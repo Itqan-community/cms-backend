@@ -126,7 +126,7 @@ def process_repository_dependabot_update(self, watched_repo_id: int, asset_versi
     """Process a single repository for an asset version bump with automatic rate-limit backoff."""
     try:
         watched_repo = WatchedRepository.objects.get(pk=watched_repo_id)
-        asset_version = AssetVersion.objects.select_related("asset").get(pk=asset_version_id)
+        asset_version = AssetVersion.objects.select_related("asset", "asset__shelf").get(pk=asset_version_id)
     except (WatchedRepository.DoesNotExist, AssetVersion.DoesNotExist) as exc:
         logger.warning(
             "process_repository_dependabot_update: entity not found [repo_id=%d, version_id=%d, error=%s]",

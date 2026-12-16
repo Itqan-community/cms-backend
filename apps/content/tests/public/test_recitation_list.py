@@ -12,11 +12,11 @@ from apps.content.models import (
     RecitationAyahTiming,
     RecitationQuality,
     RecitationSentenceTiming,
-    RecitationSurahTrack,
     Reciter,
     Riwayah,
     StatusChoice,
 )
+from apps.content.tests.served_tracks import baker_served_track, served_track
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
 from apps.users.models import User
@@ -59,11 +59,11 @@ class RecitationsListTest(BaseTestCase):
         )
 
         mp3_file = SimpleUploadedFile("a.mp3", b"fake-bytes")
-        RecitationSurahTrack.objects.create(asset=self.asset1, surah_number=1, audio_file=mp3_file)
+        served_track(asset=self.asset1, surah_number=1, audio_file=mp3_file)
         mp3_file2 = SimpleUploadedFile("b.mp3", b"fake-bytes-2")
-        RecitationSurahTrack.objects.create(asset=self.asset1, surah_number=2, audio_file=mp3_file2)
+        served_track(asset=self.asset1, surah_number=2, audio_file=mp3_file2)
         mp3_file3 = SimpleUploadedFile("c.mp3", b"fake-bytes-3")
-        RecitationSurahTrack.objects.create(asset=self.asset2, surah_number=1, audio_file=mp3_file3)
+        served_track(asset=self.asset2, surah_number=1, audio_file=mp3_file3)
 
         # Assets that should NOT be returned
         baker.make(
@@ -228,8 +228,7 @@ class RecitationsListTest(BaseTestCase):
     # ── Timing level ──────────────────────────────────────────
 
     def _add_timing(self, asset, quality=None):
-        track = baker.make(
-            RecitationSurahTrack,
+        track = baker_served_track(
             asset=asset,
             quality=quality or asset.recitation_qualities.get(is_default=True),
             surah_number=108,

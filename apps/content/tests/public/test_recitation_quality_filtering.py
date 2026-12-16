@@ -16,6 +16,7 @@ from apps.content.models import (
     RecitationSurahTrack,
     StatusChoice,
 )
+from apps.content.tests.served_tracks import ServeNewRecitationsMixin, serve_quality, served_track
 from apps.core.ninja_utils.paginations import DEFAULT_PAGE_SIZE
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
@@ -70,7 +71,7 @@ class QualityCacheTokenTest(BaseTestCase):
         self.assertLessEqual(len(token), 32)
 
 
-class PublicRecitationQualityFilteringTest(BaseTestCase):
+class PublicRecitationQualityFilteringTest(ServeNewRecitationsMixin, BaseTestCase):
     """
     Covers the public contract for qualities: omitting ?quality must behave exactly as it
     did before qualities existed, and naming one must serve that variant only.
@@ -94,7 +95,7 @@ class PublicRecitationQualityFilteringTest(BaseTestCase):
 
         # Default quality: surahs 1 and 2. Echo quality: surah 1 only, different duration.
         for surah_number in (1, 2):
-            RecitationSurahTrack.objects.create(
+            served_track(
                 asset=self.asset,
                 quality=self.default_quality,
                 surah_number=surah_number,
@@ -102,7 +103,7 @@ class PublicRecitationQualityFilteringTest(BaseTestCase):
                 size_bytes=512,
                 audio_file=SimpleUploadedFile(f"{surah_number:03}.mp3", b"dummy"),
             )
-        self.echo_track = RecitationSurahTrack.objects.create(
+        self.echo_track = served_track(
             asset=self.asset,
             quality=self.echo_quality,
             surah_number=1,
@@ -192,7 +193,7 @@ class PublicRecitationQualityFilteringTest(BaseTestCase):
     def test_list_tracks_where_quality_is_arabic_name_should_return_that_quality(self):
         # Arrange
         arabic = RecitationQuality.objects.create(asset=self.asset, name="مع صدى", name_ar="مع صدى")
-        RecitationSurahTrack.objects.create(
+        served_track(
             asset=self.asset,
             quality=arabic,
             surah_number=3,
@@ -215,7 +216,7 @@ class PublicRecitationQualityFilteringTest(BaseTestCase):
         # Arrange - a quality literally *named* "with-echo", colliding with the other
         # quality's slug. The slug is the canonical identifier and must win.
         named_like_a_slug = RecitationQuality.objects.create(asset=self.asset, name="with-echo", name_en="with-echo")
-        RecitationSurahTrack.objects.create(
+        served_track(
             asset=self.asset,
             quality=named_like_a_slug,
             surah_number=4,
@@ -245,9 +246,9 @@ class PublicRecitationQualityFilteringTest(BaseTestCase):
         self.assertEqual(404, response.status_code, response.content)
         self.assertEqual("quality_not_found", response.json()["error_name"])
 
-    def test_list_tracks_where_quality_exists_but_empty_should_return_empty_200(self):
+    def test_list_tracks_where_quality_published_but_empty_should_return_empty_200(self):
         # Arrange
-        RecitationQuality.objects.create(asset=self.asset, name="Video", name_en="Video")
+        serve_quality(RecitationQuality.objects.create(asset=self.asset, name="Video", name_en="Video"))
         self.authenticate_client(self.app)
 
         # Act
@@ -256,6 +257,20 @@ class PublicRecitationQualityFilteringTest(BaseTestCase):
         # Assert
         self.assertEqual(200, response.status_code, response.content)
         self.assertEqual([], response.json()["results"])
+
+    def test_list_tracks_where_quality_has_no_published_version_should_return_404(self):
+        # Arrange - drafts exist, but nothing of the quality was published (B40)
+        video = RecitationQuality.objects.create(asset=self.asset, name="Video", name_en="Video")
+        RecitationQuality.objects.filter(pk=video.pk).update(published_version=None)
+        RecitationSurahTrack.objects.create(asset=self.asset, quality=video, surah_number=1, audio_file="x/001.mp3")
+        self.authenticate_client(self.app)
+
+        # Act
+        response = self.client.get(f"/recitations/{self.asset.id}/?quality=video")
+
+        # Assert
+        self.assertEqual(404, response.status_code, response.content)
+        self.assertEqual("quality_not_found", response.json()["error_name"])
 
     def test_list_tracks_where_two_qualities_requested_should_not_share_cache_entries(self):
         # Arrange - this is the regression that would serve one variant's audio for another
@@ -310,8 +325,22 @@ class PublicRecitationQualityFilteringTest(BaseTestCase):
         recitation = next(r for r in response.json()["results"] if r["id"] == self.asset.id)
         self.assertEqual(
             [
-                {"name": "Default", "slug": "default", "is_default": True},
-                {"name": "With echo", "slug": "with-echo", "is_default": False},
+                {
+                    "name": "Default",
+                    "slug": "default",
+                    "is_default": True,
+                    "generated": False,
+                    "generated_from": None,
+                    "bitrate_kbps": None,
+                },
+                {
+                    "name": "With echo",
+                    "slug": "with-echo",
+                    "is_default": False,
+                    "generated": False,
+                    "generated_from": None,
+                    "bitrate_kbps": None,
+                },
             ],
             recitation["qualities"],
         )
@@ -328,7 +357,8 @@ class PublicRecitationQualityFilteringTest(BaseTestCase):
                 reciter=baker.make("content.Reciter", name=f"Reciter {index}"),
                 riwayah=baker.make("content.Riwayah", name=f"Riwayah {index}"),
             )
-            RecitationQuality.objects.create(asset=extra, name="With echo", name_en="With echo")
+            serve_quality(extra.recitation_qualities.get(is_default=True))
+            serve_quality(RecitationQuality.objects.create(asset=extra, name="With echo", name_en="With echo"))
         self.authenticate_client(self.app)
 
         # Act
@@ -343,7 +373,9 @@ class PublicRecitationQualityFilteringTest(BaseTestCase):
         self.assertTrue(all(len(r["qualities"]) == 2 for r in response.json()["results"]))
 
         quality_queries = [q["sql"] for q in captured.captured_queries if "content_recitationquality" in q["sql"]]
-        prefetch_queries = [sql for sql in quality_queries if 'FROM "content_recitationquality"' in sql]
+        # The listing's served-quality EXISTS subquery reads the table too; only a SELECT of
+        # quality rows is a fetch.
+        prefetch_queries = [sql for sql in quality_queries if sql.startswith('SELECT "content_recitationquality"."id"')]
         self.assertEqual(1, len(prefetch_queries), prefetch_queries)
 
     def test_list_tracks_where_timings_differ_per_quality_should_return_the_requested_variant(self):
@@ -371,7 +403,16 @@ class PublicRecitationQualityFilteringTest(BaseTestCase):
         self.assertEqual(200, response.status_code, response.content)
         recitation = next(r for r in response.json()["results"] if r["id"] == self.asset.id)
         self.assertEqual(
-            [{"name": "Default", "slug": "default", "is_default": True}],
+            [
+                {
+                    "name": "Default",
+                    "slug": "default",
+                    "is_default": True,
+                    "generated": False,
+                    "generated_from": None,
+                    "bitrate_kbps": None,
+                }
+            ],
             recitation["qualities"],
         )
 

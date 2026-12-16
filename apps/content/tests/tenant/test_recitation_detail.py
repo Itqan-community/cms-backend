@@ -10,9 +10,9 @@ from apps.content.models import (
     AssetAccessRequest,
     AssetTemplateChoice,
     CategoryChoice,
-    RecitationSurahTrack,
     StatusChoice,
 )
+from apps.content.tests.served_tracks import baker_served_track
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
 from apps.users.models import User
@@ -42,8 +42,7 @@ class RecitationTracksTest(BaseTestCase):
 
     def test_list_recitation_tracks_should_return_tracks_ordered_by_surah_number(self):
         # Arrange
-        baker.make(
-            RecitationSurahTrack,
+        baker_served_track(
             asset=self.asset,
             quality=self.asset.recitation_qualities.get(is_default=True),
             surah_number=2,
@@ -51,8 +50,7 @@ class RecitationTracksTest(BaseTestCase):
             size_bytes=1024,
             audio_file=SimpleUploadedFile(name="test.mp3", content=b"dummy", content_type="audio/mpeg"),
         )
-        baker.make(
-            RecitationSurahTrack,
+        baker_served_track(
             asset=self.asset,
             quality=self.asset.recitation_qualities.get(is_default=True),
             surah_number=1,
@@ -83,8 +81,7 @@ class RecitationTracksTest(BaseTestCase):
 
     def test_list_recitation_tracks_should_return_tracks_only_for_request_publisher(self):
         # Arrange
-        baker.make(
-            RecitationSurahTrack,
+        baker_served_track(
             asset=self.asset,
             quality=self.asset.recitation_qualities.get(is_default=True),
             surah_number=2,
@@ -92,8 +89,7 @@ class RecitationTracksTest(BaseTestCase):
             size_bytes=1024,
             audio_file=SimpleUploadedFile(name="test.mp3", content=b"dummy", content_type="audio/mpeg"),
         )
-        baker.make(
-            RecitationSurahTrack,
+        baker_served_track(
             asset=self.asset,
             quality=self.asset.recitation_qualities.get(is_default=True),
             surah_number=1,
@@ -116,8 +112,7 @@ class RecitationTracksTest(BaseTestCase):
             reciter=baker.make("content.Reciter", name="Test Reciter2"),
             riwayah=baker.make("content.Riwayah", name="Test Riwayah2"),
         )
-        baker.make(
-            RecitationSurahTrack,
+        baker_served_track(
             asset=asset2,
             quality=asset2.recitation_qualities.get(is_default=True),
             surah_number=3,
@@ -145,8 +140,7 @@ class RecitationTracksTest(BaseTestCase):
     def test_list_recitation_tracks_should_include_audio_url_when_audio_file_exists(self):
         # Arrange
         audio_file = SimpleUploadedFile("test.mp3", b"dummy", content_type="audio/mpeg")
-        baker.make(
-            RecitationSurahTrack,
+        baker_served_track(
             asset=self.asset,
             quality=self.asset.recitation_qualities.get(is_default=True),
             surah_number=1,
@@ -174,8 +168,7 @@ class RecitationTracksTest(BaseTestCase):
         reciter = self.asset.reciter
         reciter.image_url = SimpleUploadedFile("reciter.png", b"png", content_type="image/png")
         reciter.save()
-        baker.make(
-            RecitationSurahTrack,
+        baker_served_track(
             asset=self.asset,
             quality=self.asset.recitation_qualities.get(is_default=True),
             surah_number=1,
@@ -244,8 +237,7 @@ class RestrictedRecitationTracksTest(BaseTestCase):
             reciter=baker.make("content.Reciter", name="Restricted Reciter"),
             riwayah=baker.make("content.Riwayah", name="Restricted Riwayah"),
         )
-        baker.make(
-            RecitationSurahTrack,
+        baker_served_track(
             asset=self.asset,
             quality=self.asset.recitation_qualities.get(is_default=True),
             surah_number=1,

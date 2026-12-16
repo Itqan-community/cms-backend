@@ -14,6 +14,7 @@ from apps.content.models import (
     Riwayah,
     StatusChoice,
 )
+from apps.content.tests.served_tracks import serve_quality
 from apps.core.permissions import PermissionChoice
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher, PublisherMember
@@ -93,7 +94,8 @@ class TimingUploadBaseTest(BaseTestCase):
 
 class TimingUploadSuccessTest(TimingUploadBaseTest):
     def test_upload_timing_where_valid_files_should_return_200(self):
-        # Arrange
+        # Arrange: a published quality, whose export is served.
+        serve_quality(self.asset.recitation_qualities.get(is_default=True))
         self.authenticate_user(self.staff_user)
         self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPLOAD_TIMING)
         timing_file = make_timing_file(surah_number=1)

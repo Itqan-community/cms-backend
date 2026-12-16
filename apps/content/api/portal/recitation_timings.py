@@ -4,12 +4,17 @@ from datetime import datetime
 from typing import Any, Literal
 
 from django.db import transaction
+from django.db.models import IntegerField
+from django.db.models.fields.json import KT
+from django.db.models.functions import Cast
 from ninja import Field, Schema
 
+from apps.content.api.portal.asset_content import OPEN_ISSUE_STATUSES
 from apps.content.cache import invalidate_recitation_quality_cache
-from apps.content.models import RecitationQuality
+from apps.content.models import ContentIssueReport, RecitationQuality
+from apps.content.services.admin.recitation_quality_generation_service import schedule_generated_timings_sync
 from apps.content.services.admin.recitation_track_timings_service import RecitationTrackTimingsService
-from apps.content.tasks import slice_recitation_track_task, sync_recitations_json_task
+from apps.content.tasks import sync_recitations_json_task
 from apps.core.ninja_utils.errors import NinjaErrorResponse
 from apps.core.ninja_utils.permission_required import permission_required
 from apps.core.ninja_utils.request import Request
@@ -88,6 +93,72 @@ def get_track_timings(request: Request, track_id: int):
     service = RecitationTrackTimingsService()
     track = service.get_track(track_id, request.publisher_q("asset__publisher"))
     return service.read(track)
+
+
+class TrackIssueSourceAppOut(Schema):
+    name: str
+    slug: str
+
+
+class TrackIssueOut(Schema):
+    id: int
+    description: str
+    status: ContentIssueReport.StatusChoice
+    created_at: datetime
+    source_app: TrackIssueSourceAppOut | None = Field(
+        None, description="The app that sent the report on behalf of one of its users; null for a report made on Fanar"
+    )
+
+
+class TrackIssueGroupOut(Schema):
+    """The open issue reports on one ayah of the track's surah."""
+
+    ayah_key: str
+    ayah: int
+    issues: list[TrackIssueOut] = Field(..., description="Oldest first")
+
+
+@router.get(
+    "recitation-tracks/{int:track_id}/issues/",
+    response={
+        200: list[TrackIssueGroupOut],
+        401: NinjaErrorResponse[Literal["authentication_error"]],
+        403: NinjaErrorResponse[Literal["permission_denied"]],
+        404: NinjaErrorResponse[Literal["track_not_found"]],
+    },
+)
+@permission_required([permission_class(PermissionChoice.PORTAL_READ_RECITATION)])
+def list_track_issues(request: Request, track_id: int):
+    """The open (pending / under review) issue reports on the track's surah, grouped by ayah.
+
+    Reports name a surah and ayah of the recitation, not a quality, so every quality's track of
+    a surah shows the same reports. Reports without an ayah are left out: no ayah can show them.
+    """
+    track = RecitationTrackTimingsService().get_track(track_id, request.publisher_q("asset__publisher"))
+    reports = (
+        ContentIssueReport.objects.filter(
+            asset_id=track.asset_id,
+            status__in=OPEN_ISSUE_STATUSES,
+            context__surah__isnull=False,
+            context__ayah__isnull=False,
+        )
+        .annotate(surah=Cast(KT("context__surah"), IntegerField()), ayah=Cast(KT("context__ayah"), IntegerField()))
+        .filter(surah=track.surah_number)
+        .select_related("source_app")
+        .only("id", "description", "status", "created_at", "source_app__name", "source_app__slug")
+        .order_by("ayah", "created_at", "id")
+    )
+    groups: dict[int, dict] = {}
+    for report in reports:
+        group = groups.get(report.ayah)
+        if group is None:
+            group = groups[report.ayah] = {
+                "ayah_key": f"{track.surah_number}:{report.ayah}",
+                "ayah": report.ayah,
+                "issues": [],
+            }
+        group["issues"].append(report)
+    return list(groups.values())
 
 
 # The timing columns are 32-bit integers (PositiveIntegerField).
@@ -169,7 +240,8 @@ class TimingsConflictExtra(Schema):
     response={
         200: TrackTimingsSaveOut,
         400: NinjaErrorResponse[Literal["validation_error"], list[TimingValidationErrorItem] | list[dict[str, Any]]]
-        | NinjaErrorResponse[Literal["track_duration_unknown"]],
+        | NinjaErrorResponse[Literal["track_duration_unknown"]]
+        | NinjaErrorResponse[Literal["generated_quality_read_only"]],
         401: NinjaErrorResponse[Literal["authentication_error"]],
         403: NinjaErrorResponse[Literal["permission_denied"]],
         404: NinjaErrorResponse[Literal["track_not_found"]],
@@ -203,11 +275,16 @@ def save_track_timings(request: Request, track_id: int, data: TrackTimingsIn):
             words=[item.dict() for item in data.words],
             sentences=None if data.sentences is None else [item.dict() for item in data.sentences],
         )
+        if changed:
+            # Generated (lower-bitrate) copies of this track get the new timings too.
+            schedule_generated_timings_sync(track_ids=[timings.track_id])
         if ayahs_changed:
-            asset_id, quality_id, track_id_ = timings.asset_id, timings.quality_id, timings.track_id
+            asset_id, quality_id = timings.asset_id, timings.quality_id
 
-            # The timings are committed by now: each step runs (and fails) on its own so a failed
-            # JSON rebuild neither turns the saved request into a 500 nor skips the cache and slicing.
+            # The editor saves the draft (B40): nothing served changes and drafts are never
+            # sliced; the export rebuild is a no-op unless the published content differs.
+            # Each step runs (and fails) on its own so a failed JSON rebuild neither turns the
+            # saved request into a 500 nor skips the cache.
             # The export rebuild retries on its own (with backoff) if storage fails.
             transaction.on_commit(
                 lambda: sync_recitations_json_task.delay(asset_id=asset_id, quality_id=quality_id), robust=True
@@ -215,9 +292,6 @@ def save_track_timings(request: Request, track_id: int, data: TrackTimingsIn):
             transaction.on_commit(
                 lambda: invalidate_recitation_quality_cache(asset_id, RecitationQuality.objects.get(pk=quality_id)),
                 robust=True,
-            )
-            transaction.on_commit(
-                lambda: slice_recitation_track_task.delay(track_id_, ayah_keys=ayahs_changed), robust=True
             )
 
     return TrackTimingsSaveOut(**timings.__dict__, changed=changed)

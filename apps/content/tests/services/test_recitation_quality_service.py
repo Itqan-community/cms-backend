@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from django.core.files.uploadedfile import SimpleUploadedFile
 from model_bakery import baker
 
@@ -6,6 +8,7 @@ from apps.content.repositories.recitation import RecitationRepository
 from apps.content.services.recitation import RecitationService
 from apps.content.services.recitation_quality import RecitationQualityService
 from apps.content.services.recitation_quality_resolution import find_quality_by_token
+from apps.content.tests.served_tracks import served_track
 from apps.core.ninja_utils.errors import ItqanError
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
@@ -122,6 +125,44 @@ class RecitationQualityServiceTest(BaseTestCase):
 
         self.assertEqual(ctx.exception.error_name, "quality_name_required")
 
+    def test_update_quality_where_other_language_renamed_meanwhile_should_keep_that_rename(self):
+        # Arrange: an English rename commits after this Arabic rename loaded the quality.
+        echo = RecitationQuality.objects.create(asset=self.asset, name="مع صدى", name_ar="مع صدى", name_en="With echo")
+        lock = self.service.repo.lock_quality
+
+        def english_rename_commits_first(quality_id):
+            RecitationQuality.objects.filter(pk=quality_id).update(name_en="With reverb")
+            lock(quality_id)
+
+        # Act
+        with patch.object(self.service.repo, "lock_quality", side_effect=english_rename_commits_first):
+            self.service.update_quality(asset_id=self.asset.id, quality_slug=echo.slug, fields={"name_ar": "مع رنين"})
+
+        # Assert
+        echo.refresh_from_db()
+        self.assertEqual(("مع رنين", "With reverb"), (echo.name_ar, echo.name_en))
+
+    def test_update_quality_where_other_language_cleared_meanwhile_should_refuse_leaving_no_name(self):
+        # Arrange: a rename clearing the Arabic name commits after this one, clearing English, loaded it.
+        echo = RecitationQuality.objects.create(asset=self.asset, name="مع صدى", name_ar="مع صدى", name_en="With echo")
+        lock = self.service.repo.lock_quality
+
+        def arabic_cleared_first(quality_id):
+            RecitationQuality.objects.filter(pk=quality_id).update(name_ar="")
+            lock(quality_id)
+
+        # Act
+        with (
+            patch.object(self.service.repo, "lock_quality", side_effect=arabic_cleared_first),
+            self.assertRaises(ItqanError) as ctx,
+        ):
+            self.service.update_quality(asset_id=self.asset.id, quality_slug=echo.slug, fields={"name_en": ""})
+
+        # Assert
+        self.assertEqual("quality_name_required", ctx.exception.error_name)
+        echo.refresh_from_db()
+        self.assertEqual("With echo", echo.name_en)
+
     def test_delete_quality_where_quality_is_default_should_raise_cannot_delete_default_quality(self):
         # Arrange / Act / Assert
         with self.assertRaises(ItqanError) as ctx:
@@ -130,6 +171,21 @@ class RecitationQualityServiceTest(BaseTestCase):
         self.assertEqual(ctx.exception.error_name, "cannot_delete_default_quality")
         self.assertEqual(ctx.exception.status_code, 400)
         self.assertTrue(RecitationQuality.objects.filter(id=self.default_quality.id).exists())
+
+    def test_delete_quality_where_it_has_generated_qualities_should_clear_their_caches_too(self):
+        # Arrange
+        echo = RecitationQuality.objects.create(asset=self.asset, name="With echo", name_en="With echo")
+        copy = RecitationQuality.objects.create(
+            asset=self.asset, name="64 kbps", name_en="64 kbps", generated_from=echo, generated_bitrate_kbps=64
+        )
+
+        # Act
+        with patch("apps.content.services.recitation_quality.invalidate_recitation_quality_cache") as invalidate:
+            self.service.delete_quality(asset_id=self.asset.id, quality_slug=echo.slug)
+
+        # Assert
+        self.assertEqual({echo.slug, copy.slug}, {c.args[1].slug for c in invalidate.call_args_list})
+        self.assertFalse(RecitationQuality.objects.filter(pk=copy.pk).exists())
 
     def test_delete_quality_where_quality_is_variant_should_delete_it_and_its_tracks(self):
         # Arrange
@@ -307,13 +363,13 @@ class RecitationServiceQualityScopingTest(BaseTestCase):
         self.service = RecitationService(RecitationRepository())
 
         for surah_number in (1, 2):
-            RecitationSurahTrack.objects.create(
+            served_track(
                 asset=self.asset,
                 quality=self.default_quality,
                 surah_number=surah_number,
                 audio_file=SimpleUploadedFile(f"{surah_number:03}.mp3", b"x"),
             )
-        RecitationSurahTrack.objects.create(
+        served_track(
             asset=self.asset,
             quality=self.echo_quality,
             surah_number=1,

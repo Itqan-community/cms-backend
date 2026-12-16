@@ -19,7 +19,11 @@ from apps.content.models import (
     CategoryChoice,
 )
 from apps.core.ninja_utils.errors import ItqanError
+from apps.package_manager.models import Shelf
 from apps.package_manager.repositories.package_registry import PackageRegistryRepository
+from apps.package_manager.repositories.shelf import ShelfRepository
+from apps.package_manager.services.package_formats import check_format
+from apps.package_manager.services.shelf import shelf_address, shelf_not_found, shelf_suspended, split_shelf_address
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import AnonymousUser
@@ -294,6 +298,10 @@ class PackageRequest:
     # The manifest's range when ``version`` is a lockfile pin; only used to
     # report the newest version the range allows.
     constraint: str | None = None
+    # File format to serve; None means the version's stored file.
+    format: str | None = None
+    # ``<owner>/<shelf>`` for a community package; None for an official one.
+    shelf: str | None = None
 
 
 class CatalogAccess(StrEnum):
@@ -354,6 +362,8 @@ class ResolvedPackage:
     # request's range allows (None when the request has no range).
     latest_version: str | None = None
     latest_in_range: str | None = None
+    # The requested file format (normalized); None for the stored file.
+    format: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -409,6 +419,54 @@ class PackageRegistryService:
         raises `asset_not_found(slug)` when it reaches it, keeping its own error order."""
         return self.repo.get_assets_by_slugs(slugs)
 
+    def find_shelf(self, address: str) -> Shelf:
+        """The shelf at ``<owner>/<shelf>``. Raises 404 ``shelf_not_found`` when there is
+        none and 410 ``shelf_suspended`` when Itqan took it down."""
+        parts = split_shelf_address(address)
+        shelf = ShelfRepository().get_by_address(*parts) if parts else None
+        if shelf is None:
+            raise shelf_not_found(address)
+        if shelf.is_suspended:
+            raise shelf_suspended(shelf)
+        return shelf
+
+    def list_shelves(self) -> QuerySet[Shelf]:
+        """Shelves consumers can install from (not suspended), with their package counts."""
+        return ShelfRepository().list_public()
+
+    def package_not_found(self, slug: str, shelf: str | None) -> ItqanError:
+        """The error for a slug with no installable asset: a missing or suspended shelf
+        explains it better than the slug."""
+        if shelf is None:
+            return asset_not_found(slug)
+        self.find_shelf(shelf)  # raises for a missing or suspended shelf
+        return ItqanError(
+            error_name="asset_not_found",
+            message=_("The shelf {shelf} has no package {slug}.").format(shelf=shelf, slug=slug),
+            status_code=404,
+        )
+
+    @staticmethod
+    def ensure_on_shelf(asset: Asset, shelf: str | None) -> None:
+        """Official packages install by their bare slug and community ones only through
+        their shelf (``<owner>/<shelf>/<slug>``), so a community package can never pass
+        for an official one. Raises 404 ``asset_not_found`` when the request names the
+        package from the wrong place."""
+        actual = shelf_address(asset)
+        if actual == shelf:
+            return
+        if actual is None:
+            message = _("The shelf {shelf} has no package {slug}.").format(shelf=shelf, slug=asset.slug)
+        elif shelf is None:
+            message = _("{slug} is a community package; install it as {shelf}/{slug}.").format(
+                slug=asset.slug, shelf=actual
+            )
+        else:
+            message = _("{slug} is on the shelf {actual}, not {shelf}.").format(
+                slug=asset.slug, actual=actual, shelf=shelf
+            )
+        raise ItqanError(error_name="asset_not_found", message=message, status_code=404)
+
     def resolve_single(
         self,
         slug: str,
@@ -417,6 +475,7 @@ class PackageRegistryService:
         language: str | None = None,
         asset: Asset | None = None,
         range_constraint: str | None = None,
+        format: str | None = None,
     ) -> ResolvedPackage:
         """Resolve a single asset slug + constraint to a concrete AssetVersion.
 
@@ -424,6 +483,8 @@ class PackageRegistryService:
         scoped to ``language`` (or the asset's source language when None).
         ``range_constraint`` is the manifest's range when ``version_constraint``
         is a lockfile pin; it only sets the result's ``latest_in_range``.
+        ``format`` asks for the file in another format (400 ``format_not_available``
+        when the asset isn't served in it).
 
         Raises ItqanError on failure with the appropriate error_name and status_code.
         """
@@ -437,6 +498,7 @@ class PackageRegistryService:
                     status_code=404,
                 )
         self._ensure_installable(asset)
+        file_format = check_format(asset, format)
 
         # 2. Pick the language rendition whose timeline is resolved.
         asset_language = self.repo.get_available_language(asset, language)
@@ -527,6 +589,7 @@ class PackageRegistryService:
                 withdrawn=best_av.pk in withdrawn_ids,
                 latest_version=latest_version,
                 latest_in_range=_newest_in_range(released, range_constraint),
+                format=file_format,
             )
 
         # 9. Range constraint: only released versions; no match -> 400.
@@ -554,6 +617,7 @@ class PackageRegistryService:
             requested_constraint=version_constraint,
             latest_version=latest_version,
             latest_in_range=_best_sv.to_canonical_string(),
+            format=file_format,
         )
 
     def resolve_manifest(
@@ -592,6 +656,7 @@ class PackageRegistryService:
                 language=request.language,
                 asset=pre_fetched,
                 range_constraint=request.constraint,
+                format=request.format,
             )
             result.name = name
             results.append(result)
@@ -605,9 +670,10 @@ class PackageRegistryService:
         category: str | None = None,
         tag: str | None = None,
         user: User | AnonymousUser | None = None,
+        shelf: Shelf | None = None,
     ) -> QuerySet[Asset]:
         """Installable assets, annotated with ``user``'s access to each (see
-        :meth:`catalog_access`)."""
+        :meth:`catalog_access`): the official ones, or ``shelf``'s."""
         return self.repo.prefetch_catalog_renditions(
             self.repo.list_installable_assets(
                 open_access=open_access,
@@ -615,6 +681,7 @@ class PackageRegistryService:
                 tag=tag,
                 exclude_categories=NON_INSTALLABLE_CATEGORIES,
                 user=user,
+                shelf=shelf,
             )
         )
 
@@ -710,8 +777,15 @@ class PackageRegistryService:
         qualifies needs no version history. Only a language failing that check
         (say, its published version was removed) gets the catalog's full
         computation.
+
+        A community package is looked up among its shelf's packages, as
+        ``GET /packages/?shelf=`` lists them; a suspended shelf installs nothing.
+        Reads ``asset.shelf``, so load it with the asset (``select_related("shelf")``).
         """
-        if not self.list_installable_assets().filter(pk=asset.pk).exists():
+        shelf = asset.shelf if asset.shelf_id else None
+        if shelf is not None and shelf.is_suspended:
+            return []
+        if not self.list_installable_assets(shelf=shelf).filter(pk=asset.pk).exists():
             return []
         published_category = asset.category in PUBLISHED_VERSION_CATEGORIES
         languages: list[AssetLanguage] = []

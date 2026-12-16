@@ -24,6 +24,15 @@ def reject_renamed_folder_param(request: HttpRequest) -> None:
         )
 
 
+def is_served_quality(quality: RecitationQuality) -> bool:
+    """Whether consumers may get this quality: visible, and with a published version (B40).
+
+    A quality with no published version has no served tracks, so public and tenant
+    surfaces treat it exactly like a hidden one.
+    """
+    return quality.is_visible and quality.published_version_id is not None
+
+
 def sorted_asset_qualities(asset: Asset) -> list[RecitationQuality]:
     """
     An asset's qualities, default first then alphabetically.
@@ -36,9 +45,10 @@ def sorted_asset_qualities(asset: Asset) -> list[RecitationQuality]:
 
 
 def visible_asset_qualities(asset: Asset) -> list[RecitationQuality]:
-    """Public/tenant list shape: visible qualities only, same sort as ``sorted_asset_qualities``."""
+    """Public/tenant list shape: served qualities only (visible and published), same sort as
+    ``sorted_asset_qualities``."""
     return sorted(
-        (f for f in asset.recitation_qualities.all() if f.is_visible),
+        (f for f in asset.recitation_qualities.all() if is_served_quality(f)),
         key=lambda f: (not f.is_default, f.name or ""),
     )
 
@@ -57,14 +67,14 @@ def find_quality_by_token(asset_id: int, token: str, *, require_visible: bool = 
     default one when present and otherwise the oldest. That is deterministic rather
     than arbitrary; callers wanting an exact target should pass the slug.
 
-    When ``require_visible`` is True (public/tenant reads), hidden qualities resolve as
-    not found so callers can raise ``quality_not_found``.
+    When ``require_visible`` is True (public/tenant reads), hidden qualities and qualities
+    with no published version resolve as not found so callers can raise ``quality_not_found``.
 
     Returns None when nothing matches, so the caller can raise ``quality_not_found``.
     """
     by_slug = RecitationQuality.objects.filter(asset_id=asset_id, slug=token).first()
     if by_slug is not None:
-        if require_visible and not by_slug.is_visible:
+        if require_visible and not is_served_quality(by_slug):
             return None
         return by_slug
 
@@ -74,7 +84,7 @@ def find_quality_by_token(asset_id: int, token: str, *, require_visible: bool = 
         .order_by("-is_default", "id")
         .first()
     )
-    if matched is not None and require_visible and not matched.is_visible:
+    if matched is not None and require_visible and not is_served_quality(matched):
         return None
     return matched
 
@@ -86,6 +96,9 @@ def resolve_quality_for_asset(asset_id: int, quality_id: int | None) -> Recitati
     An explicit ``quality_id`` must belong to this asset, so a caller cannot write
     tracks or timings into another recitation's variant. Shared by the audio upload
     and ayah-timing upload paths, which must agree on this rule.
+
+    A generated quality (lower-bitrate copies the server made) is refused: its tracks
+    and timings follow its source quality and are rewritten from it.
     """
     if quality_id is not None:
         quality = RecitationQuality.objects.filter(id=quality_id, asset_id=asset_id).first()
@@ -97,6 +110,7 @@ def resolve_quality_for_asset(asset_id: int, quality_id: int | None) -> Recitati
                 ),
                 status_code=404,
             )
+        refuse_generated_quality(quality)
         return quality
 
     default_quality = RecitationQuality.objects.filter(asset_id=asset_id, is_default=True).first()
@@ -106,4 +120,17 @@ def resolve_quality_for_asset(asset_id: int, quality_id: int | None) -> Recitati
             message=_("This recitation has no default quality."),
             status_code=404,
         )
+    refuse_generated_quality(default_quality)
     return default_quality
+
+
+def refuse_generated_quality(quality: RecitationQuality) -> None:
+    """Refuse writing tracks or timings into a generated quality (they are copied from its source)."""
+    if quality.generated_from_id:
+        raise ItqanError(
+            error_name="generated_quality_read_only",
+            message=_(
+                "This quality is generated from another quality. Upload audio or timings to the source quality instead."
+            ),
+            status_code=400,
+        )

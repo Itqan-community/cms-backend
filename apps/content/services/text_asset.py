@@ -38,6 +38,7 @@ from apps.content.services.asset_slug import AssetSlugService
 from apps.content.services.mushaf_layout import MushafLayoutService
 from apps.content.version_text import VersionText
 from apps.core.ninja_utils.errors import ItqanError
+from apps.package_manager.services.shelf import guard_shelf_suspension
 from apps.publishers.models import Publisher
 
 logger = logging.getLogger(__name__)
@@ -269,6 +270,7 @@ class TextAssetService:
             )
 
         guard_channel_changes(asset, fields)
+        guard_shelf_suspension(asset, fields)
 
         if fields.get("tags") is None:
             fields.pop("tags", None)

@@ -264,6 +264,18 @@ class Asset(DeleteFilesOnDeleteMixin, BaseModel):
         blank=True,
         help_text="Year of recording for recitation assets",
     )
+    generate_lower_qualities = models.BooleanField(
+        default=False,
+        help_text=(
+            "Recitation assets: default for new track uploads. When on, the server transcodes each uploaded "
+            "track into the lower bitrates in generated_bitrates_kbps, each kept as its own generated quality."
+        ),
+    )
+    generated_bitrates_kbps = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Recitation assets: default MP3 bitrates (kbps) to generate from uploads, e.g. [128, 64].",
+    )
 
     is_external = models.BooleanField(
         default=False,
@@ -301,6 +313,14 @@ class Asset(DeleteFilesOnDeleteMixin, BaseModel):
     in_tenants = models.BooleanField(
         default=True,
         help_text="Distribution channel: served by the publisher tenant API.",
+    )
+    shelf = models.ForeignKey(
+        "package_manager.Shelf",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="assets",
+        help_text="Community shelf the asset is published on; empty for official packages",
     )
 
     class Meta:
@@ -491,11 +511,12 @@ class Asset(DeleteFilesOnDeleteMixin, BaseModel):
         skipping versions an admin removed (a published version can't be removed).
         """
         if self.category not in PUBLISHED_VERSION_CATEGORIES:
+            # A recitation's numbered versions (snapshots of a quality) are not files to
+            # download: consumers get the live JSON export row, as before versions existed.
             return (
                 self.versions.filter(
-                    state=VersionStateChoice.PUBLISHED,
+                    served_newest_wins_version_q(self.category),
                     asset_language__language=language or self.language,
-                    removed_at__isnull=True,
                 )
                 .order_by("-created_at")
                 .first()
@@ -638,6 +659,18 @@ class AssetLanguage(BaseModel):
         return f"AssetLanguage(asset_id={self.asset_id}, language={self.language}, source={self.is_source})"
 
 
+def served_newest_wins_version_q(category: str) -> models.Q:
+    """The versions a newest-wins category (not in ``PUBLISHED_VERSION_CATEGORIES``) may serve;
+    the newest per language is served (``Asset.get_published_version``). Committed and not
+    removed by an admin. For a recitation, only its JSON export rows (a quality's numbered
+    versions are pins, B40) that still hold a file: the export of a quality apps don't get
+    (hidden or unpublished) is withdrawn, its file removed."""
+    q = models.Q(state=VersionStateChoice.PUBLISHED, removed_at__isnull=True, recitation_quality__isnull=True)
+    if category == CategoryChoice.RECITATION:
+        q &= models.Q(file_url__isnull=False) & ~models.Q(file_url="")
+    return q
+
+
 def consumer_visible_q() -> models.Q:
     """Assets that may be listed to consumers (gallery, recommendations).
 
@@ -651,7 +684,21 @@ def consumer_visible_q() -> models.Q:
         status=StatusChoice.READY,
         published_version__isnull=False,
     )
-    return ~models.Q(category__in=PUBLISHED_VERSION_CATEGORIES) | models.Q(models.Exists(visible_language))
+    return (
+        ~models.Q(category__in=PUBLISHED_VERSION_CATEGORIES) | models.Q(models.Exists(visible_language))
+    ) & served_recitation_q()
+
+
+def served_recitation_q() -> models.Q:
+    """Recitations are listed to consumers only once a visible quality has a published
+    version: until its first publish a recitation serves nothing (B40). Other categories
+    are unaffected."""
+    served_quality = RecitationQuality.objects.filter(
+        asset=models.OuterRef("pk"),
+        is_visible=True,
+        published_version__isnull=False,
+    )
+    return ~models.Q(category=CategoryChoice.RECITATION) | models.Q(models.Exists(served_quality))
 
 
 class AssetVersion(DeleteFilesOnDeleteMixin, BaseModel):
@@ -776,8 +823,26 @@ class AssetVersion(DeleteFilesOnDeleteMixin, BaseModel):
         ),
     )
 
+    recitation_quality = models.ForeignKey(
+        "content.RecitationQuality",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="versions",
+        help_text=(
+            "Recitations: the quality this numbered version is a snapshot of (its tracks are "
+            "RecitationVersionTrack rows). Empty on every other version, including a recitation's "
+            "live JSON export row, which is named after the quality slug."
+        ),
+    )
+
     class Meta:
         constraints = [
+            models.UniqueConstraint(
+                fields=["recitation_quality", "name"],
+                condition=models.Q(recitation_quality__isnull=False),
+                name="unique_recitation_version_name_per_quality",
+            ),
             # At most one in-flight draft per (asset, language) (shared, get-or-create).
             models.UniqueConstraint(
                 fields=["asset", "asset_language"],
@@ -1148,7 +1213,10 @@ class AssetVersionChange(BaseModel):
         # No real default: ``save()`` fills the asset's first column. Declaring one
         # keeps factories (model_bakery) from inventing an unrelated column.
         default=None,
-        help_text="The text column of the changed cell",
+        # Empty only on a recitation version's surah changes (B40), which have no text column.
+        null=True,
+        blank=True,
+        help_text="The text column of the changed cell; empty on a recitation version's surah change",
     )
     change_type = models.CharField(max_length=10, choices=ChangeTypeChoice)
     old_text = models.TextField(blank=True, help_text="Previous text; empty for added")
@@ -1196,8 +1264,9 @@ class AssetVersionChange(BaseModel):
         return f"AssetVersionChange(version_id={self.version_id}, unit={self.unit_id}, {self.change_type})"
 
     def save(self, *args, **kwargs):
-        # As on AssetVersionEntry: a fallback for single-row saves only.
-        if self.column_id is None and self.version_id is not None:
+        # As on AssetVersionEntry: a fallback for single-row saves only. A recitation
+        # version's surah change (B40) has no text column.
+        if self.column_id is None and self.version_id is not None and self.version.recitation_quality_id is None:
             self.column = self.version.asset.ensure_text_columns()[0]
         super().save(*args, **kwargs)
 
@@ -1580,6 +1649,28 @@ class RecitationQuality(BaseModel):
         db_index=True,
         help_text="When false, the quality is omitted from public/tenant APIs and its timings export is withdrawn.",
     )
+    published_version = models.ForeignKey(
+        "AssetVersion",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text=(
+            "The recitation version apps get (B40). Its tracks are the quality's is_published rows; "
+            "empty until a first version is published, and then nothing of the quality is served."
+        ),
+    )
+    generated_from = models.ForeignKey(
+        "self",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="generated_qualities",
+        help_text="Set on a quality the server made by transcoding another quality's tracks: that source quality.",
+    )
+    generated_bitrate_kbps = models.PositiveSmallIntegerField(
+        null=True, blank=True, help_text="MP3 bitrate of a generated quality's tracks."
+    )
 
     class Meta:
         verbose_name_plural = "recitation qualities"
@@ -1589,6 +1680,11 @@ class RecitationQuality(BaseModel):
                 fields=["asset"],
                 condition=models.Q(is_default=True),
                 name="quality_one_default_per_asset",
+            ),
+            models.UniqueConstraint(
+                fields=["generated_from", "generated_bitrate_kbps"],
+                condition=models.Q(generated_from__isnull=False),
+                name="quality_one_generated_per_source_bitrate",
             ),
         ]
         indexes = [
@@ -1612,6 +1708,11 @@ class RecitationQuality(BaseModel):
 
 class RecitationSurahTrack(DeleteFilesOnDeleteMixin, BaseModel):
     """Audio track per-surah for a recitation Asset"""
+
+    # A draft row, the published row and recitation versions share audio files (B40), so
+    # deleting one row must not delete its file: a post_delete receiver hands the names to
+    # the reference-checked cleanup task instead.
+    shared_file_fields = ("audio_file", "waveform_peaks")
 
     history = HistoricalRecords(
         app="simple_history",
@@ -1664,11 +1765,82 @@ class RecitationSurahTrack(DeleteFilesOnDeleteMixin, BaseModel):
             "WAVEFORM_PEAKS_PER_SECOND buckets per second. Empty until compute_track_waveform_peaks_task runs."
         ),
     )
+    # Audio file fields of Marqoom Audio v0.1 (filled by the quality-generation job).
+    bitrate_kbps = models.PositiveIntegerField(null=True, blank=True, help_text="Audio bitrate in kbps")
+    sha256 = models.CharField(max_length=64, blank=True, default="", help_text="Lowercase SHA-256 of the audio file")
+    sample_rate_hz = models.PositiveIntegerField(null=True, blank=True, help_text="Sample rate in Hz")
+    channels = models.PositiveSmallIntegerField(null=True, blank=True, help_text="Number of audio channels")
+
+    class GenerationStatus(models.TextChoices):
+        NONE = "", _("Not requested")
+        PENDING = "pending", _("Pending")
+        RUNNING = "running", _("Generating")
+        DONE = "done", _("Done")
+        SKIPPED = "skipped", _("Nothing to generate")
+        FAILED = "failed", _("Failed")
+
+    generated_from = models.ForeignKey(
+        "self",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="generated_tracks",
+        help_text="Set on a track the server transcoded from another track: that source track.",
+    )
+    timing_offset_ms = models.IntegerField(
+        default=0,
+        help_text=(
+            "Generated tracks: measured shift of the audio against the source (encoder padding). "
+            "The source's timings are copied with this offset added."
+        ),
+    )
+    copied_timings_fingerprint = models.CharField(
+        max_length=64,
+        null=True,
+        blank=True,
+        help_text=(
+            "Generated tracks: timing fingerprint of the source when its timings were last copied here "
+            "('' for no timings, null if never), so freezing a version can tell a missed timing sync."
+        ),
+    )
+    generation_status = models.CharField(
+        max_length=10,
+        choices=GenerationStatus.choices,
+        default=GenerationStatus.NONE,
+        blank=True,
+        help_text="Source tracks: state of the job that makes the lower-bitrate copies.",
+    )
+    generation_bitrates_kbps = models.JSONField(
+        default=list, blank=True, help_text="Source tracks: the bitrates (kbps) asked for at upload."
+    )
+    generation_error = models.CharField(
+        max_length=500,
+        blank=True,
+        default="",
+        help_text=(
+            "Source tracks: error code of the last failed generation (e.g. transcode_failed); "
+            "the portal shows it as a message naming the surah."
+        ),
+    )
+
+    is_published = models.BooleanField(
+        default=False,
+        db_index=True,
+        help_text=(
+            "False: the quality's draft, which every portal tool edits and nothing serves. "
+            "True: a track of the quality's published version, the only rows consumers read (B40)."
+        ),
+    )
 
     class Meta:
         # Uniqueness is per quality, not per asset: an asset may publish the same surah
-        # once in each of its variants (clear, with echo, 128kbps, ...).
-        unique_together = [["quality", "surah_number"]]
+        # once in each of its variants (clear, with echo, 128kbps, ...). A surah has at most
+        # one draft row and one published row per quality.
+        constraints = [
+            models.UniqueConstraint(
+                fields=["quality", "surah_number", "is_published"], name="unique_track_per_quality_surah_state"
+            )
+        ]
         indexes = [
             models.Index(fields=["quality", "surah_number"]),
             models.Index(fields=["asset", "surah_number"]),
@@ -1901,6 +2073,58 @@ class RecitationTimingSource(BaseModel):
         return f"RecitationTimingSource(track={self.track_id}, made_by={self.made_by}, method={self.method})"
 
 
+class RecitationTimingSnapshot(BaseModel):
+    """The timings of one surah track, frozen for recitation versions.
+
+    Content-addressed: ``fingerprint`` is the sha256 of the canonical ``data`` JSON, so a
+    surah whose timings did not change between versions is stored once. ``data`` holds
+    ``ayahs`` / ``words`` / ``sentences`` (lists of rows) and ``source`` (the Marqoom timing
+    metadata, or null). Review state is editorial and not part of it.
+    """
+
+    fingerprint = models.CharField(max_length=64, unique=True, help_text="sha256 of the canonical timing JSON")
+    data = models.JSONField(help_text="Frozen ayah, word and sentence timings plus the timing source")
+    ayah_count = models.PositiveIntegerField(default=0)
+    word_count = models.PositiveIntegerField(default=0)
+    sentence_count = models.PositiveIntegerField(default=0)
+
+    def __str__(self) -> str:
+        return f"RecitationTimingSnapshot({self.fingerprint[:12]})"
+
+
+class RecitationVersionTrack(BaseModel):
+    """One surah of a recitation version: its audio file and timings as they were frozen.
+
+    ``audio_name`` is the storage name of the uploaded file. No writer overwrites a track file
+    in place (draft uploads get a unique key), so the name alone identifies the audio, and a
+    file is deleted only when no draft row, published row or version track names it.
+    """
+
+    version = models.ForeignKey(AssetVersion, on_delete=models.CASCADE, related_name="recitation_tracks")
+    surah_number = models.PositiveSmallIntegerField(validators=[MinValueValidator(1), MaxValueValidator(114)])
+    audio_name = models.CharField(max_length=512, help_text="Storage name of the audio file")
+    size_bytes = models.PositiveBigIntegerField(default=0)
+    duration_ms = models.PositiveIntegerField(default=0)
+    original_filename = models.CharField(max_length=512, blank=True, default="")
+    timings = models.ForeignKey(
+        RecitationTimingSnapshot,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="version_tracks",
+        help_text="Frozen timings; empty when the surah had none",
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["version", "surah_number"], name="unique_surah_per_recitation_version")
+        ]
+        indexes = [models.Index(fields=["audio_name"])]
+
+    def __str__(self) -> str:
+        return f"RecitationVersionTrack(version={self.version_id}, surah={self.surah_number})"
+
+
 class ContentIssueReport(BaseModel):
     """Issue reports for Assets."""
 
@@ -2110,3 +2334,22 @@ class EditorialRecommendationAsset(BaseModel):
 
     def __str__(self) -> str:
         return f"EditorialRecommendationAsset(recommendation={self.recommendation_id}, asset={self.asset_id})"
+
+
+class StorageDeletion(BaseModel):
+    """A storage file to delete once ``delete_after`` has passed (B40-245).
+
+    Ayah slices replaced by a publish (or a re-slice) stay downloadable for a while, so apps
+    holding their URLs keep playing. ``delete_expired_storage_files_task`` then deletes those
+    that no row names any more; a name that is in use again is only forgotten.
+    """
+
+    name = models.CharField(max_length=1024, unique=True, help_text="Storage name of the file")
+    delete_after = models.DateTimeField(db_index=True, help_text="When the file may be deleted")
+
+    class Meta:
+        verbose_name = "Storage deletion"
+        verbose_name_plural = "Storage deletions"
+
+    def __str__(self) -> str:
+        return f"StorageDeletion({self.name}, after {self.delete_after:%Y-%m-%d})"

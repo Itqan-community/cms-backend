@@ -1,7 +1,7 @@
 import logging
 from typing import Annotated, Literal
 
-from django.db.models import F, OuterRef, Q
+from django.db.models import Exists, F, OuterRef, Prefetch, Q
 from django.utils.translation import gettext_lazy as _
 from ninja import Field, FilterLookup, FilterSchema, Query, Schema
 from ninja.pagination import paginate
@@ -78,6 +78,16 @@ class QualityOut(Schema):
     slug: str
     is_default: bool
     is_visible: bool
+    generated_from_id: int | None = None
+    generated_bitrate_kbps: int | None = None
+    published_version: str | None = Field(
+        None, description="The version apps get (B40); null until a first version is published"
+    )
+
+    @staticmethod
+    def resolve_published_version(obj) -> str | None:
+        version = obj.published_version if obj.published_version_id else None
+        return version.name if version else None
 
 
 class RecitationListOut(TimingCoverageOut):
@@ -102,6 +112,7 @@ class RecitationListOut(TimingCoverageOut):
     thumbnail_url: str | None = None
     created_at: AwareDatetime
     timing_level: TimingLevel | None = Field(None, description=TIMING_LEVEL_DESCRIPTION)
+    is_published: bool = Field(False, description="Whether any quality has a published version (B40)")
 
     @staticmethod
     def resolve_thumbnail_url(obj: Asset) -> str | None:
@@ -144,6 +155,8 @@ class RecitationDetailOut(Schema):
     ayah_timings_url: AbsoluteUrl | None = None
     qualities: list[QualityOut] = []
     timing_level: TimingLevel | None = Field(None, description=TIMING_LEVEL_DESCRIPTION)
+    generate_lower_qualities: bool = Field(False, description="Default for uploads: make lower-bitrate copies")
+    generated_bitrates_kbps: list[int] = Field(default_factory=list, description="Default bitrates for the copies")
 
     @staticmethod
     def resolve_thumbnail_url(obj: Asset) -> str | None:
@@ -159,9 +172,10 @@ class RecitationDetailOut(Schema):
     def resolve_timing_level(obj: Asset) -> TimingLevel | None:
         # Annotated on retrieve; write endpoints return one unannotated row, so a few queries.
         if getattr(obj, "has_ayah_timings", None) is None:
-            obj.has_ayah_timings = RecitationAyahTiming.objects.filter(track__asset=obj).exists()
-            obj.has_sentence_timings = RecitationSentenceTiming.objects.filter(track__asset=obj).exists()
-            obj.has_word_timings = RecitationWordTiming.objects.filter(track__asset=obj).exists()
+            drafts = {"track__asset": obj, "track__is_published": False}
+            obj.has_ayah_timings = RecitationAyahTiming.objects.filter(**drafts).exists()
+            obj.has_sentence_timings = RecitationSentenceTiming.objects.filter(**drafts).exists()
+            obj.has_word_timings = RecitationWordTiming.objects.filter(**drafts).exists()
         return timing_level_of(obj)
 
     @staticmethod
@@ -253,6 +267,8 @@ class RecitationPatchIn(Schema):
     in_tenants: bool | None = None
     status: StatusChoice | None = None
     confirm_channel_change: bool = False
+    generate_lower_qualities: bool | None = None
+    generated_bitrates_kbps: list[int] | None = Field(default=None, max_length=6)
 
 
 # --- Filter Schema ---
@@ -336,6 +352,7 @@ def list_recitations(request: Request, filters: RecitationFilter = Query()):
         # Across every quality: a quality without timings is a gap staff should see.
         **timing_coverage_subqueries(Q(asset=OuterRef("pk"))),
         **timing_level_annotations(visible_qualities_only=False, with_ayah=False),
+        is_published=Exists(RecitationQuality.objects.filter(asset=OuterRef("pk"), published_version__isnull=False)),
     )
     # No multi-valued joins here, so no DISTINCT: it would force the coverage subqueries
     # onto every recitation (and the count) instead of only the rows of the page.
@@ -402,7 +419,12 @@ def retrieve_recitation(request: Request, recitation_slug: str) -> Asset:
     try:
         return (
             Asset.objects.select_related("publisher", "reciter", "riwayah", "qiraah")
-            .prefetch_related("versions", "recitation_qualities")
+            .prefetch_related(
+                "versions",
+                Prefetch(
+                    "recitation_qualities", queryset=RecitationQuality.objects.select_related("published_version")
+                ),
+            )
             .filter(request.publisher_q())
             .annotate(**timing_level_annotations(visible_qualities_only=False))
             .get(slug=recitation_slug, category=CategoryChoice.RECITATION)
@@ -450,7 +472,8 @@ def update_recitation_put(
     response={
         200: RecitationDetailOut,
         400: NinjaErrorResponse[Literal["recitation_name_required"]]
-        | NinjaErrorResponse[Literal["invalid_riwayah_qiraah_combo"]],
+        | NinjaErrorResponse[Literal["invalid_riwayah_qiraah_combo"]]
+        | NinjaErrorResponse[Literal["invalid_bitrate"]],
         409: ChannelConflictResponse,
         404: NinjaErrorResponse[Literal["recitation_not_found"]]
         | NinjaErrorResponse[Literal["publisher_not_found"]]
@@ -479,6 +502,7 @@ def update_recitation_patch(
     "recitations/{recitation_slug}/",
     response={
         204: None,
+        400: NinjaErrorResponse[Literal["related_objects_exist"]],
         404: NinjaErrorResponse[Literal["recitation_not_found"]],
     },
 )

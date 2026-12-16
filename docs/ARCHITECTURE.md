@@ -100,8 +100,11 @@ erDiagram
     AssetLanguage }o--o| AssetVersion : "publishes (published_version)"
     Asset ||--o{ AssetColumn : "has text columns"
     Asset }o--o{ AssetTag : "tagged (text assets)"
+    Publisher ||--o{ Shelf : "runs (community packages)"
+    Shelf |o--o{ Asset : "lists"
     AssetVersion ||--o{ AssetVersionEntry : "holds cells"
     AssetVersion ||--o{ AssetVersionChange : "records per-cell deltas"
+    AssetVersion ||--o{ PackageExport : "converted to (json, sqlite)"
     AssetColumn ||--o{ AssetVersionEntry : "holds"
     AssetColumn ||--o{ AssetVersionChange : "changed in"
     AssetVersionChange ||--o| AssetVersionChangeReview : "reviewed as"
@@ -160,6 +163,15 @@ erDiagram
         boolean in_public_api
         boolean in_cli
         boolean in_tenants
+        int shelf_id
+    }
+
+    SHELF {
+        string owner
+        string slug
+        string name
+        datetime suspended_at
+        text suspension_reason
     }
 
     ASSETTAG {
@@ -271,7 +283,7 @@ The **Publisher** represents an organization or individual who owns and uploads 
   - Portal checks use the `X-Tenant` publisher. Without it only global permissions apply, plus `portal_access` for users with an active membership, so leaving the header out never combines a user's roles across publishers
   - `GET /portal/publishers/me/` (the portal's tenant picker) needs only `portal_access`: it lists the caller's own memberships (staff see every publisher), each with the caller's effective `permissions` there. The portal gates its UI on the selected publisher's list. Each entry also carries `has_website`: true when the publisher has at least one `Domain` row (active or not), i.e. a website served through the tenant API
   - The profile's `permissions` (`GET /cms-api/auth/profile/`) is the union across all memberships, kept for display compatibility only
-  - Issue reports belong to their asset's publisher: list, retrieve, update and delete on `/portal/issue-reports/` see only reports in `request.publisher_q()` (404 `report_not_found` otherwise). The tenant API is create-only: `POST /tenant/issue-reports/` files a report from a publisher's website, and no tenant route reads, edits or deletes existing reports. Creating one stays open to any signed-in user, since the gallery reports on any asset without `X-Tenant`; with `X-Tenant` set the asset must belong to that publisher (404 `asset_not_found` otherwise). The portal form picks its asset from `GET /portal/issue-report-assets/` (the selected publisher's assets, searchable by name)
+  - Issue reports belong to their asset's publisher: list, retrieve, update and delete on `/portal/issue-reports/` see only reports in `request.publisher_q()` (404 `report_not_found` otherwise). Changing a report's status (`PATCH`) is open to staff and to members who may edit the asset at the asset's own publisher (`TRIAGE_PERMISSIONS` in `apps.content.services.issue_report`: `portal_update_recitation`; `portal_update_text_asset` or `portal_edit_text_asset_content`; `portal_update_mushaf`; `portal_update_font`), so the timing editor and the text grid can resolve what they fix. Such a member changes the status only: the description and location stay the reporter's (403 `permission_denied`). Other members may edit only their own pending reports, and a status they send is ignored. The tenant API is create-only: `POST /tenant/issue-reports/` files a report from a publisher's website, and no tenant route reads, edits or deletes existing reports. Creating one stays open to any signed-in user, since the gallery reports on any asset without `X-Tenant`; with `X-Tenant` set the asset must belong to that publisher (404 `asset_not_found` otherwise). The portal form picks its asset from `GET /portal/issue-report-assets/` (the selected publisher's assets, searchable by name)
     - A report carries a `context` (JSON) pointing at where the issue is, validated per asset category by `apps.content.services.issue_context`. It is required on create for: recitation and text assets `{surah, ayah}` (surah 1–114, ayah within that surah), narrowed for text assets to the rows of their template: word and word-group templates take `{surah, ayah, word}` (`word` is the position in the ayah, within its word count; required, 400 `invalid_issue_context` "Choose the word." without it; reports from before this keep their ayah-only context and still mark every word of the ayah) and the page template takes `{page}` (a page of the asset's own layout, not the standard numbering), mushafs `{page}`, fonts `{page?, glyph?}` with at least one (page within the asset's `MushafLayout.page_count` when it has one, else 1–32767; glyph up to 32 characters). Other categories take none. A missing, incomplete or ill-fitting context returns 400 `invalid_issue_context`. On update, leaving `context` out keeps it (so reports from before this field, with a null context, can still change status or description); a sent context must be complete. The portal adds the asset's `asset_template` to reports and `template` to the asset picker so its form can ask for the right fields. Responses add `context_label` (e.g. "Al-Baqarah 2:255", "Al-Baqarah 2:255 · Word 3", "Page 12") in the request language; the status-change email shows it in the recipient's language
     - Reports have a comment thread (`ContentIssueReportComment`: report, author, body, created_at). `GET`/`POST /portal/issue-reports/{id}/comments/` list it oldest first and add to it, for anyone who can see the report there (404 `report_not_found` otherwise; 400 `comment_empty` / `comment_too_long` for a body that is blank after removing HTML or over 2000 characters). A comment from anyone but the reporter emails the reporter (`emails/issue_comment.html`, in their language; for an app report, its contact address) after commit. The portal shows the reporter's email to staff only (`reporter.email` is null for publisher members), so members reach reporters through comments. A deleted author leaves the comment with `author: null`
     - Apps report issues for their end users with `POST /issue-reports/` on the public API (`apps/content/api/public/issue_reports.py`). It needs an API key (401 `authentication_required` without one) and takes the asset by `asset_id` or `asset_slug` (exactly one, else 400 `validation_error`); the asset must be ready and listed to consumers (404 `asset_not_found`), and a restricted asset needs the same approved access as its content (403 `access_denied`). The `context` and description rules are the portal's. Such a report has no `reporter`: `source_app` points at the key's `UsageApp` (kept when the key is deleted) and `contact_email` holds an optional address the end user left (400 `invalid_contact_email` when malformed). Replies and status changes are emailed to `reporter.email`, else `contact_email`, without links into Fanar; with neither, nothing is sent. A resend of a still-pending report from the same app with the same asset, description, context and address within a day returns it (200, `created: false`) instead of a second report (201). Two throttles sit on top of the API-wide ones: per app (`PUBLIC_ISSUE_REPORT_APP_THROTTLE_RATE`, 300/hour) and per end user of an app (`PUBLIC_ISSUE_REPORT_END_USER_THROTTLE_RATE`, 10/hour), the end user being the `X-External-User-Id` header or else the caller's IP
@@ -383,6 +395,16 @@ Similar to ResourceVersion, **AssetVersion** tracks each uploaded file version o
   creation; `page` needs the layout; `columns` repeats per key, and invalid or repeated keys
   are refused as on create) and `GET /portal/content/{category}/{slug}/csv-template/`
   (an existing asset's template).
+- A translation or tafsir version's file is CSV; the package registry also serves it as
+  JSON or SQLite (`format` on `/packages/resolve/…` and `/packages/download/…`, listed in the
+  catalog's `formats`). Each conversion is a **PackageExport** (`apps/package_manager/models.py`,
+  unique per version and format): built from the version's CSV (or, for a version whose file was
+  pruned, its reconstructed content) on the first download in that format, stored next to the
+  version's file under `uploads/assets/<asset>/versions/<version>/` so the usage reports count it
+  as a download of the version, and deleted with the version. See `ASSET_MANIFEST.md` "Formats".
+  Dependabot accepts an entry's `format` in the manifest and lockfile and keeps it through a
+  bump; an entry in a format the asset isn't served in is skipped as `format_not_available`
+  (`check_format`, the registry's own check).
 - For translations, tafsirs, mushafs and fonts, `name` is the **version number**
   (`major.minor`, e.g. `7.0`) and `label` the human-readable version name. The
   package registry only serves versions whose name is a version number, which is why
@@ -812,6 +834,41 @@ See [`ASSET_MANIFEST.md`](./ASSET_MANIFEST.md) for how the package manager selec
 
 ---
 
+## Shelves (community packages)
+
+A `Shelf` (`apps/package_manager/models.py`) is a publisher's own source of `quran-pm`
+packages, like a Homebrew tap or an apt PPA. The publisher puts its assets on it
+(`Asset.shelf`) and releases them as usual, without Itqan review; consumers install them as
+`<owner>/<shelf>/<slug>`. Assets on no shelf are the official packages.
+
+- **Address.** `owner` is the publisher's slug when its first shelf was made, frozen so a
+  publisher rename doesn't break manifests; all of a publisher's shelves share it. `slug` is
+  ASCII and fixed at creation. `(owner, slug)` is unique.
+- **Portal** (`/portal/shelves/`, `apps/package_manager/api/portal/shelves.py`): list and read
+  need `PORTAL_ACCESS`; create, rename, delete (empty shelves only) and putting assets on or
+  taking them off (`PUT`/`DELETE /portal/shelves/{id}/assets/{asset_id}/`) need
+  `PORTAL_MANAGE_SHELVES`. An asset only goes on a shelf of its own publisher, and
+  recitations never do (the CLI doesn't serve them).
+- **Registry.** `GET /packages/` lists only official packages unless `?shelf=<owner>/<shelf>`
+  asks for one shelf's. Resolve, manifest resolve and changelog take a `shelf` per request and
+  check it before access (`PackageRegistryService.ensure_on_shelf`): an entry without one never
+  resolves a community package, and one with a shelf only resolves that shelf's packages.
+  Results carry `shelf` (null for official). `GET /packages/shelves/` and
+  `GET /packages/shelves/{owner}/{shelf}/` list and check shelves. No extra queries: the shelf
+  is joined with the asset.
+- **Gallery.** The asset list and detail carry `shelf` (`{address, name}` or null) so the
+  website labels community packages.
+- **Dependabot** reads `shelves` and each entry's `shelf`, keeps `shelf` (and `format`) in the
+  lockfile, and only bumps the entry that names the package from the same place.
+- **Takedown.** Itqan staff suspend a shelf in Django admin (write the reason, then run the
+  "Suspend" action). `ShelfService.suspend` moves its READY assets to draft, which hides them
+  on every consumer surface, and records them in `suspended_asset_ids`; the registry answers
+  410 `shelf_suspended` with the reason, and the portal refuses making those assets ready
+  again (409 `shelf_suspended`, `guard_shelf_suspension`). "Reinstate" restores them. Reports
+  on shelf packages are ordinary issue reports; admin filters them by shelf.
+
+---
+
 ## Usage Tracking
 
 The system tracks all interactions for analytics and auditing:
@@ -907,9 +964,14 @@ For recitation-type assets, the system provides specialized tracking:
 erDiagram
     Asset ||--o{ RecitationQuality : "has variants"
     RecitationQuality ||--o{ RecitationSurahTrack : "contains"
+    RecitationQuality ||--o{ RecitationQuality : "generated from"
+    RecitationSurahTrack ||--o{ RecitationSurahTrack : "generated from"
     Asset ||--o{ RecitationSurahTrack : "owns (denormalized)"
     RecitationSurahTrack ||--o{ RecitationAyahTiming : "has timings"
     RecitationSurahTrack ||--o| RecitationTimingSource : "timings came from"
+    RecitationQuality ||--o{ AssetVersion : "numbered versions"
+    AssetVersion ||--o{ RecitationVersionTrack : "freezes surahs"
+    RecitationVersionTrack }o--o| RecitationTimingSnapshot : "timings (deduplicated)"
     Asset }o--|| Reciter : "performed by"
     Asset }o--|| Riwayah : "follows"
 
@@ -927,6 +989,7 @@ erDiagram
         string name
         string slug
         bool is_default
+        int generated_bitrate_kbps
     }
 
     RECITATIONSURAHTRACK {
@@ -934,6 +997,10 @@ erDiagram
         file audio_file
         int duration_ms
         file waveform_peaks
+        int bitrate_kbps
+        string sha256
+        int timing_offset_ms
+        string generation_status
     }
 
     RECITATIONAYAHTIMING {
@@ -1123,6 +1190,87 @@ single page.
 
 **API surface.** No new top-level resources were added.
 
+### Recitation versions (B40)
+
+Recitations follow the text-asset model: edits are a **draft**, and apps get a quality's audio and
+timings only once a version is **approved and published**. Design:
+`docs/superpowers/specs/2026-12-09-recitation-versioning-design.md`.
+
+- **Draft vs published rows.** `RecitationSurahTrack.is_published` splits a quality's tracks
+  in two (unique per `(quality, surah_number, is_published)`):
+  - Draft rows (`false`) are what every portal tool edits: upload, delete, bulk delete, timing
+    upload, the editor, B32 review and B38 approve-all.
+  - Published rows (`true`) are the tracks of `RecitationQuality.published_version`, with their
+    own timing rows and sliced ayah MP3s. Every consumer surface reads only these.
+
+  A quality with no published version serves nothing and is treated like a hidden one. A
+  recitation with no visible published quality is left off every consumer list (public,
+  tenant, gallery, catalog, recommendations; `served_recitation_q` inside
+  `consumer_visible_q`) until its first publish.
+- **Versions.** A version is an `AssetVersion` with `recitation_quality` set, numbered per
+  quality (`1.0`, `1.1`, `2.0`, …). "Create version" freezes the draft into
+  `RecitationVersionTrack` rows (surah, `audio_name`, size, duration, original filename) and
+  `timings` → `RecitationTimingSnapshot` (content-addressed by fingerprint, so unchanged timings
+  are stored once). It also records one `AssetVersionChange` per surah that differs from the
+  previous version: `surah` unit, `column` empty, `change_type` added / modified / removed.
+- **Review and publish.**
+  - Reviewers ("Review content") approve or comment on each surah change
+    (`AssetVersionChangeReview`).
+  - "Publish content" publishes a version whose changes are all approved. An older version is a
+    rollback and needs a reason, which the newer versions record as `withdrawal_reason`.
+  - Publishing keeps the published rows of unchanged surahs and rebuilds changed ones in bulk from
+    the snapshots. On commit it then:
+    - slices the new rows
+    - rebuilds the quality's JSON export and purges its CDN URL. The purge is best effort and
+      optional: without `CLOUDFLARE_ZONE_ID` / `CLOUDFLARE_CACHE_PURGE_TOKEN` it is skipped
+      (info log), so the export can be up to 4 hours stale; purge it by hand in Cloudflare if
+      that matters. Publishing never fails on it.
+    - clears the caches
+    - emails subscribers on updates (not on the first publish)
+  - **Unpublish** ("Publish content", reason required, no email) withdraws the quality:
+    its published rows are deleted (slices kept 15 days), `published_version` is cleared and
+    the version that was served records the reason as `withdrawal_reason`. Apps get nothing
+    from the quality until a version is published again, which works as a first publish.
+- **Storage.** Draft uploads get a unique key, `{quality}/{surah:03}-{token}.mp3`. No writer
+  overwrites a track file, so drafts, published rows and versions share files by name without
+  copying. `delete_recitation_track_files_task` deletes a file only when no draft row, published
+  row or version track names it.
+  Ayah slices of published rows that a publish replaces or an unpublish withdraws (and a
+  slice the slicer replaces under a new name) are kept for 15 days, since apps may hold their
+  URLs: they are recorded in `StorageDeletion`, and the daily `delete_expired_storage_files_task`
+  (03:45) deletes the due ones that no row names any more. A name in use again is never deleted.
+- **Restore** loads a version into the draft (audio by name, timings from the snapshot, approvals
+  kept where an ayah's times are unchanged). Draft changes not in any version are first saved as
+  their own version. **Delete** is allowed only for the newest version, and never for one that
+  was published.
+- **Deleting a recitation** is allowed only while none of its versions was ever published
+  (`first_published_at`): its draft tracks go in bulk (files reference-checked after commit),
+  then its versions and the timing snapshots only they used. Once anything was published (the
+  migrated 1.0 included, and also after an unpublish) it is refused with 400
+  `related_objects_exist`, telling the publisher to unpublish or hide it instead.
+- **Migration.** Every quality with tracks became published version `1.0`. The existing rows
+  became the published rows (same ids, files and slices), and draft copies were made with INSERT …
+  SELECT.
+- The per-quality JSON export rows (`AssetVersion` named after the quality slug,
+  `recitation_quality` empty) are built from the published rows; `Asset.get_published_version`
+  ignores numbered recitation versions and withdrawn exports (`served_newest_wins_version_q`).
+  An export is served only while apps get its quality (visible, with a published version).
+  Hiding, unpublishing or deleting a quality withdraws it: the row keeps its name and loses its
+  file, so the gallery download falls back to a served quality's export. After commit
+  `delete_withdrawn_export_task` deletes the file (unless an export row names it again) and only
+  then purges its URL (best effort). The deletion is also recorded in `StorageDeletion`, so one
+  that keeps failing after the task's retries is done by the daily
+  `delete_expired_storage_files_task`, which purges deleted exports too. Showing or publishing the quality again writes the
+  export again under the same name. Generated qualities follow their source.
+  `manage.py withdraw_unserved_recitation_exports` withdraws the exports written before this.
+- **APIs.**
+  - Portal: `recitations/{slug}/qualities/{quality}/versions/`. It covers list, `pending/`,
+    create, `{id}/changes/`, `{id}/changes/approve/`, `{id}/changes/{change_id}/`,
+    `{id}/publish/`, `unpublish/`, edit, delete and `{id}/restore/`. Qualities expose `published_version`, and
+    recitation list rows `is_published`.
+  - Public: `GET /recitations/{id}/?version=` and `GET /recitations/{id}/versions/` (published
+    versions only).
+
 - Every recitation **track** endpoint accepts an optional `?quality=` filter, resolved by
   `find_quality_by_token`: the value may be a quality's slug **or** its name (matched
   case-insensitively across `name`, `name_ar`, `name_en`). Slug wins when both could
@@ -1141,7 +1289,11 @@ single page.
   per row — name, slug, `is_default`, default first — so a consumer can discover the valid
   `?quality=` values. Only the portal API has a recitation *detail* endpoint; it carries the
   same array. The list queryset prefetches `recitation_qualities`, so this costs one extra
-  query per page rather than one per row.
+  query per page rather than one per row. Each entry also says whether the quality is
+  `generated` (a server-made lower-bitrate copy), the slug it was `generated_from` and its
+  `bitrate_kbps`; recitation **track** endpoints (public, tenant, internal) add each file's
+  `generated`, `bitrate_kbps`, `sha256`, `sample_rate_hz` and `channels` (null until
+  measured). Shared schemas: `apps/content/api/recitation_audio_schemas.py`. All additive.
 - Quality CRUD is nested under the existing portal recitations resource at
   `/portal/recitations/{slug}/qualities/`. The default quality cannot be deleted
   (`400 cannot_delete_default_quality`), since every other endpoint falls back to it.
@@ -1206,6 +1358,13 @@ server runs this code. `RecitationAyahTiming.review_status` (`unreviewed` / `app
 untimed ones are rejected with `ayah_not_timed`; it takes the same track lock as a save; with the `revision` the reviewer read, a stale one gets 409 `timings_conflict`, so an approval cannot land on times saved since). Review state is portal-only: it is not published
 and does not gate anything. A saved change sends an approved ayah back to `unreviewed`; a flagged
 one stays flagged. The track list returns `reviewed_ayahs_count` (approved ayahs) per track.
+The timing editor marks ayahs with open issue reports from
+`GET /portal/recitation-tracks/{id}/issues/` (`PORTAL_READ_RECITATION`, track in the publisher
+scope, else 404 `track_not_found`): the recitation's pending and under-review reports whose
+`context` names the track's surah, grouped by ayah in one query, oldest first, with the
+`source_app` of app reports. Reports name no quality, so every quality's track of a surah shows
+the same ones; reports without an ayah are left out. Their status is changed through
+`PATCH /portal/issue-reports/{id}/` as elsewhere.
 
 **Timing file format.** `POST /portal/timing/upload/` takes one JSON file per surah in Munajjam's
 alignment format (`apps/content/services/admin/timing_file_format.py`). Format v2 follows Marqoom
@@ -1266,6 +1425,9 @@ comes from `timed_ayahs_count`), so a list adds no query per row. Consumer surfa
 
 **Ayah-timing exports.** `sync_asset_recitations_json_file` writes one `AssetVersion`
 per quality, named after the quality slug, so variants do not overwrite each other's JSON.
+For a quality apps don't get (hidden or unpublished) it withdraws the export instead (see
+recitation versions above); the portal's timing upload and delete then return no
+`synced_file_url`.
 
 **Ayah-by-ayah sliced audio.** Per-ayah audio files are generated by the audio slicing
 pipeline (`RecitationAudioSlicingService`) and stored deterministically under
@@ -1289,6 +1451,72 @@ decoding in the browser. `python manage.py compute_waveform_peaks` queues the tr
 have no peaks (`--all` recomputes every track, `--track <id>` one track). A storage read that
 fails is retried three times; a track whose audio file is missing from storage is skipped at
 once and logged as a warning, since retrying cannot bring the file back.
+
+**Generated lower qualities.** A publisher can have the server make lower-bitrate MP3 copies
+of uploaded tracks. `Asset.generate_lower_qualities` / `generated_bitrates_kbps` are the
+recitation's default (portal `PATCH /portal/recitations/{slug}/`); the upload finish call may
+override both per file (`generate_lower_qualities`, `generated_bitrates_kbps`; offered bitrates
+192, 128, 96, 64, 48, 32, else 400 `invalid_bitrate`). The finished track is marked
+`generation_status="pending"` and `generate_track_qualities_task` is queued after commit on the
+`transcode` queue (`CELERY_TASK_ROUTES`), which only the `celery-transcode-worker` service
+consumes, one job at a time (`CELERY_TRANSCODE_CONCURRENCY`, default 1), so transcoding never
+takes the default worker's slots and uploads never wait on it. The job
+(`RecitationQualityGenerationService`) probes the source with ffprobe and stores its Marqoom
+audio fields (`bitrate_kbps`, `sha256`, `sample_rate_hz`, `channels`), then for each bitrate
+below the source's own (never upscaled) encodes a CBR copy with LAME, measures its shift
+against the source (encoder padding: the first 60 s of both are decoded and their per-ms
+loudness envelopes cross-correlated within ±200 ms; 0 when the match is weak) and stores it
+as a draft track of the generated quality for that bitrate (`RecitationQuality.generated_from` +
+`generated_bitrate_kbps`, created on first use; a new storage key per copy, as for uploads, so a
+file a published row or a version still serves is never overwritten). The job reads the draft
+upload only. The copy has `generated_from` = the source track and `timing_offset_ms`; the
+source's draft ayah, word and sentence timings (and timing source) are copied with the offset
+added, clamped to the copy's duration, and its peaks are computed after commit. Drafts are not
+sliced and not served, so nothing else changes until a publish. The source ends `done`, `skipped` (nothing below its
+bitrate) or `failed` with `generation_error`; storage errors retry three times, the track going
+back to `pending` until the retry runs. A job claims its track (`pending` -> `running`) for the
+file it reads, so a duplicate message does nothing, and a copy of audio a restore replaced
+meanwhile is never stored; a copy whose transaction rolls back hands its stored file to the
+reference-checked cleanup. Every 15 minutes, `requeue_lost_generation_jobs_task` re-queues jobs
+pending for over 15 minutes while the transcode queue is empty (their message was lost).
+
+Generated qualities are read-only: track uploads, timing uploads/deletes and timing edits into
+them answer 400 `generated_quality_read_only`. Instead, every timing write on a source (editor
+save, timing upload, timing delete) queues `sync_generated_timings_task`, which copies the
+timings again. Deleting a source track (`DELETE /portal/recitation-tracks/`) deletes its copies
+in the same transaction; deleting a quality cascades to its generated qualities. A re-upload of
+a deleted surah generates the copies again. `POST /portal/recitation-tracks/generate-qualities/`
+re-queues tracks (retry after a failure, or add copies later); jobs already pending or running
+are skipped. `python manage.py generate_lower_qualities` backfills: by default the never-processed
+tracks of recitations whose default is on; `--asset`, `--track`, `--bitrates 64,32`, `--all`,
+`--dry-run`. From the portal, `POST /portal/recitations/{slug}/qualities/{quality_slug}/generate-lower-qualities/`
+queues every uploaded track of one quality for the bitrates it has no copy of yet, skipping
+known upscales and jobs already pending or running (so a second call queues nothing new);
+`dry_run: true` returns the counts for the confirmation dialog.
+The Marqoom audio fields (`bitrate_kbps`, `sha256`, `sample_rate_hz`, `channels`) are filled for
+every upload by the waveform peaks job (ffprobe and a hash of the file it already downloads; best
+effort, so an unreadable file still gets its waveform). `manage.py compute_waveform_peaks
+--audio-fields` backfills them for tracks still missing them, without decoding a waveform.
+They belong to the file: a job saves them against the file it measured (every row pointing at
+it), a publish copies them onto the published rows it builds (and measures again a file no row
+kept them for), and a restore carries them, or clears them until the restored file is measured. Consumer track rows say `generated` from
+their quality (`quality.generated_from`): published rows keep no link to a source track.
+
+Generated qualities follow their source quality's versions (B40). Creating a version of a source
+quality first gives every copy its source's current timings (a timing sync still queued, or
+lost, is done there; `copied_timings_fingerprint` skips copies already in step), then freezes
+each generated quality's draft into a version of the same name (even when
+unchanged; it records no surah changes, so it needs no review); it is refused with 400
+`generation_in_progress` while copies are pending or running, and allowed when only the copies
+changed (`copies_changed` in the pending-changes response), which is how copies made for an
+already published quality get published. Publishing the source version publishes those versions
+in the same transaction (no email; a generated quality with no version of that name, made after
+it, is unpublished instead); unpublishing the source unpublishes them with the same reason;
+deleting the source's newest version deletes theirs. Restoring a source version deletes the copies
+of the draft audio it replaced or removed, queues new copies of the restored audio, and re-syncs
+the copies' timings where only timings changed. Version actions on a generated quality answer
+400 `generated_quality_read_only`. Apps therefore only ever get published copies, and a generated
+quality is listed only while its source's published version has a copy at its bitrate.
 
 
 ---

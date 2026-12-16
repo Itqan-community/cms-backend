@@ -197,6 +197,11 @@ CLOUDFLARE_R2_ENDPOINT = config("CLOUDFLARE_R2_ENDPOINT", default="")
 CLOUDFLARE_R2_ACCESS_KEY_ID = config("CLOUDFLARE_R2_ACCESS_KEY_ID", default="")
 CLOUDFLARE_R2_SECRET_ACCESS_KEY = config("CLOUDFLARE_R2_SECRET_ACCESS_KEY", default="")
 CLOUDFLARE_R2_PUBLIC_BASE_URL = config("CLOUDFLARE_R2_PUBLIC_BASE_URL", default="")
+# Purging the storage edge cache after a served file is rewritten in place (B40: the
+# recitations JSON export). Zone of CLOUDFLARE_R2_PUBLIC_BASE_URL; token needs Cache Purge.
+# Both empty: no purge (the edge keeps the old file until its cache TTL ends).
+CLOUDFLARE_ZONE_ID = config("CLOUDFLARE_ZONE_ID", default="")
+CLOUDFLARE_CACHE_PURGE_TOKEN = config("CLOUDFLARE_CACHE_PURGE_TOKEN", default="")
 
 # Read-only ayah-slicing sizing inputs for the estimate_ayah_slicing_size management
 # command (issue #412 storage-sizing criterion). All optional: a value of 0 disables
@@ -349,6 +354,13 @@ CELERY_TASK_SOFT_TIME_LIMIT = 60
 CELERY_WORKER_SEND_TASK_EVENTS = True
 CELERY_TASK_SEND_SENT_EVENT = True
 CELERY_WORKER_HIJACK_ROOT_LOGGER = False
+# Transcoding recitation audio is CPU-heavy: it runs on its own queue, consumed by the
+# celery-transcode-worker service (concurrency 1), so it never takes the slots of the
+# default worker (waveform peaks, slicing, emails) and uploads never wait on it.
+RECITATION_TRANSCODE_QUEUE = "transcode"
+CELERY_TASK_ROUTES = {
+    "apps.content.tasks.generate_track_qualities_task": {"queue": RECITATION_TRANSCODE_QUEUE},
+}
 
 PENDING_ACCESS_REQUEST_NOTIFICATION_HOUR = config("PENDING_ACCESS_REQUEST_NOTIFICATION_HOUR", default=9, cast=int)
 

@@ -162,7 +162,18 @@ also commits the manifest when the new version's columns differ from what the bl
 byte, the version line included, is kept — and is skipped for single-column versions; an
 invalid manifest leaves the PR lockfile-only. Other categories' manifests are never touched.
 
-## 10. Release notes in the PR body
+## 10. Shelves and formats
+
+Manifest and lockfile entries may carry `shelf` (C12) and `format` (C5) as the CLI writes them.
+A bump only touches the entry that installs the package from the same place (its shelf, or the
+official packages), changes only the manifest's version line, and rewrites each lockfile entry
+with its fields in the CLI's order: `asset`, `language`, `shelf`, `format`, `constraint`,
+`version`. A lockfile whose `shelf` or `format` differs from the manifest's is `STALE` and gets
+no PR. An entry whose `format` the asset isn't served in (not in its catalog `formats`, checked
+by the registry's `check_format`) is skipped with reason `format_not_available`, the error the
+registry gives `quran-pm` for it.
+
+## 11. Release notes in the PR body
 
 A bump PR's body carries the release notes of every version it brings in, not only the new
 one: each version the registry serves between the lockfile's version (exclusive) and the new

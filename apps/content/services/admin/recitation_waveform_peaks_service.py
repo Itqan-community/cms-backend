@@ -22,10 +22,13 @@ import tempfile
 from typing import Any, BinaryIO
 
 from botocore.exceptions import BotoCoreError, ClientError
+from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 
+from apps.content.cache import invalidate_recitation_tracks_cache
 from apps.content.models import RecitationSurahTrack
 from apps.content.repositories.recitation_track import RecitationTrackRepository
+from apps.content.services.admin.audio_probe import file_sha256, probe_audio
 from apps.core.ninja_utils.errors import ItqanError
 
 logger = logging.getLogger(__name__)
@@ -75,14 +78,32 @@ def _append_bucket_extremes(peaks: array, data: bytes, samples_per_bucket: int) 
         peaks.append(max(max(bucket), 0) >> 8)
 
 
+def after_audio_fields_changed(track: RecitationSurahTrack) -> None:
+    """After commit, clear the cached track responses of the track's recitation and rebuild the
+    recitations JSON of its quality: both carry the audio fields. (They are saved with
+    ``QuerySet.update``, which sends no ``post_save`` for the cache receiver; every row of a file
+    belongs to the track's recitation.)"""
+    from apps.content.tasks import sync_recitations_json_task
+
+    asset_id, quality_id = track.asset_id, track.quality_id
+    transaction.on_commit(lambda: invalidate_recitation_tracks_cache(asset_id), robust=True)
+    transaction.on_commit(
+        lambda: sync_recitations_json_task.delay(asset_id=asset_id, quality_id=quality_id), robust=True
+    )
+
+
 class RecitationWaveformPeaksService:
     """Compute and store the waveform peaks of one recitation track."""
 
     def __init__(self, repository: RecitationTrackRepository | None = None) -> None:
         self.repository = repository or RecitationTrackRepository()
 
-    def compute_for_track(self, track_id: int) -> dict[str, Any]:
-        """Decode the track's audio and store its peaks; returns track/asset ids and the peaks size."""
+    def compute_for_track(self, track_id: int, audio_fields_only: bool = False) -> dict[str, Any]:
+        """Decode the track's audio and store its peaks; returns track/asset ids and the peaks size.
+
+        Also stores the Marqoom audio fields (bitrate, sample rate, channels, sha256) of every
+        upload. ``audio_fields_only`` skips the waveform (the backfill of those fields).
+        """
         try:
             track = RecitationSurahTrack.objects.get(pk=track_id)
         except RecitationSurahTrack.DoesNotExist as exc:
@@ -100,6 +121,9 @@ class RecitationWaveformPeaksService:
             source_path = temp_dir / "source.mp3"
             pcm_path = temp_dir / "samples.pcm"
             self._download_audio(track, source_path)
+            self._save_audio_fields(track, source_path, required=audio_fields_only)
+            if audio_fields_only:
+                return {"track_id": track.id, "asset_id": track.asset_id, "peaks_bytes": 0}
             self._decode_to_pcm(track, source_path, pcm_path)
             with open(pcm_path, "rb") as pcm:
                 peaks = reduce_pcm_to_peaks(pcm)
@@ -118,6 +142,20 @@ class RecitationWaveformPeaksService:
 
         logger.info(f"Waveform peaks computed [track_id={track.id}, asset_id={track.asset_id}, bytes={len(peaks)}]")
         return {"track_id": track.id, "asset_id": track.asset_id, "peaks_bytes": len(peaks)}
+
+    def _save_audio_fields(self, track: RecitationSurahTrack, source: Path, *, required: bool = False) -> None:
+        """Best effort: a file ffprobe cannot read still gets its waveform. ``required`` (the
+        fields are all the job is for): the probe's error is raised, so the job is a failure."""
+        try:
+            probe = probe_audio(source)
+        except ItqanError:
+            if required:
+                raise
+            logger.warning("Audio fields not stored for track %s: ffprobe failed", track.id, exc_info=True)
+            return
+        # The file that was downloaded: the track may point at another one by now.
+        if self.repository.save_audio_fields(track.audio_file.name, probe, file_sha256(source)):
+            after_audio_fields_changed(track)
 
     @staticmethod
     def _download_audio(track: RecitationSurahTrack, target: Path) -> None:
