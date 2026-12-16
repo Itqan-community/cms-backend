@@ -1380,6 +1380,9 @@ msgstr "غير مشترك"
 msgid "Suspended"
 msgstr "موقوف"
 
+msgid "Connecting apps to Fanar is not available."
+msgstr "ربط التطبيقات بفنار غير متاح."
+
 msgid "The app sent an invalid sign-in request. Go back to the app and try again."
 msgstr "أرسل التطبيق طلب دخول غير صالح. ارجع إلى التطبيق وحاول مرة أخرى."
 
