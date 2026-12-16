@@ -13,13 +13,14 @@ from oauth2_provider.cimd import SafeMetadataFetcher
 from oauth2_provider.models import AccessToken, Application
 from oauth2_provider.settings import oauth2_settings
 
+from apps.core.ninja_utils.errors import ItqanError
 from apps.core.tests.base import BaseTestCase
 from apps.mcp.cimd import ClientIdAllowlistCIMDPermission, IssuedGrantsMetadataFetcher
 from apps.mcp.constants import MCP_ACCESS_TOKEN_SECONDS, MCP_SCOPE_READ, MCP_SCOPE_WRITE
 from apps.mcp.models import McpConnection, McpTokenLink
 from apps.mcp.oauth import is_mcp_resource, oauth_issuer_settings
 from apps.mcp.oauth_validator import MCP_GRANT_CALLBACK
-from apps.mcp.services.consent import decide_authorization
+from apps.mcp.services.consent import decide_authorization, describe_authorization
 from apps.mcp.tests.oauth_helpers import (
     CLAUDE_AI_CIMD_URL as _CLAUDE_AI_CIMD_URL,
     CLAUDE_AI_REDIRECT_URI as _CLAUDE_AI_REDIRECT_URI,
@@ -473,26 +474,36 @@ class McpOAuthSettingsTests(BaseTestCase):
         )
         self.assertEqual(settings.MCP_RESOURCE_URI, oauth2_settings.OAUTH2_PROTECTED_RESOURCE_IDENTIFIER)
 
+    def _cimd_query(self, client_id: str, redirect_uri: str) -> str:
+        # A client_id URL is always an MCP request: DOT validates it for Fanar's consent step.
+        _, challenge = _pkce_pair()
+        return urlencode(
+            {
+                "client_id": client_id,
+                "response_type": "code",
+                "redirect_uri": redirect_uri,
+                "scope": MCP_SCOPE_READ,
+                "state": "xyz",
+                "code_challenge": challenge,
+                "code_challenge_method": "S256",
+                "resource": settings.MCP_RESOURCE_URI,
+            }
+        )
+
     def test_cimd_host_not_allowlisted_rejected(self):
         # Arrange
-        self.client.force_login(self.user)
         client_id = "https://evil.example/client.json"
-        _, challenge = _pkce_pair()
+        query = self._cimd_query(client_id, "https://evil.example/callback")
 
         # Act
-        with patch.object(SafeMetadataFetcher, SafeMetadataFetcher.fetch.__name__) as fetch:
-            response = self._authorize(
-                client_id=client_id,
-                redirect_uri="https://evil.example/callback",
-                code_challenge=challenge,
-                code_challenge_method="S256",
-            )
+        with (
+            patch.object(SafeMetadataFetcher, SafeMetadataFetcher.fetch.__name__) as fetch,
+            self.assertRaises(ItqanError) as raised,
+        ):
+            describe_authorization(self.user, query)
 
-        # Assert
-        self.assertEqual(400, response.status_code, response.content)
-        # oauthlib reports an unknown client as invalid_request "Invalid client_id parameter value".
-        self.assertEqual("invalid_request", response.context["error"].error)
-        self.assertIn("client_id", response.context["error"].description)
+        # Assert: DOT treats the client as unknown, so the consent step shows only a message.
+        self.assertEqual("invalid_client", raised.exception.error_name)
         fetch.assert_not_called()
         self.assertFalse(Application.objects.filter(client_id=client_id).exists())
 
@@ -540,28 +551,26 @@ class McpOAuthSettingsTests(BaseTestCase):
         self.assertEqual([_issuer()], params["iss"])
 
     def test_cimd_document_without_authorization_code_rejected(self):
-        # Arrange
-        self.client.force_login(self.user)
+        # Arrange: an allowlisted client_id, so DOT fetches the document and rejects it for its grant types.
         client_id = "https://claude.ai/oauth/implicit-client-metadata"
         document = _claude_ai_document(
             client_id=client_id, grant_types=["implicit", "urn:ietf:params:oauth:grant-type:jwt-bearer"]
         )
-        _, challenge = _pkce_pair()
+        query = self._cimd_query(client_id, _CLAUDE_AI_REDIRECT_URI)
 
         # Act
-        with patch.object(SafeMetadataFetcher, SafeMetadataFetcher.fetch.__name__, return_value=(document, 3600)):
-            response = self._authorize(
-                client_id=client_id,
-                redirect_uri=_CLAUDE_AI_REDIRECT_URI,
-                code_challenge=challenge,
-                code_challenge_method="S256",
-            )
+        with (
+            self.settings(CIMD_ALLOWED_CLIENT_IDS=[client_id]),
+            patch.object(
+                SafeMetadataFetcher, SafeMetadataFetcher.fetch.__name__, return_value=(document, 3600)
+            ) as fetch,
+            self.assertRaises(ItqanError) as raised,
+        ):
+            describe_authorization(self.user, query)
 
         # Assert
-        self.assertEqual(400, response.status_code, response.content)
-        # oauthlib reports an unknown client as invalid_request "Invalid client_id parameter value".
-        self.assertEqual("invalid_request", response.context["error"].error)
-        self.assertIn("client_id", response.context["error"].description)
+        self.assertEqual("invalid_client", raised.exception.error_name)
+        fetch.assert_called_once()
         self.assertFalse(Application.objects.filter(client_id=client_id).exists())
 
 
