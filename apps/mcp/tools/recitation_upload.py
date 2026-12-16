@@ -44,14 +44,8 @@ _MIB = 1024 * 1024
 UPLOADS = "/portal/recitation-tracks/uploads"
 
 
-def _send(
-    ctx: McpContext,
-    method: str,
-    path: str,
-    body: dict[str, Any],
-    files: dict[str, list[tuple[str, bytes]]] | None = None,
-) -> Any:
-    response = call_portal(ctx, method, path, body=body, files=files)
+def _send(ctx: McpContext, method: str, path: str, body: dict[str, Any]) -> Any:
+    response = call_portal(ctx, method, path, body=body)
     if not 200 <= response.status < 300:
         raise ToolError(portal_error_text(response), response.status)
     return response.data
