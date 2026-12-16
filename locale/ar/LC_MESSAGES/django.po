@@ -1417,8 +1417,8 @@ msgstr "صلاحية القراءة مطلوبة لربط أي تطبيق."
 msgid "Fanar could not verify the app that is asking to connect. Go back to the app and try again."
 msgstr "تعذّر على فنار التحقق من التطبيق الذي يطلب الربط. ارجع إلى التطبيق وحاول مرة أخرى."
 
-msgid "The status was not changed: only Itqan staff can change an issue report's status."
-msgstr "لم تتغيّر الحالة: فريق إتقان وحده يمكنه تغيير حالة بلاغ المشكلة."
+msgid "The status was not changed: only Itqan staff and publisher members who may edit the asset can change an issue report's status."
+msgstr "لم تتغيّر الحالة: لا يغيّر حالة بلاغ المشكلة إلا فريق إتقان وأعضاء الناشر الذين يحق لهم تعديل الأصل."
 
 #, python-brace-format
 msgid "Filename must end with surah number as 3 digits .mp3: {filename}"

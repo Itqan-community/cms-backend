@@ -194,9 +194,10 @@ class WriteToolsTests(BaseTestCase):
             "them. Confirm with the user before calling.",
             listed["decide_access_request"]["description"],
         )
-        # So a publisher's model replies instead of retrying a status change the portal refuses.
+        # So a model whose user may not triage replies instead of retrying a status change the portal refuses.
         self.assertIn(
-            "Only Itqan staff can change a report's status; publishers can only reply.",
+            "Itqan staff, and publisher members who may edit the report's asset, can change its status; others can "
+            "only reply.",
             listed["update_issue_report"]["description"],
         )
 
@@ -214,7 +215,7 @@ class WriteToolsTests(BaseTestCase):
     # ---- update_issue_report -------------------------------------------------------------------------------
 
     def test_update_issue_report_changes_status_and_records_history(self) -> None:
-        # Arrange: the portal lets only staff change a report's status.
+        # Arrange: staff may change any report's status.
         self._make_staff()
 
         # Act
@@ -235,6 +236,22 @@ class WriteToolsTests(BaseTestCase):
         self.assertIsNone(result["structuredContent"]["reply"])
         audit = McpToolCall.objects.get()
         self.assertEqual(("update_issue_report", True, 200), (audit.tool, audit.ok, audit.status))
+
+    def test_update_issue_report_where_member_may_edit_the_asset_should_change_status(self) -> None:
+        # Arrange: not staff, but allowed to edit the connection publisher's mushafs, so the portal lets them triage.
+        PublisherMember.objects.filter(user=self.user, publisher=self.publisher).update(
+            group=admin_group(*PERMISSIONS, PermissionChoice.PORTAL_UPDATE_MUSHAF, publisher=self.publisher)
+        )
+
+        # Act
+        result = self._call("update_issue_report", {"report_id": self.report.id, "status": "under_review"})
+
+        # Assert
+        self.assertFalse(result["isError"], result)
+        self.assertEqual("under_review", result["structuredContent"]["report"]["status"])
+        self.report.refresh_from_db()
+        self.assertEqual("under_review", self.report.status)
+        self.assertEqual(self.user.pk, self.report.history.order_by("-history_date").first().history_user_id)
 
     def test_update_issue_report_reply_adds_comment_as_user(self) -> None:
         # Act: a publisher member (not staff) answers the reporter.
@@ -277,7 +294,8 @@ class WriteToolsTests(BaseTestCase):
         # Assert
         self.assertTrue(result["isError"])
         self.assertEqual(
-            "The status was not changed: only Itqan staff can change an issue report's status.",
+            "The status was not changed: only Itqan staff and publisher members who may edit the asset can change "
+            "an issue report's status.",
             result["content"][0]["text"],
         )
         own.refresh_from_db()
@@ -306,7 +324,8 @@ class WriteToolsTests(BaseTestCase):
         result = response.json()["result"]
         self.assertTrue(result["isError"])
         self.assertEqual(
-            "لم تتغيّر الحالة: فريق إتقان وحده يمكنه تغيير حالة بلاغ المشكلة.", result["content"][0]["text"]
+            "لم تتغيّر الحالة: لا يغيّر حالة بلاغ المشكلة إلا فريق إتقان وأعضاء الناشر الذين يحق لهم تعديل الأصل.",
+            result["content"][0]["text"],
         )
 
     def test_update_issue_report_where_reply_fails_after_status_should_say_status_changed(self) -> None:
