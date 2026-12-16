@@ -5,7 +5,8 @@ Recitation timings at their three levels, for apps that follow the audio:
 - ``sentence``: each breath group (what is recited between two pauses), which may run across ayahs;
 - ``word``: each recited word, repetitions included, with its place in the ayah's text.
 
-Entries come in play order (by start time). Live rows and the frozen copy in a version
+Entries come in play order (by start time), and their text is always ours: each word and sentence
+is placed on our Quran text (``quran_text_matching``), never shown in the timing file's spelling. Live rows and the frozen copy in a version
 (``RecitationTimingSnapshot.data``) share one row layout (``WORD_FIELDS`` / ``SENTENCE_FIELDS``),
 so both are shaped here.
 """
@@ -17,6 +18,7 @@ from typing import Literal
 from django.utils.translation import gettext_lazy as _
 
 from apps.content.repositories.recitation_timing_levels import RecitationTimingLevelRepository
+from apps.content.services.quran_text_matching import place_sentences, place_words
 from apps.core.ninja_utils.errors import ItqanError
 
 TimingLevelName = Literal["ayah", "word", "sentence"]
@@ -79,6 +81,7 @@ def word_entries(rows: list) -> list[dict]:
             "ayah_key": r[0],
             "order": r[1],
             "position": r[2],
+            "end_position": r[2],
             "text": r[3] or "",
             "start_ms": r[4],
             "end_ms": r[5],
@@ -96,7 +99,9 @@ def sentence_entries(surah_number: int, rows: list) -> list[dict]:
         {
             "index": r[0],
             "start_ayah_key": f"{surah_number}:{r[1]}",
+            "start_position": None,
             "end_ayah_key": f"{surah_number}:{r[2]}",
+            "end_position": None,
             "text": r[3] or "",
             "start_ms": r[4],
             "end_ms": r[5],
@@ -108,33 +113,54 @@ def sentence_entries(surah_number: int, rows: list) -> list[dict]:
     return entries
 
 
+def placed_words(rows: list, ayah_texts: dict[int, str]) -> list[dict]:
+    """Word entries in play order, placed on our text of their surah (``{ayah number: text}``)."""
+    entries = word_entries(rows)
+    place_words(entries, ayah_texts)
+    return entries
+
+
+def placed_sentences(surah_number: int, rows: list, ayah_texts: dict[int, str]) -> list[dict]:
+    """Sentence entries in play order, placed on our text of the surah."""
+    entries = sentence_entries(surah_number, rows)
+    place_sentences(entries, ayah_texts)
+    return entries
+
+
 class RecitationTimingLevelService:
     def __init__(self, repo: RecitationTimingLevelRepository | None = None) -> None:
         self.repo = repo or RecitationTimingLevelRepository()
 
     def attach_live(self, results: list[dict], track_ids: list[int], *, words: bool, sentences: bool) -> None:
         """Add ``words_timings`` / ``sentences_timings`` to served track rows (``results[i]`` is
-        ``track_ids[i]``), reading only these tracks' rows: one query per level asked for."""
-        if words:
-            rows = self.repo.word_rows(track_ids)
-            for result, track_id in zip(results, track_ids, strict=True):
-                result["words_timings"] = word_entries(rows.get(track_id, []))
-        if sentences:
-            rows = self.repo.sentence_rows(track_ids)
-            for result, track_id in zip(results, track_ids, strict=True):
-                result["sentences_timings"] = sentence_entries(result["surah_number"], rows.get(track_id, []))
+        ``track_ids[i]``), reading only these tracks' rows: one query per level asked for, plus
+        one for the ayah text they are placed on."""
+        word_rows = self.repo.word_rows(track_ids) if words else {}
+        sentence_rows = self.repo.sentence_rows(track_ids) if sentences else {}
+        data = [
+            {"words": word_rows.get(track_id, []), "sentences": sentence_rows.get(track_id, [])}
+            for track_id in track_ids
+        ]
+        self.attach_frozen(results, data, words=words, sentences=sentences)
 
-    @staticmethod
-    def attach_frozen(result: dict, data: dict | None, *, words: bool, sentences: bool) -> None:
-        """The same from a version's frozen ``RecitationTimingSnapshot.data``."""
-        if words:
-            result["words_timings"] = word_entries((data or {}).get("words", []))
-        if sentences:
-            result["sentences_timings"] = sentence_entries(result["surah_number"], (data or {}).get("sentences", []))
+    def attach_frozen(self, results: list[dict], data: list[dict | None], *, words: bool, sentences: bool) -> None:
+        """The same from the frozen ``RecitationTimingSnapshot.data`` of each served row (``data[i]``
+        is ``results[i]``'s; None for a track without timings)."""
+        if not (words or sentences) or not results:
+            return
+        texts = self.repo.ayah_texts({result["surah_number"] for result in results})
+        for result, frozen in zip(results, data, strict=True):
+            surah = result["surah_number"]
+            if words:
+                result["words_timings"] = placed_words((frozen or {}).get("words", []), texts.get(surah, {}))
+            if sentences:
+                result["sentences_timings"] = placed_sentences(
+                    surah, (frozen or {}).get("sentences", []), texts.get(surah, {})
+                )
 
-    def preview(self, track: object, level: TimingLevelName) -> dict:
+    def preview(self, track: object, level: TimingLevelName, ayah_texts: dict[int, str]) -> dict:
         """One track's timings at one level for the gallery: ``{surah_number, level, levels, entries}``.
-        ``track`` is annotated by ``with_timing_level_flags``."""
+        ``track`` is annotated by ``with_timing_level_flags``; ``ayah_texts`` is its surah's text."""
         levels = levels_of_track(track)
         if level not in levels:
             raise ItqanError(
@@ -146,7 +172,7 @@ class RecitationTimingLevelService:
         if level == "ayah":
             entries = ayah_entries(self.repo.ayah_rows(track.id))
         elif level == "word":
-            entries = word_entries(self.repo.word_rows([track.id]).get(track.id, []))
+            entries = placed_words(self.repo.word_rows([track.id]).get(track.id, []), ayah_texts)
         else:
-            entries = sentence_entries(surah, self.repo.sentence_rows([track.id]).get(track.id, []))
+            entries = placed_sentences(surah, self.repo.sentence_rows([track.id]).get(track.id, []), ayah_texts)
         return {"surah_number": surah, "level": level, "levels": levels, "entries": entries}

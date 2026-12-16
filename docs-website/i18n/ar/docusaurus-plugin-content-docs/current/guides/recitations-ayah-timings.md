@@ -196,16 +196,18 @@ curl "{{API_BASE}}/recitations/7/?surah=67&include_words=true&include_sentences=
         {
           "index": 1,
           "start_ayah_key": "67:1",
+          "start_position": 1,
           "end_ayah_key": "67:1",
-          "text": "تَبَٰرَكَ ٱلَّذِى بِيَدِهِ ٱلْمُلْكُ",
+          "end_position": 4,
+          "text": "تَبَٰرَكَ ٱلَّذِي بِيَدِهِ ٱلۡمُلۡكُ",
           "start_ms": 5120,
           "end_ms": 8010,
           "repetition_type": null
         }
       ],
       "words_timings": [
-        { "ayah_key": "67:1", "order": 1, "position": 1, "text": "تَبَٰرَكَ", "start_ms": 5120, "end_ms": 5790, "repetition_type": null },
-        { "ayah_key": "67:1", "order": 2, "position": 2, "text": "ٱلَّذِى",  "start_ms": 5790, "end_ms": 6210, "repetition_type": null }
+        { "ayah_key": "67:1", "order": 1, "position": 1, "end_position": 1, "text": "تَبَٰرَكَ", "start_ms": 5120, "end_ms": 5790, "repetition_type": null },
+        { "ayah_key": "67:1", "order": 2, "position": 2, "end_position": 2, "text": "ٱلَّذِي",  "start_ms": 5790, "end_ms": 6210, "repetition_type": null }
       ]
     }
   ]
@@ -214,14 +216,19 @@ curl "{{API_BASE}}/recitations/7/?surah=67&include_words=true&include_sentences=
 
 (مختصر: المسار الحقيقي فيه كل الآيات والجمل والكلمات، وحقول الصوت التي سبقت. والأزمنة للتوضيح.)
 
+### نص قرآني واحد
+
+حقل `text` في كل كلمة وجملة هو **نص القرآن في فنار**: النص نفسه، بالرسم والعلامات نفسها، الذي يأتي به [نص الآيات](/docs/guides/ayah-text) في كل مكان آخر من فنار، وليس رسم ملف التوقيت أبدًا. تُوضع كل كلمة وجملة موقّتة على ذلك النص (`position` / `end_position`، و`start_position` / `end_position`)، فتعرضه كما هو، أو تطابقه مع نسختك من الرسم العثماني بـ `ayah_key` وموضع الكلمة. وإن وجدت خطأ في النص فمكان إصلاحه واحد: [أبلغ عنه](/docs/guides/issue-reports).
+
 ### حقول توقيت الكلمة
 
 | الحقل | النوع | الوصف |
 |---|---|---|
 | `ayah_key` | نص | الآية التي تنتمي إليها الكلمة، `"سورة:آية"` |
 | `order` | عدد صحيح | موضع هذا العنصر فيما **تُلي** من الآية، بما في ذلك التكرار، بدءًا من 1. لا يتكرر داخل الآية |
-| `position` | عدد صحيح أو null | موضع الكلمة في **نص الآية المكتوب**، بدءًا من 1. يبقى نفسه للكلمة وتكرارها، فهو ما تظلّله على الشاشة. `null` إن لم يذكره ملف التوقيت: بعض أدوات المحاذاة توقّت مقاطع منطوقة قد تشمل أكثر من كلمة مكتوبة |
-| `text` | نص | الكلمة برسم ملف التوقيت. قد يكون فارغًا |
+| `position` | عدد صحيح أو null | موضع الكلمة (الأولى) في **نص الآية المكتوب**، بدءًا من 1. يبقى نفسه للكلمة وتكرارها، فهو ما تظلّله على الشاشة. `null` في الحالة النادرة التي لم يُطابَق فيها المدخل مع النص |
+| `end_position` | عدد صحيح أو null | موضع آخر كلمة مكتوبة يشملها المدخل. يساوي `position` غالبًا، ويزيد عليه حين يصل القارئ كلمات في مقطع موقّت واحد، فظلّل من `position` إلى `end_position` |
+| `text` | نص | الكلمة أو الكلمات المكتوبة من `position` إلى `end_position`، بنص القرآن في فنار. فارغ إن لم يُطابَق المدخل |
 | `start_ms` | عدد صحيح | بداية الكلمة بالمللي ثانية من بداية `audio_url` |
 | `end_ms` | عدد صحيح | نهاية الكلمة |
 | `repetition_type` | نص أو null | سبب إعادة تلاوة الكلمة، مثل `waqf_ibtida`. و`null` لتلاوتها الأولى |
@@ -232,8 +239,10 @@ curl "{{API_BASE}}/recitations/7/?surah=67&include_words=true&include_sentences=
 |---|---|---|
 | `index` | عدد صحيح | ترتيب الجملة في السورة، بدءًا من 1 |
 | `start_ayah_key` | نص | الآية التي تبدأ فيها الجملة |
+| `start_position` | عدد صحيح أو null | موضع أول كلماتها في نص تلك الآية المكتوب، بدءًا من 1 |
 | `end_ayah_key` | نص | الآية التي تنتهي فيها؛ مثل `start_ayah_key` إلا إذا امتدت عبر آيات |
-| `text` | نص | الجملة برسم ملف التوقيت. قد يكون فارغًا |
+| `end_position` | عدد صحيح أو null | موضع آخر كلماتها في نص تلك الآية المكتوب |
+| `text` | نص | كلمات الجملة المكتوبة، بنص القرآن في فنار. فارغ (والموضعان `null`) إن لم تُطابَق |
 | `start_ms` | عدد صحيح | بداية الجملة بالمللي ثانية من بداية `audio_url` |
 | `end_ms` | عدد صحيح | نهايتها |
 | `repetition_type` | نص أو null | سبب إعادة تلاوة الجملة، مثل `waqf_ibtida`. و`null` لتلاوتها الأولى |
@@ -244,9 +253,9 @@ curl "{{API_BASE}}/recitations/7/?surah=67&include_words=true&include_sentences=
 
 ```json
 [
-  { "ayah_key": "2:255", "order": 7, "position": 7, "text": "…", "start_ms": 41200, "end_ms": 41800, "repetition_type": null },
-  { "ayah_key": "2:255", "order": 8, "position": 8, "text": "…", "start_ms": 41800, "end_ms": 42500, "repetition_type": null },
-  { "ayah_key": "2:255", "order": 9, "position": 7, "text": "…", "start_ms": 43100, "end_ms": 43700, "repetition_type": "waqf_ibtida" }
+  { "ayah_key": "2:255", "order": 7, "position": 7, "end_position": 7, "text": "…", "start_ms": 41200, "end_ms": 41800, "repetition_type": null },
+  { "ayah_key": "2:255", "order": 8, "position": 8, "end_position": 8, "text": "…", "start_ms": 41800, "end_ms": 42500, "repetition_type": null },
+  { "ayah_key": "2:255", "order": 9, "position": 7, "end_position": 7, "text": "…", "start_ms": 43100, "end_ms": 43700, "repetition_type": "waqf_ibtida" }
 ]
 ```
 
@@ -257,7 +266,8 @@ curl "{{API_BASE}}/recitations/7/?surah=67&include_words=true&include_sentences=
 ### ما ينبغي معرفته
 
 - **الفجوات أمر طبيعي.** قد يكون بين العناصر صمت أو استعاذة أو بسملة أو نَفَس، ولا يكون أي عنصر نشطًا في تلك اللحظة.
-- **النص في التوقيتات برسم ملف التوقيت.** قد يختلف في بعض العلامات عن نص القرآن الذي تعرضه. اعرض نصك واستخدم `ayah_key` و`position` لمطابقة الكلمات معه.
+- **قد يشمل المدخل الواحد أكثر من كلمة.** بعض القرّاء يصلون الكلمات دون وقف، فيشملها التوقيت معًا: `position` 3 و`end_position` 4. ظلّل المدى كله.
+- **نادرًا ما يبقى مدخل بلا موضع.** إن تعذّرت مطابقة كلمة أو جملة موقّتة مع النص، كان موضعاها `null` و`text` فارغًا. أبقِه للتوقيت (فهو يُتلى) ولا تظلّل له شيئًا.
 - **المستوى غير المتوفر يعود فارغًا لا خطأً.** إن طلبت الكلمات لسورة بلا توقيتات كلمات فستكون `words_timings` هي `[]`. افحص `timing_levels` أولًا إن أردت إخفاء الميزة.
 
 ## متابعة الصوت
@@ -293,7 +303,7 @@ async function playWithWords(recitationId, surahNumber, container) {
   const audio = new Audio(track.audio_url);
 
   // اعرض كل كلمة مكتوبة مرة واحدة (التلاوة الأولى)، مميّزة بالآية والموضع.
-  for (const w of words.filter(w => w.repetition_type === null)) {
+  for (const w of words.filter(w => w.repetition_type === null && w.position !== null)) {
     const span = document.createElement("span");
     span.textContent = w.text + " ";
     span.dataset.word = `${w.ayah_key}#${w.position}`;
@@ -506,8 +516,9 @@ interface AyahTiming { ayah_key: string; start_ms: number; end_ms: number; durat
 interface WordTiming {
   ayah_key: string;               // "67:1"
   order: number;                  // place in what was recited of the ayah (repetitions included)
-  position: number | null;        // place in the ayah's written text; same for repetitions
-  text: string;                   // may be ""
+  position: number | null;        // first written word covered (1-based); same for repetitions; null if unplaced
+  end_position: number | null;    // last written word covered; usually === position
+  text: string;                   // Fanar's Quran text of position..end_position; "" if unplaced
   start_ms: number;
   end_ms: number;
   repetition_type: string | null; // e.g. "waqf_ibtida"; null for the first recitation
@@ -516,8 +527,10 @@ interface WordTiming {
 interface SentenceTiming {
   index: number;                  // order in the surah
   start_ayah_key: string;
+  start_position: number | null;  // first word, in start_ayah_key's written text; null if unplaced
   end_ayah_key: string;
-  text: string;                   // may be ""
+  end_position: number | null;    // last word, in end_ayah_key's written text
+  text: string;                   // Fanar's Quran text of the sentence; "" if unplaced
   start_ms: number;
   end_ms: number;
   repetition_type: string | null;

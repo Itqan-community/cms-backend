@@ -10,6 +10,7 @@ from apps.content.models import (
     RecitationSurahTrack,
     RecitationWordTiming,
 )
+from apps.quran.models import Ayah
 
 WORD_FIELDS = ("ayah_key", "order", "position", "text", "start_ms", "end_ms", "confidence", "repetition_type")
 SENTENCE_FIELDS = ("index", "start_ayah", "end_ayah", "text", "start_ms", "end_ms", "confidence", "repetition_type")
@@ -43,6 +44,15 @@ class RecitationTimingLevelRepository:
     def sentence_rows(self, track_ids: list[int]) -> dict[int, list[tuple]]:
         """Rows ``SENTENCE_FIELDS`` per track, in one query."""
         return self._grouped(RecitationSentenceTiming, track_ids, SENTENCE_FIELDS)
+
+    def ayah_texts(self, surah_numbers: set[int]) -> dict[int, dict[int, str]]:
+        """Our text of every ayah of these surahs: ``{surah: {ayah number: text}}``, one query."""
+        texts: dict[int, dict[int, str]] = defaultdict(dict)
+        for surah, number, text in Ayah.objects.filter(surah_id__in=surah_numbers).values_list(
+            "surah_id", "number_in_surah", "text"
+        ):
+            texts[surah][number] = text
+        return texts
 
     @staticmethod
     def _grouped(model, track_ids: list[int], fields: tuple[str, ...]) -> dict[int, list[tuple]]:
