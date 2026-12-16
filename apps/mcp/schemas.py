@@ -13,10 +13,12 @@ class PublisherChoiceOut(Schema):
 class AuthorizationSummaryOut(Schema):
     client_host: str | None = Field(
         description="Verified host of the client's metadata-document URL, e.g. claude.ai. Show this as the "
-        "client's identity. Null for a client pre-registered by Itqan staff."
+        "client's identity. Null for a client pre-registered by Itqan staff (an app an active staff user owns)."
     )
     client_name: str = Field(description="Name the client gave itself (or staff registered). Secondary text only.")
-    preregistered: bool = Field(description="True when the client was registered by Itqan staff, not by URL.")
+    preregistered: bool = Field(
+        description="True when the client is an app an active Itqan staff user owns, not a metadata-document URL."
+    )
     scopes: list[str] = Field(description="Requested scopes. Offer mcp:write as an opt-in that is off by default.")
     publishers: list[PublisherChoiceOut] = Field(description="Publishers the user may connect, by name.")
     redirect_host: str = Field(description="Host the browser returns to after the decision.")
