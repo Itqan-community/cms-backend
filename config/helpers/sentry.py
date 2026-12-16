@@ -60,10 +60,20 @@ def before_send(event: dict[str, Any], hint: dict[str, Any]) -> dict[str, Any] |
     exc_info = hint.get("exc_info")
     if exc_info and _is_tornado_client_error(exc_info[1]):
         return None
+    _drop_mcp_request_body(event)
+    return event
+
+
+def before_send_transaction(event: dict[str, Any], hint: dict[str, Any]) -> dict[str, Any] | None:
+    """Drop the body of MCP requests from performance events too; ``before_send`` never sees these."""
+    _drop_mcp_request_body(event)
+    return event
+
+
+def _drop_mcp_request_body(event: dict[str, Any]) -> None:
     request = event.get("request")
     if isinstance(request, dict) and "data" in request and _is_mcp_event(event, request):
         del request["data"]
-    return event
 
 
 def enable_sentry() -> None:
@@ -97,4 +107,5 @@ def enable_sentry() -> None:
         max_breadcrumbs=config("SENTRY_MAX_BREADCRUMBS", cast=int, default=50),
         attach_stacktrace=True,
         before_send=before_send,
+        before_send_transaction=before_send_transaction,
     )
