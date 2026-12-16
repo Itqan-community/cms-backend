@@ -106,6 +106,12 @@ python manage.py shell -c "from apps.mcp.models import McpConnection
 for c in McpConnection.objects.filter(revoked_at__isnull=True): c.revoke()"
 ```
 
+### Icon
+
+The server names the Fanar icon in `initialize` (`serverInfo.icons`, MCP 2025-11-25), with the title "Fanar" and the web app as `websiteUrl`. The icon is `https://<api host>/mcp/icon.png`, a 192×192 PNG served by the backend on the server's own origin, as the spec asks. The API host also serves `/favicon.ico`. Both are public, cached for a day, and served even while `MCP_ENABLED` is off. The source is `apps/mcp/icons/fanar-icon.svg`, made from the web app's logo.
+
+claude.ai does not read `serverInfo.icons` for custom connectors yet. It shows the favicon Google's favicon service has for the connector's domain, and it looks the domain up as the last two labels of the host (`itqan.dev`, not `api.cms.itqan.dev`). So on claude.ai the icon is the favicon of `itqan.dev`. The backend's icon takes over when Claude reads `serverInfo.icons` or looks up the full host.
+
 ### Cloudflare
 
 These paths on the API host must not be cached and must not be challenged (no bot check, no managed challenge):
@@ -114,5 +120,6 @@ These paths on the API host must not be cached and must not be challenged (no bo
 - `/.well-known/oauth-protected-resource*` and `/.well-known/oauth-authorization-server/o`: claude.ai fetches these from its servers.
 - `/o/authorize/`: it redirects to the consent page with the client's query.
 - `/portal/mcp/*`: the consent page and connected apps call it.
+- `GET /mcp/icon.png` and `GET /favicon.ico`: favicon services and Claude fetch them without a browser.
 
-Check them on staging before announcing the server. The live test went through ngrok, never through Cloudflare.
+Checked on staging on 2026-12-17 through Cloudflare, with Claude Code and claude.ai: no challenge, nothing cached.
