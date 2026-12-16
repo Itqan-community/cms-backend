@@ -389,9 +389,9 @@ The admin MCP server (C8) lets Claude (claude.ai, Claude Desktop and mobile, Cla
 
 ### Consent for MCP clients
 
-DOT's own approval page never handles an MCP request. `/o/authorize/` treats a request as MCP when any requested scope starts with `mcp:` or its `resource` is accepted for `MCP_RESOURCE_URI`, and redirects it (GET or POST, signed in or not) to `MCP_CONSENT_URL` with the query unchanged. Every other request, including the developer flow above, runs through DOT as before.
+DOT's own approval page never handles an MCP request. `/o/authorize/` treats a request as MCP when any requested scope starts with `mcp:` or its `resource` is accepted for `MCP_RESOURCE_URI`, and redirects it (GET or POST, signed in or not) to `MCP_CONSENT_URL` with the query unchanged; while `MCP_ENABLED` is off it answers 404 instead. Every other request, including the developer flow above, runs through DOT as before.
 
-The web app's consent page calls the portal API with the session token:
+The web app's consent page calls the portal API with the session token. While `MCP_ENABLED` is off every endpoint below answers 404 `mcp_not_enabled`; the web app then hides connected apps and the consent page says connecting apps is not available.
 
 | Endpoint | What it does |
 |----------|--------------|
@@ -414,7 +414,7 @@ Rules: only `mcp:` scopes (no `scope` means `mcp:read`; DOT's default `read` nev
 
 ### Discovery
 
-The protected-resource metadata (RFC 9728) is served at `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/mcp`. It names `MCP_RESOURCE_URI` as the resource and `<api host>/o` as its authorization server. The authorization-server metadata (RFC 8414) is served at `/.well-known/oauth-authorization-server/o` (the path-insertion form both Claude clients fetch) as well as DOT's `/o/.well-known/oauth-authorization-server`; its `issuer` is the same `<api host>/o`. Locally, CIMD fetches with the python.org Python on macOS fail with `CERTIFICATE_VERIFY_FAILED` unless `SSL_CERT_FILE=$(python -m certifi)` is set; never turn TLS verification off.
+The protected-resource metadata (RFC 9728) is served at `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/mcp`. It names `MCP_RESOURCE_URI` as the resource and `<api host>/o` as its authorization server. The authorization-server metadata (RFC 8414) is served at `/.well-known/oauth-authorization-server/o` (the path-insertion form both Claude clients fetch) as well as DOT's `/o/.well-known/oauth-authorization-server`; its `issuer` is the same `<api host>/o`. While `MCP_ENABLED` is off, the protected-resource documents and `/.well-known/oauth-authorization-server/o` answer 404; DOT's own `/o/.well-known/...` documents stay, for the developer flow. Locally, CIMD fetches with the python.org Python on macOS fail with `CERTIFICATE_VERIFY_FAILED` unless `SSL_CERT_FILE=$(python -m certifi)` is set; never turn TLS verification off.
 
 ### Calling `/mcp/`
 

@@ -49,6 +49,7 @@ def _issuer() -> str:
     return oauth2_settings.OIDC_ISS_ENDPOINT or "http://testserver/o"
 
 
+@override_settings(MCP_ENABLED=True)
 class McpOAuthSettingsTests(BaseTestCase):
     def setUp(self) -> None:
         super().setUp()
