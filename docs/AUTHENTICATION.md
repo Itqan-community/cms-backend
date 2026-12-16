@@ -460,7 +460,7 @@ The write tools (`mcp:write`, annotated `readOnlyHint: false`, `openWorldHint: f
 
 | Tool | Portal endpoint |
 |---|---|
-| `update_issue_report` (`status`, `reply`; `destructiveHint: false`, `idempotentHint: false`) | `PATCH /portal/issue-reports/{id}/` for the status (the portal lets only staff change it; the tool reports an error when the portal keeps the old one), then `POST /portal/issue-reports/{id}/comments/` for the reply. Staff can set the status again; the portal cannot edit or delete a comment |
+| `update_issue_report` (`status`, `reply`; `destructiveHint: false`, `idempotentHint: false`) | `PATCH /portal/issue-reports/{id}/` for the status (the portal lets staff and members who may edit the report's asset change it, `can_change_report_status`; the tool reports an error when the portal keeps the old one), then `POST /portal/issue-reports/{id}/comments/` for the reply. Whoever may change the status can set it again; the portal cannot edit or delete a comment |
 | `decide_access_request` (`accept`, or `reject` with a reason; `destructiveHint: true`, `idempotentHint: true`) | `POST /portal/access-requests/{id}/accept/` or `.../reject/`. These ignore `X-Tenant`, so the tool first checks that the request is for an asset of the connection's publisher and otherwise answers as for an id that does not exist. The decision is final (it cannot be undone in Fanar, and the developer is emailed), so the description asks the client to confirm with the user first |
 
 - **Arguments** are the endpoint's own filters plus `page` / `page_size` (default 20; above 50 is capped at 50), never a publisher. Unknown arguments are refused. Slugs must be Django slugs, so a slug cannot route the call to another endpoint.
