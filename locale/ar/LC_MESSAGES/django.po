@@ -1430,9 +1430,6 @@ msgstr "الرف {id} غير موجود."
 msgid "Asset {id} not found."
 msgstr "المادة {id} غير موجودة."
 
-msgid "Publisher not found."
-msgstr "الناشر غير موجود."
-
 #, python-brace-format
 msgid "Asset {id} is not on this shelf."
 msgstr "المادة {id} ليست على هذا الرف."
