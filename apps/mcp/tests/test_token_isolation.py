@@ -48,6 +48,28 @@ class McpTokenIsolationTests(BaseTestCase):
 
         self.assertEqual(401, response.status_code, response.content)
 
+    def test_mcp_scoped_token_refused_elsewhere_after_resource_uri_changes(self) -> None:
+        # An MCP token stays MCP-only for its lifetime: classification must not depend on the current
+        # MCP_RESOURCE_URI, which an operator may change or unset while old tokens are still valid.
+        token = AccessToken.objects.create(
+            user=self.staff,
+            application=self.app,
+            token=secrets.token_hex(20),
+            expires=timezone.now() + datetime.timedelta(hours=1),
+            scope="mcp:read mcp:write",
+            # Bound to this host's root, so DOT itself accepts it on every path here.
+            resource=["http://testserver/"],
+        ).token
+
+        # The MCP endpoint moved to another host: by resource alone the token no longer looks MCP-bound.
+        with override_settings(MCP_RESOURCE_URI="https://new-api.example/mcp"):
+            api = self._get("/recitations/", token)
+            admin = self._get("/django-admin/", token)
+
+        self.assertEqual(401, api.status_code, api.content)
+        self.assertEqual(302, admin.status_code)
+        self.assertIn("login", admin["Location"])
+
     def test_mcp_token_does_not_log_into_django_admin(self) -> None:
         token = self._token([settings.MCP_RESOURCE_URI])
 

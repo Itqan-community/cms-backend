@@ -10,7 +10,7 @@ from oauth2_provider.contrib.rest_framework import OAuth2Authentication
 
 from apps.core.ninja_utils.errors import ItqanError
 from apps.mcp.constants import INPROCESS_USER_ENVIRON_KEY
-from apps.mcp.oauth import is_mcp_resource
+from apps.mcp.oauth import is_mcp_token
 from apps.users.models import User
 
 EXTERNAL_USER_ID_HEADER = "X-External-User-Id"
@@ -61,7 +61,7 @@ class OAuth2Auth(OAuth2Authentication):
         if res is None:
             return None
         # MCP-bound tokens are only valid at the MCP endpoint, which authenticates them itself.
-        if is_mcp_resource(res[1].resource):
+        if is_mcp_token(res[1]):
             return None
         request.user = res[0]
         return res
