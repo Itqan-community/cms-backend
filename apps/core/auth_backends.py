@@ -5,7 +5,7 @@ from oauth2_provider.backends import OAuth2Backend
 from oauth2_provider.oauth2_backends import get_oauthlib_core
 
 from apps.mcp.constants import MCP_ENDPOINT_PATH
-from apps.mcp.oauth import is_mcp_resource
+from apps.mcp.oauth import is_mcp_token
 
 
 class FanarOAuth2Backend(OAuth2Backend):
@@ -27,6 +27,6 @@ class FanarOAuth2Backend(OAuth2Backend):
             if str(error) == "Invalid hex encoding in query string.":
                 raise SuspiciousOperation(error) from error
             raise
-        if not valid or is_mcp_resource(oauth_request.access_token.resource):
+        if not valid or is_mcp_token(oauth_request.access_token):
             return None
         return oauth_request.user
