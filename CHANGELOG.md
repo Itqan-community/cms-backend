@@ -1,3 +1,115 @@
+## v3.6.0 (2026-12-16)
+
+### Feat
+
+- **recitations**: add a command withdrawing the exports of qualities apps already don't get
+- **dependabot**: understand shelf entries in manifests and lockfiles
+- **content**: return the shelf of community packages in the gallery
+- **package_manager**: install community packages through their shelf
+- **package_manager**: let publishers manage their shelves in the portal
+- **package_manager**: add shelves for community packages, with takedown
+- **packages**: serve text packages in other formats with a format parameter
+- **packages**: convert text versions to JSON and SQLite once per version
+- **recitations**: version, publish and unpublish generated qualities with their source quality
+- **recitations**: let generate_lower_qualities re-queue tracks left pending with no job
+- **recitations**: expose generated qualities and the audio fields in the consumer APIs and catalog
+- **recitations**: fill the audio fields of every upload in the waveform peaks job
+- **recitations**: generated qualities follow their source quality's visibility
+- **recitations**: generate lower qualities for the uploaded tracks of a quality from the portal
+- **recitations**: transcode uploads into generated lower-bitrate qualities
+- **content**: add generated-quality and Marqoom audio fields to recitations
+- **content**: delete a recitation only while nothing of it was ever published
+- **content**: keep replaced ayah slices for 15 days before a scheduled cleanup
+- **content**: leave recitations with nothing published off consumer lists
+- **content**: unpublish a recitation quality with a reason
+- **content**: portal tools edit the draft, consumers read only the published version
+- **content**: reference-counted track file cleanup and content-addressed ayah slices
+- **content**: give every recitation upload its own storage key
+- **core**: purge rewritten files from the storage edge cache
+- **content**: email subscribers when a recitation version is published
+- **api**: ?version= and the versions list cover published versions only
+- **portal**: recitation version review and publish endpoints
+- **content**: create, review and publish recitation versions from the draft
+- **content**: draft and published recitation tracks, existing ones published as 1.0
+- **content**: publish unversioned changes before a restore
+- **api**: serve a recitation version with ?version= and list versions
+- **portal**: recitation version endpoints
+- **content**: make existing recitation qualities version 1.0
+- **content**: publish, restore and delete recitation versions
+- **content**: add recitation version models
+- **content**: let asset editors change the status of their reports
+- **content**: list a recitation track's open issue reports by ayah
+
+### Fix
+
+- **search**: match translated fields in Arabic and English
+- **recitations**: re-check under the quality lock before the backfill withdraws an export
+- **recitations**: retry a withdrawn export's deletion until it succeeds
+- **recitations**: purge a withdrawn export's URL only after its file is deleted
+- **recitations**: withdraw the JSON exports of deleted qualities
+- **recitations**: withdraw a quality's JSON export while it is hidden or unpublished, and rebuild it when served again
+- **dependabot**: accept the format field in manifests and lockfiles
+- **content**: show the install command for shelf packages
+- **recitations**: keep a generated track's audio file read-only in the admin
+- **recitations**: keep generated qualities' visibility in step with their source in the admin
+- **recitations**: clear cached track responses when a file's audio fields are measured
+- **recitations**: refuse a rename that leaves a quality with no name after the locked merge
+- **recitations**: queue a copy job for restored audio when the source's own job was in flight
+- **recitations**: scope a generation job's retry and failure to the file it claimed
+- **recitations**: clean up a stored copy whose transaction rolls back
+- **recitations**: merge a quality rename with the names stored under the lock
+- **recitations**: clear the caches of generated qualities deleted with their source
+- **recitations**: lock the quality before its tracks when deleting timings, as creating a version does
+- **recitations**: fail an audio-fields-only job when ffprobe can't read the file
+- **recitations**: measure a published file again when no row kept its audio fields
+- **recitations**: store audio measurements against the file that was measured, and carry them on restore
+- **recitations**: re-queue generation jobs whose message never reached the transcode queue
+- **recitations**: keep a generation job pending while its storage retry waits, and fail it if the retry can't be queued
+- **recitations**: run a generation job only for the file it was queued for, and drop copies of replaced audio
+- **recitations**: give the copies their source's current timings when a version freezes them
+- **recitations**: check for copies in progress with the draft locked, also before a restore saves the draft
+- **recitations**: apply the recitation's generation default to uploads whose caller makes no choice
+- **recitations**: keep generation lineage, job state and measurements read-only in the admin
+- **recitations**: serve published rows with their file's audio fields and label them generated by their quality
+- **recitations**: make lower-quality copies from the draft upload, as drafts under their own keys
+- **recitations**: rebuild a quality's recitations JSON when its tracks' audio fields are measured
+- **recitations**: keep a short edge ayah from collapsing to zero length in a generated copy
+- **recitations**: save only the renamed fields of a quality so a rename can't restore an old visibility
+- **recitations**: export each track's real audio fields in the recitations JSON
+- **recitations**: slice a source's generated copies once the source's own slices exist
+- **recitations**: claim tracks under a row lock in the generate_lower_qualities command
+- **recitations**: treat a generation job running past its time limit as interrupted so it can be retried
+- **recitations**: mark a generation job failed on any unexpected error instead of leaving it running
+- **recitations**: mark a track failed when its generation job can't be queued, so it can be retried
+- **recitations**: lock the source quality when creating a copy and when changing its visibility
+- **recitations**: keep a generated quality's name within the column limit
+- **recitations**: keep a generated track's file name within the column limit
+- **recitations**: lock a quality's tracks before deleting its timings so a running copy can't keep them
+- **recitations**: translate the upload validation messages
+- **recitations**: answer 503 with a message when upload storage is not configured
+- **recitations**: name the surah in generated-quality failure messages
+- **content**: publishing after an unpublish is never a rollback
+- **core**: skip the CDN purge quietly when no Cloudflare token is set
+- **content**: lock the draft tracks before restore decides whether to save them
+- **content**: reverse the 1.0 backfill instead of leaving numbered rows behind
+- **content**: keep the JSON export the newest row for processes still on the previous release
+- **content**: hold timing writers off while the 1.0 backfill reads them
+- **content**: sort non-numeric ayah keys instead of failing the version snapshot
+- **content**: fingerprint recitation timings as JSON rows so text can't shift fields
+- **content**: publish through the shared slicing and cleanup helpers, audit rollback withdrawals
+- **content**: name the surah, not its number, in the restore error
+- **usage**: keep recitation versions out of the served-version ids
+- **content**: queue the report status email after the change commits
+
+### Refactor
+
+- **recitations**: move the ffprobe and sha256 helpers into an audio_probe module
+- **content**: drop the recitation version audio copies, uploads never overwrite
+
+### Perf
+
+- **recitations**: read each file once when backfilling the audio fields
+
 ## v3.5.0 (2026-12-14)
 
 ### Feat
