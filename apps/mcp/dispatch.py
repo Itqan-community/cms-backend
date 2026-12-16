@@ -30,12 +30,14 @@ from typing import Any
 from urllib.parse import quote, unquote, urlsplit
 
 from django.conf import settings
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.handlers.wsgi import WSGIHandler
 from django.core.serializers.json import DjangoJSONEncoder
 from django.core.signals import setting_changed
 from django.dispatch import receiver
 from django.http import HttpResponseBase
 from django.test import RequestFactory
+from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 from django.utils import translation
 from django.utils.translation import gettext_lazy as _
 from simple_history.models import HistoricalRecords
@@ -129,8 +131,12 @@ def call_portal(
     path: str,
     params: dict | None = None,
     body: dict | None = None,
+    files: dict[str, list[tuple[str, bytes]]] | None = None,
 ) -> PortalResponse:
     """Call the portal endpoint at ``path`` as ``ctx.user`` on ``ctx.connection.publisher``, in-process.
+
+    ``body`` is sent as JSON; with ``files`` (field name to ``(file name, JSON bytes)`` pairs) the request is a
+    multipart form instead, with ``body``'s non-null values as its fields, as the portal's upload endpoints take.
 
     Raises ``ValueError`` for a method outside GET/POST/PUT/PATCH/DELETE or a path outside ``/portal/``. Every
     response, including non-JSON and 5xx ones, comes back as a ``PortalResponse``.
@@ -141,7 +147,14 @@ def call_portal(
     portal_path = _portal_path(path)
 
     payload: dict[str, Any] = {}
-    if body is not None:
+    if files is not None:
+        form: dict[str, Any] = {key: value for key, value in (body or {}).items() if value is not None}
+        for field_name, field_files in files.items():
+            form[field_name] = [
+                SimpleUploadedFile(name, content, content_type="application/json") for name, content in field_files
+            ]
+        payload = {"data": encode_multipart(BOUNDARY, form), "content_type": MULTIPART_CONTENT}
+    elif body is not None:
         payload = {"data": json.dumps(body, cls=DjangoJSONEncoder), "content_type": "application/json"}
     # A fresh factory each call, so no cookie jar is ever shared; quote() undoes the factory's own unquote.
     request = RequestFactory().generic(
