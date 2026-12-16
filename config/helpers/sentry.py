@@ -1,7 +1,10 @@
 import re
 from typing import Any
+from urllib.parse import urlsplit
 
 from decouple import config
+
+from apps.mcp.constants import MCP_ENDPOINT_PATH, MCP_SENTRY_TAG
 
 # Reciter endpoints are high-volume public reads that add nothing to performance
 # monitoring, so their transactions are dropped before they consume the tracing
@@ -43,11 +46,23 @@ def _is_tornado_client_error(exc: BaseException | None) -> bool:
     return cls.__module__ == "tornado.web" and cls.__name__ == "HTTPError" and getattr(exc, "status_code", 500) < 500
 
 
+def _is_mcp_event(event: dict[str, Any], request: dict[str, Any]) -> bool:
+    """From ``/mcp/`` itself, or tagged by it (its in-process portal calls carry the portal's URL)."""
+    if urlsplit(request.get("url") or "").path.rstrip("/") == MCP_ENDPOINT_PATH:
+        return True
+    tags = event.get("tags") or {}
+    pairs = tags.items() if isinstance(tags, dict) else tags
+    return any(pair[0] == MCP_SENTRY_TAG for pair in pairs if len(pair) == 2)
+
+
 def before_send(event: dict[str, Any], hint: dict[str, Any]) -> dict[str, Any] | None:
-    """Drop error events that are not ours to fix."""
+    """Drop error events that are not ours to fix, and the body of MCP requests (tool arguments)."""
     exc_info = hint.get("exc_info")
     if exc_info and _is_tornado_client_error(exc_info[1]):
         return None
+    request = event.get("request")
+    if isinstance(request, dict) and "data" in request and _is_mcp_event(event, request):
+        del request["data"]
     return event
 
 
