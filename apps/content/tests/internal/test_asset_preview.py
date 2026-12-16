@@ -12,8 +12,11 @@ from apps.content.models import (
     Asset,
     AssetVersion,
     CategoryChoice,
+    RecitationAyahTiming,
     RecitationQuality,
+    RecitationSentenceTiming,
     RecitationSurahTrack,
+    RecitationWordTiming,
     StatusChoice,
 )
 from apps.content.services.asset_preview import AssetPreviewService
@@ -127,6 +130,118 @@ class RecitationPreviewTests(BaseTestCase):
 
         # Act
         response = self.client.get(f"/cms-api/assets/{asset.id}/recitation-preview/")
+
+        # Assert
+        self.assertEqual(response.status_code, 404, response.content)
+
+
+@override_settings(CLOUDFLARE_R2_PUBLIC_BASE_URL=CDN)
+class RecitationPreviewTimingsTests(QuranDataMixin, BaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.bake_quran()
+        self.asset = baker.make(
+            Asset,
+            category=CategoryChoice.RECITATION,
+            reciter=baker.make("content.Reciter"),
+            riwayah=baker.make("content.Riwayah"),
+            status=StatusChoice.READY,
+            in_gallery=True,
+            is_open_access=False,
+        )
+        self.tracks = {
+            surah: baker_served_track(
+                asset=self.asset,
+                quality=self.asset.recitation_qualities.get(is_default=True),
+                surah_number=surah,
+                audio_file=SimpleUploadedFile(f"{surah:03}.mp3", b"audio"),
+                duration_ms=2000,
+                size_bytes=5,
+            )
+            for surah in (1, 2, 3, 4)
+        }
+        track = self.tracks[1]
+        RecitationAyahTiming.objects.create(track=track, ayah_key="1:2", start_ms=1000, end_ms=2000)
+        RecitationAyahTiming.objects.create(track=track, ayah_key="1:1", start_ms=0, end_ms=1000)
+        RecitationWordTiming.objects.create(
+            track=track, ayah_key="1:1", order=1, position=1, text="w1", start_ms=0, end_ms=400
+        )
+        RecitationSentenceTiming.objects.create(
+            track=track, index=1, start_ayah=1, end_ayah=2, text="s", start_ms=0, end_ms=2000
+        )
+
+    def _url(self, surah: int, level: str = "ayah") -> str:
+        return f"/cms-api/assets/{self.asset.id}/recitation-preview/surahs/{surah}/timings/?level={level}"
+
+    def test_recitation_preview_where_tracks_have_timings_should_list_each_tracks_timing_levels(self):
+        # Arrange
+        url = f"/cms-api/assets/{self.asset.id}/recitation-preview/"
+
+        # Act
+        response = self.client.get(url)
+
+        # Assert
+        self.assertEqual(response.status_code, 200, response.content)
+        levels = {t["surah_number"]: t["timing_levels"] for t in response.json()["tracks"]}
+        self.assertEqual(levels, {1: ["ayah", "sentence", "word"], 2: [], 3: []})
+
+    def test_recitation_preview_timings_where_ayah_level_should_return_entries_in_play_order_and_ayah_texts(self):
+        # Arrange
+        url = self._url(1)
+
+        # Act — anonymous, restricted asset: the preview surahs are a sample
+        response = self.client.get(url)
+
+        # Assert
+        self.assertEqual(response.status_code, 200, response.content)
+        body = response.json()
+        self.assertEqual([e["ayah_key"] for e in body["entries"]], ["1:1", "1:2"])
+        self.assertEqual(body["ayahs"], [{"ayah_key": "1:1", "text": "ayah 1"}, {"ayah_key": "1:2", "text": "ayah 2"}])
+        self.assertEqual(body["levels"], ["ayah", "sentence", "word"])
+
+    def test_recitation_preview_timings_where_word_level_should_return_words(self):
+        # Arrange
+        url = self._url(1, "word")
+
+        # Act
+        response = self.client.get(url)
+
+        # Assert
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["entries"][0]["text"], "w1")
+
+    def test_recitation_preview_timings_where_surah_outside_preview_should_return_recitation_preview_unavailable(
+        self,
+    ):
+        # Arrange: surah 4 is a track, but the preview plays only the first three
+        url = self._url(4)
+
+        # Act
+        response = self.client.get(url)
+
+        # Assert
+        self.assertEqual(response.status_code, 404, response.content)
+        self.assertEqual(response.json()["error_name"], "recitation_preview_unavailable")
+
+    def test_recitation_preview_timings_where_preview_surah_has_no_timings_should_return_timing_level_not_found(
+        self,
+    ):
+        # Arrange
+        url = self._url(2)
+
+        # Act
+        response = self.client.get(url)
+
+        # Assert
+        self.assertEqual(response.status_code, 404, response.content)
+        self.assertEqual(response.json()["error_name"], "timing_level_not_found")
+
+    def test_recitation_preview_timings_where_asset_not_in_gallery_should_return_404(self):
+        # Arrange
+        Asset.objects.filter(pk=self.asset.pk).update(in_gallery=False)
+
+        # Act
+        response = self.client.get(self._url(1))
 
         # Assert
         self.assertEqual(response.status_code, 404, response.content)

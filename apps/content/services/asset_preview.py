@@ -19,6 +19,7 @@ from django.utils.translation import gettext_lazy as _
 
 from apps.content.models import Asset, AssetVersion, CategoryChoice, RecitationSurahTrack, StatusChoice
 from apps.content.repositories.asset_preview import AssetPreviewRepository
+from apps.content.services.recitation_timing_levels import RecitationTimingLevelService, TimingLevelName
 from apps.core.ninja_utils.errors import ItqanError
 from apps.core.utils.media_urls import public_media_url
 from apps.quran.models import Ayah
@@ -70,6 +71,26 @@ class AssetPreviewService:
                 status_code=404,
             )
         return [(track, self._file_url(asset, track.audio_file, request)) for track in tracks]
+
+    def recitation_timings(self, asset: Asset, surah_number: int, level: TimingLevelName) -> dict:
+        """One preview surah's timings at one level, plus its ayahs' text, so the gallery can
+        highlight what is being recited. Only the surahs the preview plays are served."""
+        tracks = []
+        if asset.category == CategoryChoice.RECITATION and asset.status == StatusChoice.READY:
+            tracks = self.repo.first_default_tracks(asset, PREVIEW_TRACKS)
+        track = next((t for t in tracks if t.surah_number == surah_number), None)
+        if track is None:
+            raise ItqanError(
+                error_name="recitation_preview_unavailable",
+                message=_("This surah is not in the recitation's preview."),
+                status_code=404,
+            )
+        payload = RecitationTimingLevelService().preview(track, level)
+        payload["ayahs"] = [
+            {"ayah_key": f"{surah_number}:{number}", "text": text}
+            for number, text in sorted(self.repo.surah_ayah_texts(surah_number).items())
+        ]
+        return payload
 
     def font(self, asset: Asset, language: str | None, request: HttpRequest) -> FontPreview:
         """The published version's font file (pulled out of a zip upload) and Al-Fatiha
