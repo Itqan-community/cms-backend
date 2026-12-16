@@ -74,7 +74,7 @@ There are no tools to delete, publish, upload or change many things at once.
 
 ## Audit
 
-Fanar keeps a row for every tool call: which tool, who, which publisher, which app, when, and whether it worked. It does not keep what you asked or what the tool was given, only a fingerprint of it. These rows are kept forever. When the connection, the user, the publisher or the app is deleted, the row stays and only its link to that record is cleared; the app's `client_id` is kept as text.
+Fanar keeps a row for every tool call that reaches a tool, including an unknown tool or invalid arguments: which tool, who, which publisher, which app, when, and whether it worked. Calls refused before that are not recorded: a sign-in that fails, a rate-limited call, or a write tool called on a read-only connection (refused with 403). Recording is best effort: if the row cannot be written, the error is logged and the call still returns its result. Fanar does not keep what you asked or what the tool was given, only a fingerprint of it. These rows are kept forever. When the connection, the user, the publisher or the app is deleted, the row stays and only its link to that record is cleared; the app's `client_id` is kept as text.
 
 ## For operators
 
