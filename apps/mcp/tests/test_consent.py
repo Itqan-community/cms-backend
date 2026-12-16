@@ -528,6 +528,34 @@ class AuthorizationDecisionTests(_ConsentTestCase):
         self.assertEqual(f"{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}", Grant.objects.get().scope)
         self.assertEqual(f"{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}", McpConnection.objects.get().scope)
 
+    def test_decide_authorization_where_step_up_requests_write_only_should_grant_read_and_write(self):
+        # Arrange: a client stepping up after 403 insufficient_scope may ask for mcp:write alone.
+        self.authenticate_user(self.user)
+        query = self._query(scope=MCP_SCOPE_WRITE)
+
+        # Act
+        summary = self._summary(query)
+        response = self._decide(query, self.publisher.id, [MCP_SCOPE_READ, MCP_SCOPE_WRITE])
+
+        # Assert: read is always part of a connection, so the request counts as read and write.
+        self.assertEqual(200, summary.status_code, summary.content)
+        self.assertEqual([MCP_SCOPE_READ, MCP_SCOPE_WRITE], summary.json()["scopes"])
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(f"{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}", Grant.objects.get().scope)
+        self.assertEqual(f"{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}", McpConnection.objects.get().scope)
+
+    def test_decide_authorization_where_step_up_requests_write_only_should_allow_read_only(self):
+        # Arrange: the user may still leave write off on the consent page.
+        self.authenticate_user(self.user)
+        query = self._query(scope=MCP_SCOPE_WRITE)
+
+        # Act
+        response = self._decide(query, self.publisher.id, [MCP_SCOPE_READ])
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(MCP_SCOPE_READ, McpConnection.objects.get().scope)
+
     def test_decide_rejects_foreign_publisher(self):
         # Arrange
         self.authenticate_user(self.user)

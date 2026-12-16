@@ -15,6 +15,7 @@ from apps.core.tests.base import BaseTestCase
 from apps.mcp import protocol, throttle, views
 from apps.mcp.constants import (
     LEGACY_PROTOCOL_VERSIONS,
+    MCP_CHALLENGE_SCOPE,
     MCP_MAX_BODY_BYTES,
     MCP_SCOPE_READ,
     MCP_SCOPE_WRITE,
@@ -667,10 +668,11 @@ class McpEndpointTests(BaseTestCase):
         with patch.object(protocol, get_tools.__name__, return_value=[write_tool]):
             response = self._post(self._request("tools/call", {"name": "update_issue_report"}), token)
 
-        # Assert
+        # Assert: the challenge names read and write. claude.ai asks for exactly the challenge's scope, and a
+        # step-up for write alone would drop the read scope the connection already holds.
         self.assertEqual(403, response.status_code, response.content)
         self.assertTrue(
-            response["WWW-Authenticate"].startswith(f'Bearer error="insufficient_scope", scope="{MCP_SCOPE_WRITE}"')
+            response["WWW-Authenticate"].startswith(f'Bearer error="insufficient_scope", scope="{MCP_CHALLENGE_SCOPE}"')
         )
         self.assertIn(f'resource_metadata="{RESOURCE_METADATA_URL}"', response["WWW-Authenticate"])
         self.assertEqual("no-store", response["Cache-Control"])

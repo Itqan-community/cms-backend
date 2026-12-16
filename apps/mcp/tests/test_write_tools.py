@@ -25,7 +25,7 @@ from apps.core.permissions import PermissionChoice
 from apps.core.tests.base import BaseTestCase
 from apps.mcp import throttle
 from apps.mcp.auth import McpContext
-from apps.mcp.constants import MCP_SCOPE_READ, MCP_SCOPE_WRITE
+from apps.mcp.constants import MCP_CHALLENGE_SCOPE, MCP_SCOPE_READ, MCP_SCOPE_WRITE
 from apps.mcp.dispatch import call_portal
 from apps.mcp.models import McpConnection, McpTokenLink, McpToolCall
 from apps.publishers.models import Publisher, PublisherMember
@@ -163,7 +163,7 @@ class WriteToolsTests(BaseTestCase):
         # Assert
         self.assertEqual(403, response.status_code, response.content)
         self.assertTrue(
-            response["WWW-Authenticate"].startswith(f'Bearer error="insufficient_scope", scope="{MCP_SCOPE_WRITE}"')
+            response["WWW-Authenticate"].startswith(f'Bearer error="insufficient_scope", scope="{MCP_CHALLENGE_SCOPE}"')
         )
         self.report.refresh_from_db()
         self.assertEqual("pending", self.report.status)

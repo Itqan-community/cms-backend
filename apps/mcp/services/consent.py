@@ -6,7 +6,8 @@ validates the request (client, CIMD fetch, redirect URI, PKCE, scopes) and mints
 that, Fanar requires:
 
 - scopes: ``mcp:*`` only (no ``scope`` means ``mcp:read``; DOT's default ``read`` must never reach an MCP
-  token), and the user grants a subset of what was requested that includes ``mcp:read``;
+  token; ``mcp:write`` without ``mcp:read``, a client's step-up after 403 ``insufficient_scope``, means both),
+  and the user grants a subset of what was requested that includes ``mcp:read``;
 - resource: exactly ``MCP_RESOURCE_URI``, which the code then carries;
 - one publisher the user can access in the portal (staff: any), recorded on an ``McpConnection``.
 
@@ -33,7 +34,7 @@ from oauthlib.oauth2 import OAuth2Error
 from oauthlib.oauth2.rfc6749 import errors as oauth_errors
 
 from apps.core.ninja_utils.errors import ItqanError
-from apps.mcp.constants import MCP_MAX_ACTIVE_CONNECTIONS, MCP_SCOPE_PREFIX, MCP_SCOPE_READ
+from apps.mcp.constants import MCP_MAX_ACTIVE_CONNECTIONS, MCP_SCOPE_PREFIX, MCP_SCOPE_READ, MCP_SCOPE_WRITE
 from apps.mcp.models import McpConnection, abandoned_approval_cutoff
 from apps.mcp.oauth_validator import MCP_GRANT_CALLBACK
 from apps.mcp.repositories.connection import McpConnectionRepository
@@ -227,8 +228,12 @@ def connection_client_host(application: Application) -> str | None:
 
 def _validate(user: User, query: str, http_request: HttpRequest | None) -> _ValidatedRequest:
     params = QueryDict(query, mutable=True)
-    if not params.get("scope"):
+    requested_scopes = " ".join(params.getlist("scope")).split()
+    if not requested_scopes:
         params["scope"] = MCP_SCOPE_READ
+    elif MCP_SCOPE_WRITE in requested_scopes and MCP_SCOPE_READ not in requested_scopes:
+        # A step-up asking for write alone: read is part of every connection.
+        params["scope"] = " ".join([MCP_SCOPE_READ, *requested_scopes])
     oauth_request = _oauth_request(user, params.urlencode(), http_request)
     try:
         requested, credentials = _ConsentOAuthLib().validate_authorization_request(oauth_request)
