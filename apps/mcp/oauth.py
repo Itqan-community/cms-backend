@@ -95,12 +95,17 @@ def _token_resource(request: Request) -> list[str]:
 
     oauthlib calls ``expires_in`` before DOT's ``save_bearer_token`` resolves ``request.resource``, so
     this mirrors DOT's precedence: the ``resource`` parameter(s) when sent, otherwise the resource of
-    the authorization grant or of the refresh token being exchanged.
+    the authorization grant or of the refresh token being exchanged. A blank ``resource=`` counts as not sent,
+    as it does for DOT, so the token inherits the grant's resource and its lifetime follows that.
     """
-    requested = [value for key, value in (getattr(request, "decoded_body", None) or []) if key == "resource"]
+    requested = [
+        value
+        for key, value in (getattr(request, "decoded_body", None) or [])
+        if key == "resource" and isinstance(value, str) and value.strip()
+    ]
     if not requested:
         single = getattr(request, "resource", None)
-        if isinstance(single, str) and single:
+        if isinstance(single, str) and single.strip():
             requested = [single]
     if requested:
         return requested
