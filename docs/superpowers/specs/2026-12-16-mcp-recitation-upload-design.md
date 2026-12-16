@@ -27,7 +27,7 @@ From Claude, a publisher admin can create a recitation, upload its surah audio (
 | Tool | Arguments | Portal endpoint(s) | Permission |
 |---|---|---|---|
 | `create_recitation` | names and descriptions (ar/en), `reciter_id`, `qiraah_id`, `riwayah_id`, `madd_level`, `meem_behaviour`, `year`, `license`, `is_open_access`, `slug` | `POST /portal/recitations/` | `portal_create_recitation` |
-| `start_recitation_track_upload` | `recitation_id`, `filename` (`002.mp3`), `size_bytes`, `quality_id`?, `replace`? | `POST /portal/recitation-tracks/uploads/start/`; with `replace` and a draft track for that surah: `DELETE /portal/recitation-tracks/` first | update or create recitation; `replace` also needs delete recitation |
+| `start_recitation_track_upload` | `recitation_id`, `filename` (`002.mp3`), `size_bytes`, `quality_id`?, `replace`? | `POST /portal/recitation-tracks/uploads/start/`; with `replace`: `POST .../validate-upload/`, and for a surah that has a draft track `DELETE /portal/recitation-tracks/`, first | update or create recitation; `replace` also needs delete recitation |
 | `finish_recitation_track_upload` | `recitation_id`, `filename`, `key`, `upload_id`, `size_bytes`, `parts` [{`part_number`, `etag`}], `duration_ms`?, `generate_lower_qualities`? | `POST /portal/recitation-tracks/uploads/finish/` (completes the R2 upload, creates the track, rebuilds the JSON) | update or create recitation |
 | `abort_recitation_track_upload` | `key`, `upload_id` | `POST /portal/recitation-tracks/uploads/abort/` | update or create recitation |
 | `upload_recitation_timings` | `recitation_id`, `quality_id`?, `surahs` (timing objects) | `POST /portal/timing/upload/` (multipart, one file per object) | `portal_upload_timing` |
@@ -47,7 +47,7 @@ Part size: 8 MiB (the web app's chunk), raised so that a file has at most 20 par
 
 `finish` takes the quality from the storage key (not from an argument) and refuses a file name whose surah differs from the key's, so the track row always matches its file.
 
-**Replace.** The portal refuses a second draft track for the same surah and quality (`duplicate_track`, 409). With `replace=true` the tool deletes that surah's draft track first (with its timings and generated copies) through the portal's delete endpoint, then starts the upload. Published versions keep their own files (B40). The tool is annotated `destructiveHint` for that reason, and its description asks the client to confirm with the user.
+**Replace.** The portal refuses a second draft track for the same surah and quality (`duplicate_track`, 409). With `replace=true` the tool first runs the portal's upload check (`POST /portal/recitation-tracks/validate-upload/`: recitation in the publisher, quality not a generated one, file name). Only when it answers `skip` (the surah has a draft track) does the tool look up that track (`RecitationTrackRepository.get_draft_track_id`, on the connection's publisher) and delete it, with its timings and generated copies, through the portal's delete endpoint. Then it starts the upload. So nothing is deleted for an upload the portal would refuse anyway. Published versions keep their own files (B40). The tool is annotated `destructiveHint` for that reason, and its description asks the client to confirm with the user.
 
 ## 5. Timings
 
@@ -59,7 +59,9 @@ Shaped like the read tools: ids, slugs, names, status and counts. No file URLs e
 
 ## 7. Performance
 
-Each tool costs its portal endpoint's queries plus 3 (MCP auth: token, connection; the audit insert). `replace` adds one lookup of the draft track plus the delete endpoint's own queries. Signing parts costs no query. Pinned with query-count tests.
+Each tool costs its portal endpoints' queries plus 3 (MCP auth: token, connection; the audit insert). `replace` adds the upload check's and the delete endpoint's own queries, and one lookup of the draft track. Signing parts costs no query. Pinned with query-count tests (`test_each_upload_tool_query_budget`).
+
+Measured locally (tool total, of which the portal's own): `create_recitation` 31 (28), `start_recitation_track_upload` 8 (5), with `replace` 22 (18 + 1 lookup), `finish_recitation_track_upload` 11 (8), `abort_recitation_track_upload` 9 (6), `upload_recitation_timings` with one surah 33 (30).
 
 ## 8. Decisions to confirm
 

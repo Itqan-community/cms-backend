@@ -40,3 +40,13 @@ MCP_SENTRY_TAG = "fanar.mcp"
 
 # WSGI environ key the in-process dispatcher uses to pass the user; HTTP headers only reach environ as HTTP_*.
 INPROCESS_USER_ENVIRON_KEY = "fanar.mcp.user"
+
+# Recitation audio uploads (C17): the client PUTs the file to R2 in parts. Parts are at least the web app's
+# chunk size and grow so a file has at most MCP_UPLOAD_MAX_PARTS (equal parts but the last, as R2 requires).
+MCP_UPLOAD_PART_BYTES = 8 * 1024 * 1024
+MCP_UPLOAD_MAX_PARTS = 20
+MCP_UPLOAD_MAX_BYTES = 1024 * 1024 * 1024
+# How long the signed part URLs work (the storage service's default).
+MCP_UPLOAD_URL_SECONDS = 3600
+# Surah timing objects one upload_recitation_timings call takes (the whole request stays under the body cap).
+MCP_TIMING_MAX_SURAHS = 114
