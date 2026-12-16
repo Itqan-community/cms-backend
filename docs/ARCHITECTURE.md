@@ -539,7 +539,10 @@ from the parsed entries, so consumers download exactly what was reviewed.
   The other categories get their own anonymous samples, also without an access grant.
   `assets/{id}/recitation-preview/` returns up to the first 3 tracks of a READY
   recitation's default quality (while it is visible) with playable URLs, or 404
-  `recitation_preview_unavailable`. `assets/{id}/font-preview/?language=` returns a
+  `recitation_preview_unavailable`; each track carries `timing_levels`, and
+  `assets/{id}/recitation-preview/surahs/{n}/timings/?level=` returns one preview surah's
+  timings at that level plus its ayahs' text, so the gallery can highlight what is recited
+  (other surahs: `recitation_preview_unavailable`). `assets/{id}/font-preview/?language=` returns a
   READY font's published file (`font_url`, `file_name`, CSS `format`) and Al-Fatiha's
   ayahs to set in it, or 404 `font_preview_unavailable`. A font uploaded as a zip has
   its first font file (woff2, then woff, ttf, otf) extracted once to
@@ -1418,7 +1421,18 @@ statement (`_raw_delete`: no files, no history, no per-row signals). Neither tab
 split / merge renumber it; a sentence with unchanged times keeps its confidence and repetition
 label), validated with `duplicate_word` and `word_*` / `sentence_*` codes that carry `level` and
 `order` or `index`. Only new or moved sentences are checked: a stored odd one sent back unchanged
-does not block a save. Words and sentences are portal-only for now: they neither re-slice nor republish.
+does not block a save. Word and sentence edits neither re-slice nor republish.
+
+**Timings by level for consumers (A14).** The public track list `GET /recitations/{id}/` serves
+every level: `ayahs_timings` always, `words_timings` with `?include_words=true` and
+`sentences_timings` with `?include_sentences=true` (both off by default, so the default response is
+unchanged), each in play order, plus `timing_levels` per track (`with_timing_level_flags`: three
+`Exists` in the track query; frozen versions use the snapshot counts). `?surah=` (comma-separated
+and/or repeated, 1-114, else 400 `validation_error`) filters the tracks before pagination and `count`.
+Word and sentence rows are read only for the page's tracks, one query per level
+(`services/recitation_timing_levels.py`); `?version=` reads them from the version's
+`RecitationTimingSnapshot`, whose rows share the live layout. The response cache key includes the
+surah filter and the includes. Aligner `confidence` stays portal-only.
 
 **Ayah-timing coverage (portal).** The portal recitation list, quality list and track list
 return `ayahs_count`, `timed_ayahs_count` and `timing_status` (`none` / `partial` / `full`)
