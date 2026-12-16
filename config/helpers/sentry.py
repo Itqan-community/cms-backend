@@ -56,24 +56,43 @@ def _is_mcp_event(event: dict[str, Any], request: dict[str, Any]) -> bool:
 
 
 def before_send(event: dict[str, Any], hint: dict[str, Any]) -> dict[str, Any] | None:
-    """Drop error events that are not ours to fix, and the body of MCP requests (tool arguments)."""
+    """Drop error events that are not ours to fix, and the tool arguments MCP events carry."""
     exc_info = hint.get("exc_info")
     if exc_info and _is_tornado_client_error(exc_info[1]):
         return None
-    _drop_mcp_request_body(event)
+    _drop_mcp_arguments(event)
     return event
 
 
 def before_send_transaction(event: dict[str, Any], hint: dict[str, Any]) -> dict[str, Any] | None:
-    """Drop the body of MCP requests from performance events too; ``before_send`` never sees these."""
-    _drop_mcp_request_body(event)
+    """Drop MCP tool arguments from performance events too; ``before_send`` never sees these."""
+    _drop_mcp_arguments(event)
     return event
 
 
-def _drop_mcp_request_body(event: dict[str, Any]) -> None:
+def _drop_mcp_arguments(event: dict[str, Any]) -> None:
+    """MCP tool arguments (replies, rejection reasons) never reach Sentry (spec S13): an MCP event loses its
+    request body and the local variables of every stack frame, which hold the raw and validated arguments."""
     request = event.get("request")
-    if isinstance(request, dict) and "data" in request and _is_mcp_event(event, request):
-        del request["data"]
+    if not isinstance(request, dict):
+        request = {}
+    if not _is_mcp_event(event, request):
+        return
+    request.pop("data", None)
+    for key in ("exception", "threads"):
+        for frame in _frames(event.get(key)):
+            frame.pop("vars", None)
+
+
+def _frames(interface: Any) -> list[dict[str, Any]]:
+    """The stack frames of an event's ``exception`` or ``threads`` interface."""
+    values = interface.get("values") if isinstance(interface, dict) else interface
+    frames: list[dict[str, Any]] = []
+    for value in values if isinstance(values, list) else []:
+        stacktrace = value.get("stacktrace") if isinstance(value, dict) else None
+        found = stacktrace.get("frames") if isinstance(stacktrace, dict) else None
+        frames.extend(frame for frame in found or [] if isinstance(frame, dict))
+    return frames
 
 
 def enable_sentry() -> None:
