@@ -54,7 +54,7 @@ Read tools need `mcp:read`:
 
 Write tools need `mcp:write`:
 
-- **Write:** `update_issue_report`: reply on an issue report. Itqan staff can also change its status.
+- **Write:** `update_issue_report`: reply on an issue report, or change its status. As in the portal, Itqan staff and publisher members who may edit the report's asset can change the status; others can only reply.
 - **Write:** `decide_access_request`: accept or reject a developer's access request. **The decision is final.** It cannot be undone in Fanar, and the developer gets an email. Claude is told to ask you first.
 
 There are no tools to delete, publish, upload or change many things at once.
