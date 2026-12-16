@@ -164,6 +164,11 @@ def _name_sentry_transaction(message: dict) -> None:
     sentry_sdk.get_current_scope().set_transaction_name(transaction, source="custom")
 
 
+def not_found(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
+    """404 for a route that must not answer at all (it shadows one an included URLconf would serve)."""
+    return _no_store(HttpResponse(status=404))
+
+
 def mcp_enabled_only(view: Callable[..., HttpResponse]) -> Callable[..., HttpResponse]:
     """404 for an MCP-only route while ``MCP_ENABLED`` is off, as ``/mcp/`` itself answers."""
 
