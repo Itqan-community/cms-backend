@@ -4,6 +4,9 @@ MCP_SCOPE_READ = "mcp:read"
 MCP_SCOPE_WRITE = "mcp:write"
 # Every MCP scope starts with this; a request for any of them goes through Fanar's consent step.
 MCP_SCOPE_PREFIX = "mcp:"
+# Scope named in the 401 challenge. Clients (claude.ai) request exactly this, so it names both scopes and
+# the consent page decides: write is a separate opt-in there, off by default.
+MCP_CHALLENGE_SCOPE = f"{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}"
 
 MCP_ACCESS_TOKEN_SECONDS = 3600
 
