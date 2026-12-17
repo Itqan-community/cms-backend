@@ -50,6 +50,10 @@ class TimingUploadOut(Schema):
     synced_filename: str
 
 
+# What the upload wrote; an error response reports 0, since its transaction rolls back.
+_WRITE_COUNTS = ("created_total", "updated_total", "words_total", "sentences_total")
+
+
 @router.post(
     "timing/upload/",
     response={
@@ -78,7 +82,8 @@ def upload_timing(
                 error_name="upload_failed",
                 message=_("One or more timing files could not be processed."),
                 status_code=400,
-                extra=stats,
+                # The transaction rolls back, so nothing counted was saved.
+                extra={**stats, **dict.fromkeys(_WRITE_COUNTS, 0)},
             )
 
         asset_version, filename = sync_asset_recitations_json_file(asset_id=asset.id, quality_id=quality.id)

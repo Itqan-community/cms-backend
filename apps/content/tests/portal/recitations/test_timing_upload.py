@@ -341,6 +341,24 @@ class TimingUploadErrorTest(TimingUploadBaseTest):
         self.assertEqual(400, response.status_code, response.content)
         self.assertEqual("upload_failed", response.json()["error_name"])
 
+    def test_upload_timing_where_one_file_is_bad_should_report_no_writes_and_save_nothing(self):
+        # Arrange: a good file next to a bad one; the good one is written, then rolled back.
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPLOAD_TIMING)
+        bad_file = SimpleUploadedFile(name="002.json", content=b"not valid json {{{{", content_type="application/json")
+
+        # Act
+        response = self.client.post(URL, data={"asset_id": self.asset.id, "files": [make_timing_file(1), bad_file]})
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        extra = response.json()["extra"]
+        self.assertEqual(
+            (0, 0, 0, 0),
+            (extra["created_total"], extra["updated_total"], extra["words_total"], extra["sentences_total"]),
+        )
+        self.assertFalse(RecitationAyahTiming.objects.filter(track=self.track).exists())
+
     def test_upload_timing_where_end_before_start_should_return_400(self):
         # Arrange
         self.authenticate_user(self.staff_user)
