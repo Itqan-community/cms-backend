@@ -229,11 +229,11 @@ class RecitationUploadToolsTests(BaseTestCase):
             "generationStatus": "",
         }
 
-    def _patch_finish(self, surah_number: int = 2):
+    def _patch_finish(self, surah_number: int = 2, replaced_track_ids: list[int] | None = None):
         return patch.object(
             AssetRecitationAudioTracksDirectUploadService,
             AssetRecitationAudioTracksDirectUploadService.finish_upload.__name__,
-            return_value=self._finish_result(surah_number),
+            return_value={**self._finish_result(surah_number), "replacedTrackIds": replaced_track_ids or []},
         )
 
     @staticmethod
@@ -398,7 +398,7 @@ class RecitationUploadToolsTests(BaseTestCase):
 
         # Assert
         self.assertFalse(result["isError"], result)
-        start.assert_called_once_with(asset_id=self.recitation.id, filename="002.mp3", quality_id=None)
+        start.assert_called_once_with(asset_id=self.recitation.id, filename="002.mp3", quality_id=None, replace=False)
         self.assertEqual(3, sign.call_count)
         upload = result["structuredContent"]
         self.assertEqual(
@@ -410,7 +410,7 @@ class RecitationUploadToolsTests(BaseTestCase):
                 "upload_id": "upload-1",
                 "size_bytes": size,
                 "part_size_bytes": MCP_UPLOAD_PART_BYTES,
-                "replaced_track_id": None,
+                "replace": False,
             },
             {key: upload[key] for key in upload if key not in ("parts", "expires_in_seconds", "next_step")},
         )
@@ -481,11 +481,10 @@ class RecitationUploadToolsTests(BaseTestCase):
         self.assertIn("replace", result["content"][0]["text"])
         self.assertTrue(RecitationSurahTrack.objects.filter(pk=track.pk).exists())
 
-    def test_start_upload_where_replace_should_delete_draft_track_and_its_timings_then_start(self) -> None:
+    def test_start_upload_where_replace_should_start_and_keep_the_draft_track_until_finish(self) -> None:
         # Arrange
         track = self._track(2)
         baker.make(RecitationAyahTiming, track=track, ayah_key="2:1", start_ms=0, end_ms=1000)
-        kept = self._track(3)
 
         # Act
         with self._patch_start() as start, self._patch_sign():
@@ -494,13 +493,13 @@ class RecitationUploadToolsTests(BaseTestCase):
                 {"recitation_id": self.recitation.id, "filename": "002.mp3", "size_bytes": MIB, "replace": True},
             )
 
-        # Assert
+        # Assert: nothing is deleted yet, and the client is told to finish with replace too.
         self.assertFalse(result["isError"], result)
-        self.assertEqual(track.id, result["structuredContent"]["replaced_track_id"])
-        self.assertFalse(RecitationSurahTrack.objects.filter(pk=track.pk).exists())
-        self.assertFalse(RecitationAyahTiming.objects.filter(track_id=track.pk).exists())
-        self.assertTrue(RecitationSurahTrack.objects.filter(pk=kept.pk).exists())
-        start.assert_called_once()
+        self.assertTrue(result["structuredContent"]["replace"])
+        self.assertIn("replace=true", result["structuredContent"]["next_step"])
+        self.assertTrue(RecitationSurahTrack.objects.filter(pk=track.pk).exists())
+        self.assertTrue(RecitationAyahTiming.objects.filter(track_id=track.pk).exists())
+        start.assert_called_once_with(asset_id=self.recitation.id, filename="002.mp3", quality_id=None, replace=True)
 
     def test_start_upload_where_replace_on_another_publishers_recitation_should_delete_nothing(self) -> None:
         # Arrange
@@ -529,7 +528,7 @@ class RecitationUploadToolsTests(BaseTestCase):
 
         # Assert
         self.assertFalse(result["isError"], result)
-        self.assertIsNone(result["structuredContent"]["replaced_track_id"])
+        self.assertTrue(result["structuredContent"]["replace"])
         start.assert_called_once()
 
     def test_start_upload_where_replace_without_delete_permission_should_keep_the_track(self) -> None:
@@ -610,9 +609,21 @@ class RecitationUploadToolsTests(BaseTestCase):
                 "size_bytes": 20 * MIB,
                 "finished_at": "2026-12-16T10:00:00Z",
                 "generation_status": "",
+                "replaced_track_id": None,
             },
             result["structuredContent"],
         )
+        self.assertFalse(kwargs["replace"])
+
+    def test_finish_upload_where_replace_should_pass_it_on_and_return_the_replaced_track(self) -> None:
+        # Act
+        with self._patch_finish(replaced_track_ids=[41]) as finish, self._patch_sync():
+            result = self._call("finish_recitation_track_upload", {**self._finish_args(), "replace": True})
+
+        # Assert
+        self.assertFalse(result["isError"], result)
+        self.assertTrue(finish.call_args.kwargs["replace"])
+        self.assertEqual(41, result["structuredContent"]["replaced_track_id"])
 
     def test_finish_upload_where_filename_is_another_surah_than_the_key_should_be_error(self) -> None:
         # Act
@@ -844,22 +855,19 @@ class RecitationUploadToolsTests(BaseTestCase):
                     0,
                 )
             with self.subTest(tool="start_recitation_track_upload (replace)"):
-                # The portal's upload check, the draft track lookup, then the portal's delete and start.
+                # Only the portal's start, which lets the upload begin although the surah has a draft track.
                 self._track(2)
-                twin_draft = self._track(2, twin)
-                twin_start = {**start_body, "asset_id": twin.id}
+                self._track(2, twin)
                 self._assert_budget(
                     "start_recitation_track_upload",
                     {"recitation_id": self.recitation.id, "filename": "002.mp3", "size_bytes": MIB, "replace": True},
                     [
                         (
                             "POST",
-                            "/portal/recitation-tracks/validate-upload/",
-                            {"asset_id": twin.id, "filenames": ["002.mp3"], "quality_id": None},
+                            "/portal/recitation-tracks/uploads/start/",
+                            {**start_body, "asset_id": twin.id, "replace": True},
                             None,
-                        ),
-                        ("DELETE", "/portal/recitation-tracks/", {"track_ids": [twin_draft.id]}, None),
-                        ("POST", "/portal/recitation-tracks/uploads/start/", twin_start, None),
+                        )
                     ],
-                    1,
+                    0,
                 )

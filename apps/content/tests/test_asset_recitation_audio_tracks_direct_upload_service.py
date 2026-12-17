@@ -6,10 +6,19 @@ from unittest.mock import Mock, patch
 from urllib.parse import unquote
 
 from django.conf import settings
+from django.db import IntegrityError
 from django.utils import timezone
 from model_bakery import baker
 
-from apps.content.models import Asset, CategoryChoice, RecitationQuality, RecitationSurahTrack, Reciter, Riwayah
+from apps.content.models import (
+    Asset,
+    CategoryChoice,
+    RecitationAyahTiming,
+    RecitationQuality,
+    RecitationSurahTrack,
+    Reciter,
+    Riwayah,
+)
 from apps.content.services.admin import asset_recitation_audio_tracks_direct_upload_service
 from apps.content.services.admin.asset_recitation_audio_tracks_direct_upload_service import (
     AssetRecitationAudioTracksDirectUploadService,
@@ -467,6 +476,91 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
         # Assert
         self.assertEqual(("duplicate_track", 409), (ctx.exception.error_name, ctx.exception.status_code))
         s3.create_multipart_upload.assert_not_called()
+
+    def test_start_upload_where_replacing_a_draft_track_should_start_without_deleting_it(self):
+        # Arrange
+        asset, quality = self._make_asset_with_default_quality()
+        old = baker.make(RecitationSurahTrack, asset=asset, quality=quality, surah_number=1, audio_file="old/001.mp3")
+        s3 = Mock()
+        s3.create_multipart_upload.return_value = {"UploadId": "u-1"}
+        service = AssetRecitationAudioTracksDirectUploadService()
+
+        # Act
+        with patch.object(service, "_get_s3_client", return_value=s3):
+            result = service.start_upload(asset_id=asset.id, filename="001.mp3", quality_id=quality.id, replace=True)
+
+        # Assert
+        self.assertEqual("u-1", result["uploadId"])
+        self.assertTrue(RecitationSurahTrack.objects.filter(pk=old.pk).exists())
+
+    def _finish_replacing(self, asset: Asset, quality: RecitationQuality, key: str) -> dict:
+        s3 = Mock()
+        service = AssetRecitationAudioTracksDirectUploadService()
+        with patch.object(service, "_get_s3_client", return_value=s3):
+            return service.finish_upload(
+                key=key,
+                upload_id="u",
+                parts=[{"ETag": "e", "PartNumber": 1}],
+                asset_id=asset.id,
+                filename="001.mp3",
+                duration_ms=1000,
+                size_bytes=10,
+                quality_id=quality.id,
+                replace=True,
+            )
+
+    def test_finish_upload_where_replacing_should_swap_the_draft_track_and_drop_its_timings(self):
+        # Arrange
+        asset, quality = self._make_asset_with_default_quality()
+        old = baker.make(RecitationSurahTrack, asset=asset, quality=quality, surah_number=1, audio_file="old/001.mp3")
+        baker.make(RecitationAyahTiming, track=old)
+        key = f"uploads/assets/{asset.id}/recitations/{quality.id}/001-dddddddddddd.mp3"
+
+        # Act
+        with self.captureOnCommitCallbacks(execute=False):
+            result = self._finish_replacing(asset, quality, key)
+
+        # Assert
+        self.assertEqual([old.pk], result["replacedTrackIds"])
+        self.assertFalse(RecitationSurahTrack.objects.filter(pk=old.pk).exists())
+        self.assertFalse(RecitationAyahTiming.objects.filter(track_id=old.pk).exists())
+        new = RecitationSurahTrack.objects.get(asset=asset, quality=quality, surah_number=1, is_published=False)
+        self.assertEqual((result["trackId"], key), (new.pk, new.audio_file.name))
+
+    def test_finish_upload_where_replacing_and_the_new_track_cannot_be_saved_should_keep_the_old_one(self):
+        # Arrange
+        asset, quality = self._make_asset_with_default_quality()
+        old = baker.make(RecitationSurahTrack, asset=asset, quality=quality, surah_number=1, audio_file="old/001.mp3")
+        baker.make(RecitationAyahTiming, track=old)
+        key = f"uploads/assets/{asset.id}/recitations/{quality.id}/001-eeeeeeeeeeee.mp3"
+
+        # Act
+        with (
+            patch(
+                "apps.content.services.admin.asset_recitation_audio_tracks_direct_upload_service."
+                "RecitationTrackRepository.create_recitation_track",
+                side_effect=IntegrityError("race"),
+            ),
+            self.assertRaises(ItqanError) as ctx,
+        ):
+            self._finish_replacing(asset, quality, key)
+
+        # Assert
+        self.assertEqual("duplicate_track", ctx.exception.error_name)
+        self.assertTrue(RecitationSurahTrack.objects.filter(pk=old.pk).exists())
+        self.assertTrue(RecitationAyahTiming.objects.filter(track_id=old.pk).exists())
+
+    def test_finish_upload_where_replacing_but_no_draft_track_exists_should_just_create_it(self):
+        # Arrange
+        asset, quality = self._make_asset_with_default_quality()
+        key = f"uploads/assets/{asset.id}/recitations/{quality.id}/001-ffffffffffff.mp3"
+
+        # Act
+        result = self._finish_replacing(asset, quality, key)
+
+        # Assert
+        self.assertEqual([], result["replacedTrackIds"])
+        self.assertTrue(RecitationSurahTrack.objects.filter(pk=result["trackId"]).exists())
 
     def test_abort_upload_should_abort_r2_multipart(self):
         # Arrange

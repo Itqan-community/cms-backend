@@ -1,4 +1,4 @@
-"""RecitationTrackRepository.get_draft_track_id: the draft track a replacing upload removes (MCP, C17)."""
+"""RecitationTrackRepository.get_draft_track_ids: the draft track a replacing upload removes at finish (C17)."""
 
 from model_bakery import baker
 
@@ -37,7 +37,7 @@ class DraftTrackLookupTests(BaseTestCase):
     def _track(self, quality: RecitationQuality, surah_number: int, **fields) -> RecitationSurahTrack:
         return baker.make(RecitationSurahTrack, asset=self.asset, quality=quality, surah_number=surah_number, **fields)
 
-    def test_get_draft_track_id_should_find_the_qualitys_draft_of_the_surah(self) -> None:
+    def test_get_draft_track_ids_should_find_only_the_qualitys_draft_of_the_surah(self) -> None:
         # Arrange
         self._track(self.default_quality, 2)
         self._track(self.other_quality, 2, is_published=True)
@@ -45,24 +45,19 @@ class DraftTrackLookupTests(BaseTestCase):
         draft = self._track(self.other_quality, 2)
 
         # Act
-        found = self.repo.get_draft_track_id(
-            asset_id=self.asset.id, publisher_id=self.publisher.id, surah_number=2, quality_id=self.other_quality.id
-        )
+        found = self.repo.get_draft_track_ids(asset_id=self.asset.id, surah_number=2, quality_id=self.other_quality.id)
 
         # Assert
-        self.assertEqual(draft.id, found)
+        self.assertEqual([draft.id], found)
 
-    def test_get_draft_track_id_where_asset_is_another_publishers_should_be_none(self) -> None:
+    def test_get_draft_track_ids_where_surah_has_only_a_published_track_should_be_empty(self) -> None:
         # Arrange
-        self._track(self.default_quality, 2)
+        self._track(self.default_quality, 2, is_published=True)
 
         # Act
-        found = self.repo.get_draft_track_id(
-            asset_id=self.asset.id,
-            publisher_id=baker.make(Publisher).id,
-            quality_id=self.default_quality.id,
-            surah_number=2,
+        found = self.repo.get_draft_track_ids(
+            asset_id=self.asset.id, quality_id=self.default_quality.id, surah_number=2
         )
 
         # Assert
-        self.assertIsNone(found)
+        self.assertEqual([], found)

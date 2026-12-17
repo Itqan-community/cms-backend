@@ -60,8 +60,8 @@ Write tools need `mcp:write`:
 - **Write:** `decide_access_request`: accept or reject a developer's access request. **The decision is final.** It cannot be undone in Fanar, and the developer gets an email. Claude is told to ask you first.
 
 - **Write:** `create_recitation`: create a recitation for the publisher (names, reciter, riwayah, license...).
-- **Write:** `start_recitation_track_upload`: start uploading one surah's MP3 (named like `002.mp3`). It answers with a signed upload URL for each part of the file. With `replace`, it first deletes that surah's current draft track and its timings. Claude is told to ask you first.
-- **Write:** `finish_recitation_track_upload`: finish the upload with each part's `ETag`. This creates the surah's track.
+- **Write:** `start_recitation_track_upload`: start uploading one surah's MP3 (named like `002.mp3`). It answers with a signed upload URL for each part of the file. With `replace`, it starts a replacement of that surah's draft track. Claude is told to ask you first.
+- **Write:** `finish_recitation_track_upload`: finish the upload with each part's `ETag`. This creates the surah's track. When replacing, this is the moment the old draft track and its timings are deleted, in the same step that saves the new one: an upload that fails or is cancelled deletes nothing.
 - **Write:** `abort_recitation_track_upload`: cancel an unfinished upload.
 - **Write:** `upload_recitation_timings`: upload ayah timings, with word timings, for surahs that have their audio. One timing object per surah, in the same format as a timing file in the portal. It replaces the timings of those ayahs.
 

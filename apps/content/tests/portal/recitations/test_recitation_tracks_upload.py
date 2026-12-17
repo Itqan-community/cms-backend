@@ -376,7 +376,9 @@ class RecitationTracksUploadAPITest(BaseTestCase):
             },
             response.json(),
         )
-        start_upload.assert_called_once_with(asset_id=self.recitation_asset.id, filename="002.mp3", quality_id=None)
+        start_upload.assert_called_once_with(
+            asset_id=self.recitation_asset.id, filename="002.mp3", quality_id=None, replace=False
+        )
 
     def test_start_upload_where_service_raises_should_propagate_itqan_error(self):
         # Arrange
@@ -494,6 +496,7 @@ class RecitationTracksUploadAPITest(BaseTestCase):
             size_bytes=777,
             quality_id=self.upload_quality.id,  # the key's quality, not the request's
             generation_bitrates_kbps=[],
+            replace=False,
         )
 
     def test_finish_upload_where_body_quality_or_surah_differs_from_key_should_return_400_and_finish_nothing(self):
@@ -529,6 +532,71 @@ class RecitationTracksUploadAPITest(BaseTestCase):
                 self.assertEqual(400, response.status_code, response.content)
                 self.assertEqual("upload_key_mismatch", response.json()["error_name"])
                 finish_upload.assert_not_called()
+
+    def test_upload_where_replacing_without_delete_permission_should_return_403_and_call_nothing(self):
+        # Arrange: may upload, may not delete, so may not replace.
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPDATE_RECITATION)
+        service = "apps.content.api.portal.recitation_tracks_upload.AssetRecitationAudioTracksDirectUploadService"
+        calls = {
+            "start": ({"asset_id": self.recitation_asset.id, "filename": "002.mp3", "replace": True}, "start_upload"),
+            "finish": (
+                {
+                    "asset_id": self.recitation_asset.id,
+                    "filename": "002.mp3",
+                    "key": self.upload_key,
+                    "upload_id": "upload-123",
+                    "parts": [{"ETag": '"etag-1"', "PartNumber": 1}],
+                    "replace": True,
+                },
+                "finish_upload",
+            ),
+        }
+        for step, (body, method) in calls.items():
+            with self.subTest(step), patch(f"{service}.{method}") as service_call:
+                # Act
+                response = self.client.post(f"/portal/recitation-tracks/uploads/{step}/", body, format="json")
+
+                # Assert
+                self.assertEqual(403, response.status_code, response.content)
+                service_call.assert_not_called()
+
+    def test_finish_upload_where_replacing_with_delete_permission_should_pass_replace_and_return_the_old_id(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPDATE_RECITATION)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_DELETE_RECITATION)
+        with patch(
+            "apps.content.api.portal.recitation_tracks_upload.AssetRecitationAudioTracksDirectUploadService.finish_upload",
+            return_value={
+                "trackId": 56,
+                "qualityId": self.upload_quality.id,
+                "assetId": self.recitation_asset.id,
+                "surahNumber": 2,
+                "sizeBytes": 777,
+                "finishedAt": "2026-04-08T12:00:00+03:00",
+                "key": self.upload_key,
+                "replacedTrackIds": [41],
+            },
+        ) as finish_upload:
+            # Act
+            response = self.client.post(
+                "/portal/recitation-tracks/uploads/finish/",
+                {
+                    "asset_id": self.recitation_asset.id,
+                    "filename": "002.mp3",
+                    "key": self.upload_key,
+                    "upload_id": "upload-123",
+                    "parts": [{"ETag": '"etag-1"', "PartNumber": 1}],
+                    "replace": True,
+                },
+                format="json",
+            )
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(41, response.json()["replaced_track_id"])
+        self.assertTrue(finish_upload.call_args.kwargs["replace"])
 
     def test_finish_upload_where_upload_succeeds_should_sync_recitations_json_file(self):
         # Arrange
