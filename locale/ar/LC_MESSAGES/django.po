@@ -378,6 +378,10 @@ msgid "Quality {quality_id} not found for asset {asset_id}."
 msgstr "لم يتم العثور على الجودة {quality_id} للأصل {asset_id}."
 
 #, python-brace-format
+msgid "surah {surah} is also in {other}"
+msgstr "السورة {surah} موجودة أيضًا في {other}"
+
+#, python-brace-format
 msgid "audio_sha256 does not match {manifest}"
 msgstr "قيمة audio_sha256 لا تطابق {manifest}"
 
