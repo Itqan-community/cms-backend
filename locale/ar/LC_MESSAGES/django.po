@@ -362,6 +362,9 @@ msgstr "لم يُضبط تخزين الملفات على هذا الخادم، �
 msgid "Failed to initiate upload (R2 error: {error_code})."
 msgstr "فشل بدء الرفع (خطأ R2: {error_code})."
 
+msgid "The uploaded file's size could not be read. Upload the file again."
+msgstr "تعذّرت قراءة حجم الملف المرفوع. ارفع الملف مرة أخرى."
+
 #, python-brace-format
 msgid "A track for surah {surah_number} already exists in quality {quality_id}."
 msgstr "يوجد بالفعل مقطع للسورة {surah_number} في الجودة {quality_id}."

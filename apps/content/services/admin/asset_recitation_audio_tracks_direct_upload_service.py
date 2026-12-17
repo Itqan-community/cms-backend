@@ -239,25 +239,42 @@ class AssetRecitationAudioTracksDirectUploadService:
             generation_bitrates_kbps = resolve_generation_bitrates(
                 Asset.objects.get(pk=asset_id), resolve_quality_for_asset(asset_id, quality_id)
             )
-        # Hold the key's lock from publishing the object until the track row exists, so the
-        # reference-checked file cleanup never sees the object with no row naming it.
-        with transaction.atomic():
-            lock_storage_keys([key])
-            return self._finish_upload_locked(
-                key,
-                upload_id,
-                parts,
-                asset_id,
-                filename,
-                duration_ms,
-                size_bytes,
-                quality_id,
-                list(generation_bitrates_kbps or []),
-                replace,
-            )
+        s3 = self._get_s3_client()
+        r2_key = self._to_r2_key(key)
+        completed: list[bool] = []  # set once this call has published the object
+        try:
+            # Hold the key's lock from publishing the object until the track row exists, so the
+            # reference-checked file cleanup never sees the object with no row naming it.
+            with transaction.atomic():
+                lock_storage_keys([key])
+                return self._finish_upload_locked(
+                    s3,
+                    completed,
+                    key,
+                    upload_id,
+                    parts,
+                    asset_id,
+                    filename,
+                    duration_ms,
+                    size_bytes,
+                    quality_id,
+                    list(generation_bitrates_kbps or []),
+                    replace,
+                )
+        except Exception:
+            # The transaction rolled back, so no row names an object this call published (every upload has
+            # its own key): delete it. An object a finish before this one published is left alone.
+            if completed:
+                try:
+                    s3.delete_object(Bucket=settings.CLOUDFLARE_R2_BUCKET, Key=r2_key)
+                except Exception as e:
+                    logger.warning(f"Failed to delete orphaned object in R2 {r2_key}: {e}")
+            raise
 
     def _finish_upload_locked(
         self,
+        s3: Any,
+        completed: list[bool],
         key: str,
         upload_id: str,
         parts: list[dict[str, Any]],
@@ -269,7 +286,6 @@ class AssetRecitationAudioTracksDirectUploadService:
         generation_bitrates_kbps: list[int],
         replace: bool = False,
     ) -> dict[str, Any]:
-        s3 = self._get_s3_client()
         r2_key = self._to_r2_key(key)
         resolved_quality_id = self._resolve_quality_id(asset_id, quality_id)
 
@@ -279,6 +295,7 @@ class AssetRecitationAudioTracksDirectUploadService:
             UploadId=upload_id,
             MultipartUpload={"Parts": [{"ETag": p["ETag"], "PartNumber": int(p["PartNumber"])} for p in parts]},
         )
+        completed.append(True)
 
         # Fall back to head_object if size_bytes not provided or 0
         if not size_bytes:
@@ -287,8 +304,13 @@ class AssetRecitationAudioTracksDirectUploadService:
                 head = s3.head_object(Bucket=settings.CLOUDFLARE_R2_BUCKET, Key=r2_key)
                 size_bytes = int(head.get("ContentLength", 0))
             except Exception as e:
+                # Not saved as 0: the track would claim an empty file. finish_upload deletes the object.
                 logger.warning(f"Failed to get size for uploaded object {r2_key}: {e}")
-                size_bytes = 0
+                raise ItqanError(
+                    error_name="upload_size_unknown",
+                    message=_("The uploaded file's size could not be read. Upload the file again."),
+                    status_code=503,
+                ) from e
 
         # Fall back to mutagen if duration_ms not provided or 0
         if not duration_ms:
@@ -316,9 +338,6 @@ class AssetRecitationAudioTracksDirectUploadService:
                         asset_id=asset_id, quality_id=resolved_quality_id, surah_number=surah_number
                     )
                     if replaced_track_ids:
-                        # Imported here: the recitation service's imports lead back to this module.
-                        from apps.content.services.recitation import RecitationService
-
                         RecitationService().delete_tracks(replaced_track_ids)
                 track = repo.create_recitation_track(
                     asset_id=asset_id,
@@ -331,18 +350,9 @@ class AssetRecitationAudioTracksDirectUploadService:
                     upload_finished_at=timezone.now(),
                     generation_bitrates_kbps=generation_bitrates_kbps,
                 )
-        except Exception as exc:
-            # No row names this object now (every upload has its own key, and the new row rolled back):
-            # delete it. Another upload for this surah winning is the usual cause; a replaced draft that
-            # was deleted meanwhile (track_not_found) is another.
-            try:
-                s3.delete_object(Bucket=settings.CLOUDFLARE_R2_BUCKET, Key=r2_key)
-            except Exception as e:
-                logger.warning(f"Failed to delete orphaned object in R2 {r2_key}: {e}")
-
-            if isinstance(exc, IntegrityError):
-                raise _duplicate_track_error(surah_number, resolved_quality_id) from exc
-            raise
+        except IntegrityError as exc:
+            # Another upload for this surah won; finish_upload deletes this upload's object.
+            raise _duplicate_track_error(surah_number, resolved_quality_id) from exc
 
         # robust: a worker-side failure (or, with eager Celery in development, a missing
         # ffmpeg) must never fail an upload that has already been stored.
