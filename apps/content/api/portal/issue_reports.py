@@ -246,6 +246,8 @@ def get_issue_report(request: Request, report_id: int):
     },
 )
 def update_issue_report(request: Request, report_id: int, data: IssueReportUpdateIn):
+    """Needs `portal_view_issue_reports` at the selected publisher, unless it is your own report; changing the
+    status also needs edit rights on the asset."""
     logger.info(f"Updating issue report [report_id={report_id}, user_id={request.user.id}]")
     report = _get_service().update_issue_report(
         report_id=report_id,
@@ -255,6 +257,7 @@ def update_issue_report(request: Request, report_id: int, data: IssueReportUpdat
         context=data.context,
         update_context="context" in data.model_fields_set,
         publisher_q=request.publisher_q(),
+        reporter=_own_reports_unless_viewer(request),
     )
     logger.info(f"Issue report updated [report_id={report_id}, user_id={request.user.id}]")
     return report
