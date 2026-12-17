@@ -218,7 +218,7 @@ curl "{{API_BASE}}/recitations/7/?surah=67&include_words=true&include_sentences=
 
 ### نص قرآني واحد
 
-حقل `text` في كل كلمة وجملة هو **نص القرآن في فنار**: النص نفسه، بالرسم والعلامات نفسها، الذي يأتي به [نص الآيات](/docs/guides/ayah-text) في كل مكان آخر من فنار، وليس رسم ملف التوقيت أبدًا. تُوضع كل كلمة وجملة موقّتة على ذلك النص (`position` / `end_position`، و`start_position` / `end_position`)، فتعرضه كما هو، أو تطابقه مع نسختك من الرسم العثماني بـ `ayah_key` وموضع الكلمة. وإن وجدت خطأ في النص فمكان إصلاحه واحد: [أبلغ عنه](/docs/guides/issue-reports).
+حقل `text` في كل كلمة وجملة هو **نص القرآن في فنار** (بالرسم العثماني، برواية حفص)، وليس رسم ملف التوقيت أبدًا. تُوضع كل كلمة وجملة موقّتة على ذلك النص (`position` / `end_position`، و`start_position` / `end_position`)، فتعرضه كما هو، أو تطابقه مع نسختك من الرسم العثماني بـ `ayah_key` وموضع الكلمة. ولا تعيد الواجهة الآيات كاملة، فلعرضها استخدم نسختك وعُدّ الكلمات كما يعدّها فنار: المقاطع المفصولة بمسافات التي فيها حرف (فالعلامة المنفردة مثل ۞ ليست كلمة). وإن وجدت خطأ في النص فمكان إصلاحه واحد: [أبلغ عنه](/docs/guides/issue-reports).
 
 ### حقول توقيت الكلمة
 
@@ -260,7 +260,7 @@ curl "{{API_BASE}}/recitations/7/?surah=67&include_words=true&include_sentences=
 ```
 
 - **لتظليل** الكلمة على الشاشة، ميّزها بـ `ayah_key` و`position`، وظلّل كل موضع من `position` إلى `end_position`: التكرار (order 9) يظلّل الكلمة نفسها التي ظلّلها order 7.
-- **لعرض النص مرة واحدة**، اعرض كل `ayah_key` و`position` مرة واحدة. فالتكرار، والكلمة الموقّتة على جزأين (بوقف داخلها)، يشاركان كلمتهما `position`؛ والمدخل الذي يشمل عدة كلمات يمثّل كلًّا منها، من `position` إلى `end_position`.
+- **لعرض النص مرة واحدة**، اعرض الآية من نص القرآن كلمةً كلمة بترتيب كتابتها، واستعمل العناصر للتظليل والانتقال فقط. فالتكرار، والكلمة الموقّتة على أجزاء (بوقف داخلها)، يشاركان كلمتهما `position`؛ والمدخل الذي يشمل عدة كلمات يمثّل كلًّا منها، من `position` إلى `end_position`؛ وقد لا يكون لكلمة عنصر أصلًا.
 - **لتشغيل** كلمة، استخدم `start_ms` و`end_ms` الخاصين بها؛ وكلتا التلاوتين صالحة.
 
 ### ما ينبغي معرفته
@@ -292,7 +292,8 @@ function activeEntry(entries, ms) {
 ```js
 const BASE = "{{API_BASE}}";
 
-async function playWithWords(recitationId, surahNumber, container) {
+// `ayahTexts` يربط كل "سورة:آية" من السورة بنصها بالرسم العثماني (من نسختك).
+async function playWithWords(recitationId, surahNumber, ayahTexts, container) {
   const url = `${BASE}/recitations/${recitationId}/?surah=${surahNumber}&include_words=true`;
   const { results } = await (await fetch(url)).json();
   const track = results[0];
@@ -302,30 +303,30 @@ async function playWithWords(recitationId, surahNumber, container) {
   const words = track.words_timings;
   const audio = new Audio(track.audio_url);
 
-  // اعرض كل كلمة مكتوبة مرة واحدة، مميّزة بالآية والموضع. اعتمد على الموضع لا على المدخل:
-  // فالمدخل قد يشمل عدة كلمات، والتكرار والكلمة الموقّتة على جزأين يشاركان كلمتهما موضعها.
-  const shown = new Set();
-  for (const w of words) {
-    if (w.position === null) continue;
-    w.text.split(" ").forEach((text, i) => {
-      const position = w.position + i;
-      const key = `${w.ayah_key}#${position}`;
-      if (shown.has(key)) return;
-      shown.add(key);
+  // اعرض الآيات من النص بترتيب كتابتها، مميّزة بالآية والموضع. التوقيتات للتظليل والانتقال
+  // فقط، فتظهر الكلمة ولو لم يكن لها توقيت.
+  for (const [ayahKey, text] of Object.entries(ayahTexts)) {
+    let position = 0;
+    for (const token of text.split(/\s+/)) {
       const span = document.createElement("span");
-      span.textContent = text + " ";
-      span.dataset.word = key;
-      span.dataset.ayah = w.ayah_key;
-      span.dataset.position = position;
-      // اضغط على كلمة لتشغيلها من أول تلاوة لها.
-      span.addEventListener("click", () => { audio.currentTime = w.start_ms / 1000; audio.play(); });
+      span.textContent = token + " ";
+      if (/\p{L}/u.test(token)) {
+        position += 1;
+        span.dataset.ayah = ayahKey;
+        span.dataset.position = position;
+        // اضغط على كلمة لتشغيلها من أول تلاوة لها.
+        const at = position;
+        const first = words.find(w => w.ayah_key === ayahKey && w.position !== null
+          && w.position <= at && at <= w.end_position);
+        if (first) span.addEventListener("click", () => { audio.currentTime = first.start_ms / 1000; audio.play(); });
+      }
       container.append(span);
-    });
+    }
   }
 
   audio.addEventListener("timeupdate", () => {
     const active = activeEntry(words, audio.currentTime * 1000);
-    container.querySelectorAll("[data-word]").forEach(el => {
+    container.querySelectorAll("[data-position]").forEach(el => {
       const position = Number(el.dataset.position);
       const lit = active !== null && active.position !== null && el.dataset.ayah === active.ayah_key
         && position >= active.position && position <= active.end_position;
