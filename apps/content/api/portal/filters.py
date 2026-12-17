@@ -46,6 +46,6 @@ def list_riwayahs_for_filter(request: Request, filters: RiwayahFilterIn = Query(
     List riwayahs for use in dropdown filters.
     Searchable and paginated. Filterable by qiraah_id.
     """
-    qs = Riwayah.objects.filter(is_active=True).order_by("name")
+    qs = Riwayah.objects.filter(is_active=True).order_by("name", "id")  # names repeat across qiraahs
     qs = filters.filter(qs)
     return qs
