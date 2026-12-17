@@ -88,7 +88,8 @@ class UploadStartIn(Schema):
     replace: bool = Field(
         False,
         description="Replace the surah's draft track in this quality. The old track and its timings stay until the "
-        "upload finishes and are deleted when the new track is saved. Needs the delete-recitation permission.",
+        "upload finishes and are deleted when the new track is saved; the upload's key names that track, so a "
+        "draft saved in the meantime is never deleted. Needs the delete-recitation permission.",
     )
 
 
@@ -98,6 +99,9 @@ class UploadStartOut(Schema):
     content_type: str
     surah_number: int
     quality_id: int
+    replaces_track_id: int | None = Field(
+        None, description="With replace: the draft track finishing this upload deletes (none if the surah has none)."
+    )
 
 
 def _require_delete_permission(request: Request) -> None:
@@ -145,6 +149,7 @@ def start_upload(request: Request, data: UploadStartIn):
         content_type=result["contentType"],
         surah_number=result["surahNumber"],
         quality_id=result["qualityId"],
+        replaces_track_id=result.get("replacesTrackId"),
     )
 
 
@@ -212,11 +217,6 @@ class UploadFinishIn(Schema):
         "bitrate are skipped. Omitted: the recitation's default.",
         max_length=6,
     )
-    replace: bool = Field(
-        False,
-        description="Must match start. Replace the surah's draft track in this quality. The old track and its timings stay until the "
-        "upload finishes and are deleted when the new track is saved. Needs the delete-recitation permission.",
-    )
 
 
 class UploadFinishOut(Schema):
@@ -256,8 +256,6 @@ class UploadFinishOut(Schema):
 )
 def finish_upload(request: Request, data: UploadFinishIn):
     asset = RecitationService().get_recitation_for_upload(data.asset_id, publisher_q=request.publisher_q())
-    if data.replace:
-        _require_delete_permission(request)
 
     service = AssetRecitationAudioTracksDirectUploadService()
     parts_of_key = service.authorize_upload_key(
@@ -265,6 +263,9 @@ def finish_upload(request: Request, data: UploadFinishIn):
         publisher_q=request.publisher_q(),
         expected_asset_id=asset.id,
     )
+    if parts_of_key.replaces_track_id:
+        # Started as a replacement: finishing deletes the track the key names.
+        _require_delete_permission(request)
     # The track goes where its storage key was opened for: the key was checked just above, the body was not.
     if (data.quality_id is not None and data.quality_id != parts_of_key.quality_id) or (
         extract_surah_number_from_mp3_filename(data.filename) != parts_of_key.surah_number
@@ -294,7 +295,6 @@ def finish_upload(request: Request, data: UploadFinishIn):
         size_bytes=data.size_bytes,
         quality_id=parts_of_key.quality_id,
         generation_bitrates_kbps=generation_bitrates,
-        replace=data.replace,
     )
     # A replaced draft's qualities: its own and those of its generated copies (as the delete endpoint does).
     if result.get("replacedQualityIds"):

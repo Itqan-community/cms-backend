@@ -28,7 +28,7 @@ From Claude, a publisher admin can create a recitation, upload its surah audio (
 |---|---|---|---|
 | `create_recitation` | names and descriptions (ar/en), `reciter_id`, `qiraah_id`, `riwayah_id`, `madd_level`, `meem_behaviour`, `year`, `license`, `is_open_access`, `slug` | `POST /portal/recitations/` | `portal_create_recitation` |
 | `start_recitation_track_upload` | `recitation_id`, `filename` (`002.mp3`), `size_bytes`, `quality_id`?, `replace`? | `POST /portal/recitation-tracks/uploads/start/` (with `replace`, it deletes nothing; see Replace below) | update or create recitation; `replace` also needs delete recitation |
-| `finish_recitation_track_upload` | `recitation_id`, `filename`, `key`, `upload_id`, `parts` [{`part_number`, `etag`}], `duration_ms`?, `generate_lower_qualities`?, `replace`? | `POST /portal/recitation-tracks/uploads/finish/` (completes the R2 upload, swaps out the old draft track with `replace`, creates the track, rebuilds the JSON). No size: the portal reads the stored object's | update or create recitation; `replace` also needs delete recitation |
+| `finish_recitation_track_upload` | `recitation_id`, `filename`, `key`, `upload_id`, `parts` [{`part_number`, `etag`}], `duration_ms`?, `generate_lower_qualities`? | `POST /portal/recitation-tracks/uploads/finish/` (completes the R2 upload, swaps out the track the key names, creates the track, rebuilds the JSON). No size: the portal reads the stored object's | update or create recitation; `replace` also needs delete recitation |
 | `abort_recitation_track_upload` | `key`, `upload_id` | `POST /portal/recitation-tracks/uploads/abort/` | update or create recitation |
 | `upload_recitation_timings` | `recitation_id`, `quality_id`?, `surahs` (timing objects) | `POST /portal/timing/upload/` (multipart, one file per object) | `portal_upload_timing` |
 
@@ -47,7 +47,11 @@ Part size: 8 MiB (the web app's chunk), raised so that a file has at most 20 par
 
 `finish` takes the quality from the storage key (not from an argument) and refuses a file name whose surah differs from the key's, so the track row always matches its file.
 
-**Replace** (revised 2026-12-17, user: swap at finish). The portal refuses a second draft track for the same surah and quality (`duplicate_track`, 409). `replace=true` is passed to the portal's upload `start` and `finish`. Start then lets the upload begin although the surah has a draft track, and deletes nothing. Finish deletes that draft track, with its timings and generated copies (`RecitationService.delete_tracks`), in the transaction that creates the new track: if the new track can't be saved the old one stays, and an upload that fails or is aborted never touches it. Both steps need the delete-recitation permission, checked at start so no bytes are sent for a replacement finish would refuse. Published versions keep their own files (B40). `start_recitation_track_upload` keeps `destructiveHint` (it is where the client declares a replacement), and its description asks the client to confirm with the user.
+**Replace** (revised 2026-12-17, user: swap at finish). The portal refuses a second draft track for the same surah and quality (`duplicate_track`, 409). `replace=true` is passed to the portal's upload `start`. Start then lets the upload begin although the surah has a draft track, deletes nothing, and names that track in the storage key (`{surah}-{token}-r{track id}.mp3`). R2 binds a key to its multipart upload, so finish can neither drop nor change it, and finish takes no `replace` argument (revised after review: a flag at finish let an ordinary upload turn into a deletion, and picking the draft by surah at finish could delete a newer draft saved since start). Finish deletes the named track, only while it is still the surah's draft (a newer draft is kept and the upload fails as a duplicate), with its timings and generated copies (`RecitationService.delete_tracks`), in the transaction that creates the new track: if the new track can't be saved the old one stays, and an upload that fails or is aborted never touches it. Both steps need the delete-recitation permission, checked at start so no bytes are sent for a replacement finish would refuse. Published versions keep their own files (B40). `start_recitation_track_upload` keeps `destructiveHint` (it is where the client declares a replacement), and its description asks the client to confirm with the user.
+
+Once finish has saved the track (and any swap), refreshing caches and rebuilding the recitations JSON can no longer fail the call: a failed rebuild is logged and queued as a task, and the answer still carries the new and replaced track ids.
+
+**Known limits (not in this PR):** a timing upload targets each surah's current draft track; it can't yet require the track id that finish returned, so a track replaced between the two calls gets the timings (TODO C17). The 1 GiB limit shapes the upload plan and the signed part count; it does not cap what R2 accepts per part. Fanar records the measured size.
 
 ## 5. Timings
 
@@ -59,7 +63,7 @@ Shaped like the read tools: ids, slugs, names, status and counts. No file URLs e
 
 ## 7. Performance
 
-Each tool costs its portal endpoints' queries plus 3 (MCP auth: token, connection; the audit insert). `replace` adds, at finish, one lookup of the draft track and the track delete's own queries. Signing parts costs no query. Pinned with query-count tests (`test_each_upload_tool_query_budget`).
+Each tool costs its portal endpoints' queries plus 3 (MCP auth: token, connection; the audit insert). `replace` adds one draft lookup at start; finishing a replacement adds one lookup and the track delete's own queries. Signing parts costs no query. Pinned with query-count tests (`test_each_upload_tool_query_budget`).
 
 Measured locally (tool total, of which the portal's own): `create_recitation` 31 (28), `start_recitation_track_upload` 8 (5), with `replace` 22 (18 + 1 lookup), `finish_recitation_track_upload` 11 (8), `abort_recitation_track_upload` 9 (6), `upload_recitation_timings` with one surah 33 (30).
 
