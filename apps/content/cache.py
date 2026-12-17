@@ -73,11 +73,12 @@ def recitation_response_cache_key(
     # The quality is part of the key: two variants of the same recitation share an
     # asset_id, so omitting it would serve one variant's audio for the other. So are the
     # ``?surah=`` filter and the word/sentence includes, which change the payload.
-    # v2: the payload gained the generated/audio fields; v3: `timing_levels` per track.
+    # v2: the payload gained the generated/audio fields; v3: `timing_levels` per track;
+    # v4: the value is `(generation, body)`, see `recitation_response_generation`.
     # Old entries must not be served.
     surah_token = ",".join(map(str, surahs)) if surahs else "all"
     includes = f"{'w' if words else ''}{'s' if sentences else ''}" or "-"
-    return f"public_recitation_resp:v3:{asset_id}:{quality_slug}:{page}:{page_size}:{surah_token}:{includes}"
+    return f"public_recitation_resp:v4:{asset_id}:{quality_slug}:{page}:{page_size}:{surah_token}:{includes}"
 
 
 def recitation_range_cache_key(
@@ -125,11 +126,27 @@ def invalidate_ayah_text_responses() -> None:
     cache.set(_AYAH_TEXT_GENERATION_KEY, time.time_ns(), None)
 
 
+def recitation_response_generation(cached_meta: dict | None) -> int:
+    """The generation a track-list response is built under.
+
+    Responses vary by page, quality, surah filter and includes, so invalidation can't
+    delete them all; it deletes the asset meta instead. The meta carries a generation and
+    each cached response the generation it was built under: a response counts only while
+    they match. Rebuilding one variant after an invalidation writes a new meta with a new
+    generation, so it can't make the other, older variants valid again. A rebuild while
+    the meta is still current keeps its generation, so variants don't evict each other.
+    """
+    if cached_meta and "generation" in cached_meta:
+        return cached_meta["generation"]
+    return time.time_ns()
+
+
 def invalidate_recitation_tracks_cache(asset_id: int) -> None:
     # Deleting meta is sufficient: the view requires both resp AND meta for a cache hit,
-    # so clearing meta forces a full DB rebuild on the next request. Stale resp bytes
-    # for any (page, page_size) variant are overwritten on that rebuild and expire
-    # naturally within RECITATION_RESPONSE_CACHE_TTL (5 min) for untouched variants.
+    # and a track-list resp only counts under the meta's generation, so clearing meta
+    # retires every (page, quality, surah, includes) variant at once; see
+    # recitation_response_generation. Untouched variants expire within
+    # RECITATION_RESPONSE_CACHE_TTL (5 min).
     # The same holds for ayah-range clips: the range view also requires its range
     # resp key AND this meta key, so clearing meta busts range responses too while
     # per-range bytes expire naturally. The persisted R2 range objects are
