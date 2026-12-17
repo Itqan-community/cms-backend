@@ -304,13 +304,10 @@ class AssetRecitationAudioTracksDirectUploadService:
                 head = s3.head_object(Bucket=settings.CLOUDFLARE_R2_BUCKET, Key=r2_key)
                 size_bytes = int(head.get("ContentLength", 0))
             except Exception as e:
-                # Not saved as 0: the track would claim an empty file. finish_upload deletes the object.
+                # Not fatal: the stored upload is worth more than its size. Saving the track reads the size
+                # from storage once more (RecitationSurahTrack.save) and keeps 0 only if that fails too.
                 logger.warning(f"Failed to get size for uploaded object {r2_key}: {e}")
-                raise ItqanError(
-                    error_name="upload_size_unknown",
-                    message=_("The uploaded file's size could not be read. Upload the file again."),
-                    status_code=503,
-                ) from e
+                size_bytes = 0
 
         # Fall back to mutagen if duration_ms not provided or 0
         if not duration_ms:
@@ -331,6 +328,7 @@ class AssetRecitationAudioTracksDirectUploadService:
 
         repo = RecitationTrackRepository()
         replaced_track_ids: list[int] = []
+        replaced_quality_ids: list[int] = []
         try:
             with transaction.atomic():
                 if replace:
@@ -338,7 +336,8 @@ class AssetRecitationAudioTracksDirectUploadService:
                         asset_id=asset_id, quality_id=resolved_quality_id, surah_number=surah_number
                     )
                     if replaced_track_ids:
-                        RecitationService().delete_tracks(replaced_track_ids)
+                        # The draft's generated copies live in other qualities: their caches go stale too.
+                        replaced_quality_ids = [q.id for q in RecitationService().delete_tracks(replaced_track_ids)]
                 track = repo.create_recitation_track(
                     asset_id=asset_id,
                     quality_id=resolved_quality_id,
@@ -378,6 +377,7 @@ class AssetRecitationAudioTracksDirectUploadService:
             "key": key,
             "generationStatus": track.generation_status,
             "replacedTrackIds": replaced_track_ids,
+            "replacedQualityIds": replaced_quality_ids,
         }
 
     def abort_upload(self, key: str, upload_id: str) -> dict[str, Any]:
