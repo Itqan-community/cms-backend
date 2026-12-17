@@ -263,8 +263,8 @@ A reciter sometimes stops, then goes back and recites a few words again before c
 ]
 ```
 
-- To **highlight** the word on screen, key it by `ayah_key` + `position`: the repetition (order 9) lights up the same word as order 7.
-- To **show the text once**, keep only entries whose `repetition_type` is `null`.
+- To **highlight** the word on screen, key it by `ayah_key` + `position`, and light every position from `position` to `end_position`: the repetition (order 9) lights up the same word as order 7.
+- To **show the text once**, render each `ayah_key` + `position` once. A repetition, and a word timed in two parts (a pause inside it), share their word's `position`; an entry that covers several words stands for each of them, `position` to `end_position`.
 - To **play** a word, use its own `start_ms` and `end_ms`; both recitations of it are valid.
 
 ### Things to know
@@ -306,21 +306,35 @@ async function playWithWords(recitationId, surahNumber, container) {
   const words = track.words_timings;
   const audio = new Audio(track.audio_url);
 
-  // Render each written word once (first recitations), keyed by ayah + position.
-  for (const w of words.filter(w => w.repetition_type === null && w.position !== null)) {
-    const span = document.createElement("span");
-    span.textContent = w.text + " ";
-    span.dataset.word = `${w.ayah_key}#${w.position}`;
-    // Tap a word to jump to it.
-    span.addEventListener("click", () => { audio.currentTime = w.start_ms / 1000; audio.play(); });
-    container.append(span);
+  // Render each written word once, keyed by ayah + position. Go by position, not by entry:
+  // an entry can cover several words, and a repetition or a word timed in two parts
+  // shares its word's position.
+  const shown = new Set();
+  for (const w of words) {
+    if (w.position === null) continue;
+    w.text.split(" ").forEach((text, i) => {
+      const position = w.position + i;
+      const key = `${w.ayah_key}#${position}`;
+      if (shown.has(key)) return;
+      shown.add(key);
+      const span = document.createElement("span");
+      span.textContent = text + " ";
+      span.dataset.word = key;
+      span.dataset.ayah = w.ayah_key;
+      span.dataset.position = position;
+      // Tap a word to play from its first recitation.
+      span.addEventListener("click", () => { audio.currentTime = w.start_ms / 1000; audio.play(); });
+      container.append(span);
+    });
   }
 
   audio.addEventListener("timeupdate", () => {
     const active = activeEntry(words, audio.currentTime * 1000);
-    const key = active ? `${active.ayah_key}#${active.position}` : null;
     container.querySelectorAll("[data-word]").forEach(el => {
-      el.classList.toggle("active", el.dataset.word === key);
+      const position = Number(el.dataset.position);
+      const lit = active !== null && active.position !== null && el.dataset.ayah === active.ayah_key
+        && position >= active.position && position <= active.end_position;
+      el.classList.toggle("active", lit);
     });
   });
 
