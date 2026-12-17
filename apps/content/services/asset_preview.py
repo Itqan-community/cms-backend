@@ -73,18 +73,26 @@ class AssetPreviewService:
             )
         return [(track, self._file_url(asset, track.audio_file, request)) for track in tracks]
 
-    def recitation_timings(self, asset: Asset, surah_number: int, level: TimingLevelName) -> dict:
+    def recitation_timings(
+        self, asset: Asset, surah_number: int, level: TimingLevelName, track_id: int | None = None
+    ) -> dict:
         """One preview surah's timings at one level, plus its ayahs' text, so the gallery can
         highlight what is being recited. Only the surahs the preview plays are served.
-        Read from one snapshot, so the track and its timing rows agree."""
+        ``track_id`` (from the preview's track) asks for the recording being played, so the
+        timings match its audio even if the default quality changed since; without it, the
+        default's. Read from one snapshot, so the track and its timing rows agree."""
         with consistent_reads():
-            return self._recitation_timings(asset, surah_number, level)
+            return self._recitation_timings(asset, surah_number, level, track_id)
 
-    def _recitation_timings(self, asset: Asset, surah_number: int, level: TimingLevelName) -> dict:
+    def _recitation_timings(
+        self, asset: Asset, surah_number: int, level: TimingLevelName, track_id: int | None
+    ) -> dict:
         tracks = []
         if asset.category == CategoryChoice.RECITATION and asset.status == StatusChoice.READY:
             tracks = self.repo.first_default_tracks(asset, PREVIEW_TRACKS)
         track = next((t for t in tracks if t.surah_number == surah_number), None)
+        if track is not None and track_id is not None and track.pk != track_id:
+            track = self.repo.preview_track(asset, track_id, surah_number)
         if track is None:
             raise ItqanError(
                 error_name="recitation_preview_unavailable",

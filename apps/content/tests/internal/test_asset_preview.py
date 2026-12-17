@@ -189,8 +189,10 @@ class RecitationPreviewTimingsTests(QuranDataMixin, BaseTestCase):
 
         # Assert
         self.assertEqual(response.status_code, 200, response.content)
-        levels = {t["surah_number"]: t["timing_levels"] for t in response.json()["tracks"]}
+        tracks = response.json()["tracks"]
+        levels = {t["surah_number"]: t["timing_levels"] for t in tracks}
         self.assertEqual(levels, {1: ["ayah", "sentence", "word"], 2: [], 3: []})
+        self.assertEqual([t["track_id"] for t in tracks], [self.tracks[s].pk for s in (1, 2, 3)])
 
     def test_recitation_preview_timings_where_ayah_level_should_return_entries_in_play_order_and_ayah_texts(self):
         # Arrange
@@ -238,6 +240,44 @@ class RecitationPreviewTimingsTests(QuranDataMixin, BaseTestCase):
             ("1:1", 4, "1:2", 1),
         )
         self.assertEqual(sentence["text"], "ٱلرَّحِيمِ ٱلۡحَمۡدُ")
+
+    def test_recitation_preview_timings_where_default_changed_after_listing_should_serve_the_track_played(self):
+        # Arrange: the preview listed the default's track; then another quality became the default
+        played = self.client.get(f"/cms-api/assets/{self.asset.id}/recitation-preview/").json()["tracks"][0]
+        other = RecitationQuality.objects.create(asset=self.asset, name="With echo", name_en="With echo")
+        successor = baker_served_track(
+            asset=self.asset,
+            quality=other,
+            surah_number=1,
+            audio_file=SimpleUploadedFile("001-echo.mp3", b"audio"),
+            duration_ms=3000,
+            size_bytes=5,
+        )
+        RecitationAyahTiming.objects.create(track=successor, ayah_key="1:1", start_ms=500, end_ms=1500)
+        RecitationQuality.objects.filter(asset=self.asset).update(is_default=False)
+        RecitationQuality.objects.filter(pk=other.pk).update(is_default=True)
+
+        # Act
+        played_timings = self.client.get(self._url(1) + f"&track={played['track_id']}")
+        default_timings = self.client.get(self._url(1))
+
+        # Assert
+        self.assertEqual(played_timings.status_code, 200, played_timings.content)
+        self.assertEqual(played_timings.json()["entries"][0]["start_ms"], 0)
+        self.assertEqual(default_timings.json()["entries"][0]["start_ms"], 500)
+
+    def test_recitation_preview_timings_where_track_is_not_this_surahs_should_return_recitation_preview_unavailable(
+        self,
+    ):
+        # Arrange: surah 2's track asked for surah 1
+        url = self._url(1) + f"&track={self.tracks[2].pk}"
+
+        # Act
+        response = self.client.get(url)
+
+        # Assert
+        self.assertEqual(response.status_code, 404, response.content)
+        self.assertEqual(response.json()["error_name"], "recitation_preview_unavailable")
 
     def test_recitation_preview_timings_where_surah_outside_preview_should_return_recitation_preview_unavailable(
         self,
