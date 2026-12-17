@@ -261,6 +261,8 @@ class RecitationService:
                 reciter_id=fields.get("reciter_id", asset.reciter_id),
                 qiraah_id=fields.get("qiraah_id", asset.qiraah_id),
                 riwayah_id=fields.get("riwayah_id", asset.riwayah_id),
+                # Only when the pair itself changes: a pair saved before the check must not block other edits.
+                check_pair="qiraah_id" in fields or "riwayah_id" in fields,
             )
 
         updated = self.repo.update_recitation(asset, fields=fields)
@@ -273,9 +275,10 @@ class RecitationService:
         reciter_id: int,
         qiraah_id: int | None,
         riwayah_id: int | None,
+        check_pair: bool = True,
     ) -> None:
         """
-        Ensures all foreign keys exist and are consistent.
+        Ensures all foreign keys exist and are consistent: a riwayah must belong to the recitation's qiraah.
         """
         if not Publisher.objects.filter(id=publisher_id).exists():
             raise ItqanError(
@@ -303,6 +306,18 @@ class RecitationService:
                 error_name="riwayah_not_found",
                 message=_("Riwayah with id {id} not found.").format(id=riwayah_id),
                 status_code=404,
+            )
+
+        if (
+            check_pair
+            and qiraah_id
+            and riwayah_id
+            and not Riwayah.objects.filter(id=riwayah_id, qiraah_id=qiraah_id).exists()
+        ):
+            raise ItqanError(
+                error_name="invalid_riwayah_qiraah_combo",
+                message=_("This riwayah does not belong to the chosen qiraah."),
+                status_code=400,
             )
 
     def delete_recitation(self, recitation_slug: str, publisher_q: Q | None = None) -> None:
