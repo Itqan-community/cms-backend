@@ -38,14 +38,6 @@ class RecitationTrackRepository:
             self.model.objects.filter(quality_id=quality_id, is_published=False).values_list("surah_number", flat=True)
         )
 
-    def get_draft_track_ids(self, *, asset_id: int, quality_id: int, surah_number: int) -> list[int]:
-        """The ids of the quality's draft track for ``surah_number`` (none or one); the caller checked the asset."""
-        return list(
-            self.model.objects.filter(
-                asset_id=asset_id, quality_id=quality_id, surah_number=surah_number, is_published=False
-            ).values_list("id", flat=True)
-        )
-
     def get_recitation_tracks_by_ids(
         self, track_ids: list[int], publisher_q: Q | None = None, lock: bool = False
     ) -> list[RecitationSurahTrack]:
@@ -172,6 +164,30 @@ class RecitationTrackRepository:
         track.waveform_peaks.name = name
         if previous and previous != name:
             field.storage.delete(previous)
+
+    def get_draft_track_audio(self, *, asset_id: int, quality_id: int, surah_number: int) -> tuple[int, str] | None:
+        """The (id, stored audio name) of the quality's draft track for ``surah_number``, if there is one."""
+        return (
+            self.model.objects.filter(
+                asset_id=asset_id, quality_id=quality_id, surah_number=surah_number, is_published=False
+            )
+            .values_list("id", "audio_file")
+            .first()
+        )
+
+    def lock_draft_track_audio(self, track_id: int, *, asset_id: int, quality_id: int, surah_number: int) -> str | None:
+        """Row-lock draft track ``track_id`` if it is still that surah's draft; return its stored audio name.
+
+        Call inside a transaction; None when the track is gone or no longer in that slot.
+        """
+        return (
+            self.model.objects.select_for_update(of=("self",))
+            .filter(
+                pk=track_id, asset_id=asset_id, quality_id=quality_id, surah_number=surah_number, is_published=False
+            )
+            .values_list("audio_file", flat=True)
+            .first()
+        )
 
     def track_exists(self, *, asset_id: int, quality_id: int, surah_number: int) -> bool:
         """Whether the quality's draft already has a track for this surah."""

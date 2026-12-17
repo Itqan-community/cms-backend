@@ -623,7 +623,7 @@ class RecitationUploadToolsTests(BaseTestCase):
 
     def test_finish_upload_where_started_as_a_replacement_should_return_the_replaced_track(self) -> None:
         # Arrange: start put the replaced track in the key.
-        key = self._key(2).replace(".mp3", "-r41.mp3")
+        key = self._key(2).replace(".mp3", "-r41-abcdef012345.mp3")
 
         # Act
         with self._patch_finish(replaced_track_ids=[41]) as finish, self._patch_sync():
