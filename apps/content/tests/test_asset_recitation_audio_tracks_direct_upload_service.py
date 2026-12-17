@@ -493,8 +493,8 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
         self.assertEqual("u-1", result["uploadId"])
         self.assertTrue(RecitationSurahTrack.objects.filter(pk=old.pk).exists())
 
-    def _finish_replacing(self, asset: Asset, quality: RecitationQuality, key: str) -> dict:
-        s3 = Mock()
+    def _finish_replacing(self, asset: Asset, quality: RecitationQuality, key: str, s3: Mock | None = None) -> dict:
+        s3 = s3 or Mock()
         service = AssetRecitationAudioTracksDirectUploadService()
         with patch.object(service, "_get_s3_client", return_value=s3):
             return service.finish_upload(
@@ -549,6 +549,28 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
         self.assertEqual("duplicate_track", ctx.exception.error_name)
         self.assertTrue(RecitationSurahTrack.objects.filter(pk=old.pk).exists())
         self.assertTrue(RecitationAyahTiming.objects.filter(track_id=old.pk).exists())
+
+    def test_finish_upload_where_the_replaced_draft_was_deleted_meanwhile_should_delete_the_new_object(self):
+        # Arrange: the draft found for replacing is gone by the time it is deleted.
+        asset, quality = self._make_asset_with_default_quality()
+        key = f"uploads/assets/{asset.id}/recitations/{quality.id}/001-abababababab.mp3"
+        s3 = Mock()
+
+        # Act
+        with (
+            patch(
+                "apps.content.services.admin.asset_recitation_audio_tracks_direct_upload_service."
+                "RecitationTrackRepository.get_draft_track_ids",
+                return_value=[987654],
+            ),
+            self.assertRaises(ItqanError) as ctx,
+        ):
+            self._finish_replacing(asset, quality, key, s3)
+
+        # Assert
+        self.assertEqual("track_not_found", ctx.exception.error_name)
+        self.assertFalse(RecitationSurahTrack.objects.filter(asset=asset).exists())
+        s3.delete_object.assert_called_once_with(Bucket=settings.CLOUDFLARE_R2_BUCKET, Key=f"media/{key}")
 
     def test_finish_upload_where_replacing_but_no_draft_track_exists_should_just_create_it(self):
         # Arrange
