@@ -73,7 +73,7 @@ There are no tools to delete (other than replacing a surah's draft track), publi
 
 Audio does not go through the MCP connection. Claude uploads the file straight to Fanar's file storage, the same way the portal does:
 
-1. `start_recitation_track_upload` with the file name and its exact size in bytes. The answer lists the parts: each has a byte range and a URL that works for one hour. Every part but the last is 8 MiB or larger; the last one can be smaller (even 1 byte). A file has at most 20 parts, so files can be up to 1 GiB. That limit applies to the size start is given; the storage URLs themselves don't check what they receive. Fanar records the size of the stored file.
+1. `start_recitation_track_upload` with the file name and its exact size in bytes. The answer lists the parts: each has a byte range and a URL that works for one hour. Every part but the last is 8 MiB or larger; the last one can be smaller (even 1 byte). A file has at most 20 parts, so files can be up to 1 GiB. That limit applies to the size start is given; the storage URLs themselves don't check what they receive. Fanar records the size of the stored file, or 0 if storage can't report it.
 2. Claude sends each part's bytes to its URL with an HTTP `PUT`, for example `curl -sS -D - -o /dev/null --upload-file part1 '<url>'`, and keeps the `ETag` header of each answer.
 3. `finish_recitation_track_upload` with the recitation id, file name, key and upload id that start returned, and the parts' numbers and ETags. Fanar measures the stored file's size itself.
 
