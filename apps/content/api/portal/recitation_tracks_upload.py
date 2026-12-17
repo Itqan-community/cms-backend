@@ -1,4 +1,5 @@
 from datetime import datetime
+import logging
 from typing import Literal
 
 from django.utils.translation import gettext_lazy as _
@@ -15,6 +16,7 @@ from apps.content.services.admin.recitation_quality_generation_service import re
 from apps.content.services.recitation import RecitationService
 from apps.content.services.recitation_quality_resolution import resolve_quality_for_asset
 from apps.content.services.validate_recitation_tracks_upload_service import ValidateRecitationTracksUploadService
+from apps.content.tasks import sync_recitations_json_task
 from apps.core.ninja_utils.errors import ItqanError, NinjaErrorResponse
 from apps.core.ninja_utils.permission_required import permission_required
 from apps.core.ninja_utils.request import Request
@@ -23,6 +25,8 @@ from apps.core.ninja_utils.tags import NinjaTag
 from apps.core.permission_utils import check_permission, permission_class
 from apps.core.permissions import PermissionChoice
 from apps.mixins.recitations_helpers import extract_surah_number_from_mp3_filename
+
+logger = logging.getLogger(__name__)
 
 router = ItqanRouter(tags=[NinjaTag.RECITATIONS])
 
@@ -296,12 +300,20 @@ def finish_upload(request: Request, data: UploadFinishIn):
         quality_id=parts_of_key.quality_id,
         generation_bitrates_kbps=generation_bitrates,
     )
-    # A replaced draft's qualities: its own and those of its generated copies (as the delete endpoint does).
-    if result.get("replacedQualityIds"):
-        for quality in RecitationQuality.objects.filter(id__in=result["replacedQualityIds"]):
-            invalidate_recitation_quality_cache(quality.asset_id, quality)
-
-    sync_asset_recitations_json_file(asset.id, quality_id=result["qualityId"])
+    # The track (and any swap) is committed: what follows refreshes caches and exports, and must not turn
+    # into an error that hides it. A failed rebuild is queued again instead.
+    try:
+        # A replaced draft's qualities: its own and those of its generated copies (as the delete endpoint does).
+        if result.get("replacedQualityIds"):
+            for quality in RecitationQuality.objects.filter(id__in=result["replacedQualityIds"]):
+                invalidate_recitation_quality_cache(quality.asset_id, quality)
+        sync_asset_recitations_json_file(asset.id, quality_id=result["qualityId"])
+    except Exception:
+        logger.exception(f"Refresh after upload finish failed [asset_id={asset.id}, track_id={result['trackId']}]")
+        try:
+            sync_recitations_json_task.delay(asset_id=asset.id, quality_id=result["qualityId"])
+        except Exception:
+            logger.exception(f"Could not queue the recitations JSON rebuild [asset_id={asset.id}]")
 
     return UploadFinishOut(
         track_id=result["trackId"],
