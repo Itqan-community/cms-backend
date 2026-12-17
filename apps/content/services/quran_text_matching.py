@@ -147,6 +147,15 @@ class TextMatcher:
                 else:
                     self.split_done = (self.split_done[0] + target, self.split_done[1] + loose)
                 return (split, split)
+            # The word's last letters and the whole words after it ("حمن الرحيم").
+            if part and joined.startswith(keys[split]):
+                rest, last = joined[len(keys[split]) :], split
+                while rest and last + 1 < high and rest.startswith(keys[last + 1]):
+                    last += 1
+                    rest = rest[len(keys[last]) :]
+                if not rest and last > split:
+                    self.split_word, self.split_done = None, ("", "")
+                    return (split, last)
         return None
 
     def _starts_word(self, target: str, following: str | None, low: int, high: int) -> bool:

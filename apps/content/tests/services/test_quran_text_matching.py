@@ -69,6 +69,19 @@ class QuranTextMatchingTests(BaseTestCase):
         self.assertEqual([e["position"] for e in entries], [1, 2, 3, 3, 3])
         self.assertEqual({e["text"] for e in entries[2:]}, {"ٱلرَّحۡمَٰنِ"})
 
+    def test_place_words_where_last_part_of_a_word_runs_on_into_the_next_should_span_both(self):
+        # Arrange: ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ timed as "الر" + "حمن الرحيم"
+        entries = _words(("1:1", "بِسْمِ"), ("1:1", "ٱللَّهِ"), ("1:1", "ٱلرَّ"), ("1:1", "حْمَٰنِ ٱلرَّحِيمِ"))
+
+        # Act
+        place_words(entries, FATIHA)
+
+        # Assert
+        self.assertEqual(
+            _places(entries),
+            [(1, 1, "بِسۡمِ"), (2, 2, "ٱللَّهِ"), (3, 3, "ٱلرَّحۡمَٰنِ"), (3, 4, "ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ")],
+        )
+
     def test_place_words_where_split_word_starts_like_a_later_word_should_keep_it_on_the_word_reached(self):
         # Arrange: مَاذَا (Al-Baqarah 215) timed as "ما" + "ذا", with a whole مَآ later in the ayah
         texts = {215: "يَسۡـَٔلُونَكَ مَاذَا يُنفِقُونَۖ قُلۡ مَآ أَنفَقۡتُم"}
