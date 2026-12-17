@@ -1,10 +1,14 @@
 from unittest import mock
 
 from django.core.cache import cache
+from django.test import override_settings
+from model_bakery import baker
 
 from apps.content.cache import invalidate_recitation_tracks_cache, recitation_generation_cache_key
 from apps.content.models import (
     Asset,
+    AssetAccess,
+    AssetAccessRequest,
     RecitationSentenceTiming,
     RecitationSurahTrack,
     RecitationTimingSnapshot,
@@ -15,6 +19,7 @@ from apps.content.tests.quran_data import QuranDataMixin
 from apps.content.tests.services.test_recitation_version_service import RecitationVersionTestMixin
 from apps.core.tests.base import BaseTestCase
 from apps.quran.models import Ayah
+from apps.users.models import APIKey, User
 
 FATIHA_1 = "بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ"
 FATIHA_2 = "ٱلۡحَمۡدُ لِلَّهِ رَبِّ ٱلۡعَٰلَمِينَ"
@@ -300,6 +305,42 @@ class PublicRecitationTrackTimingsTest(QuranDataMixin, RecitationVersionTestMixi
         self.assertEqual(response.status_code, 200, response.content)
         ayahs = response.json()["results"][0]["ayahs_timings"]
         self.assertEqual([a["ayah_key"] for a in ayahs], ["1:2", "1:1"])
+
+    @override_settings(ENFORCE_ASSET_ACCESS_ON_PUBLIC_API=True)
+    def test_list_recitation_tracks_where_a_late_request_stores_the_open_decision_should_still_require_a_grant(
+        self,
+    ):
+        # Arrange: a request for Al-Mulk reads the asset while it is open; meanwhile the publisher
+        # restricts it and a granted caller caches Al-Fatiha's words; then the first request
+        # stores its own answer and the asset's open-access decision
+        user = User.objects.create_user(email="dev@example.com", name="Developer")
+        _, key = APIKey.objects.create_key(name="granted", user=user)
+        access_request = baker.make(
+            AssetAccessRequest, developer_user=user, asset=self.asset, status=AssetAccessRequest.StatusChoice.APPROVED
+        )
+        baker.make(AssetAccess, asset_access_request=access_request, user=user, asset=self.asset, expires_at=None)
+        real = RecitationService.get_asset_tracks
+        restricted: list[int] = []
+
+        def read_then_restrict(service, *args, **kwargs):
+            result = real(service, *args, **kwargs)
+            if not restricted:
+                restricted.append(Asset.objects.filter(pk=self.asset.pk).update(is_open_access=False))
+                invalidate_recitation_tracks_cache(self.asset.id)
+                granted = self.client.get(
+                    f"/recitations/{self.asset.id}/?surah=1&include_words=true", headers={"x-api-key": key}
+                )
+                self.assertEqual(granted.status_code, 200, granted.content)
+            return result
+
+        with mock.patch.object(RecitationService, real.__name__, read_then_restrict):
+            self._get("surah=67&include_words=true")
+
+        # Act
+        response = self._get("surah=1&include_words=true")
+
+        # Assert: Al-Fatiha's current answer is not served on the late open-access decision
+        self.assertEqual(response.status_code, 401, response.content)
 
     def test_list_recitation_tracks_where_restricted_and_anonymous_should_return_authentication_required(self):
         # Arrange
