@@ -241,7 +241,7 @@ class RecitationPreviewTimingsTests(QuranDataMixin, BaseTestCase):
         )
         self.assertEqual(sentence["text"], "ٱلرَّحِيمِ ٱلۡحَمۡدُ")
 
-    def test_recitation_preview_timings_where_default_changed_after_listing_should_serve_the_track_played(self):
+    def test_recitation_preview_timings_where_track_played_is_no_longer_offered_should_not_serve_another(self):
         # Arrange: the preview listed the default's track; then another quality became the default
         played = self.client.get(f"/cms-api/assets/{self.asset.id}/recitation-preview/").json()["tracks"][0]
         other = RecitationQuality.objects.create(asset=self.asset, name="With echo", name_en="With echo")
@@ -259,12 +259,13 @@ class RecitationPreviewTimingsTests(QuranDataMixin, BaseTestCase):
 
         # Act
         played_timings = self.client.get(self._url(1) + f"&track={played['track_id']}")
-        default_timings = self.client.get(self._url(1))
+        current_timings = self.client.get(self._url(1) + f"&track={successor.pk}")
 
-        # Assert
-        self.assertEqual(played_timings.status_code, 200, played_timings.content)
-        self.assertEqual(played_timings.json()["entries"][0]["start_ms"], 0)
-        self.assertEqual(default_timings.json()["entries"][0]["start_ms"], 500)
+        # Assert: neither recording's timings stand in for the other's
+        self.assertEqual(played_timings.status_code, 404, played_timings.content)
+        self.assertEqual(played_timings.json()["error_name"], "recitation_preview_unavailable")
+        self.assertEqual(current_timings.status_code, 200, current_timings.content)
+        self.assertEqual(current_timings.json()["entries"][0]["start_ms"], 500)
 
     def test_recitation_preview_timings_where_track_is_not_this_surahs_should_return_recitation_preview_unavailable(
         self,
