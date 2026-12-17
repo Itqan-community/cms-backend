@@ -93,6 +93,12 @@ class RejectIn(Schema):
     rejection_reason: str
 
 
+def _selected_publisher_id(request: Request) -> int | None:
+    """The publisher picked in the portal (X-Tenant), if any."""
+    publisher = getattr(request, "publisher", None)
+    return publisher.id if publisher else None
+
+
 def _get_service() -> AssetAccessRequestService:
     return AssetAccessRequestService(AssetAccessRequestRepository())
 
@@ -168,7 +174,7 @@ class AccessRequestsSettingsIn(Schema):
 )
 def get_access_requests_settings(request: Request, publisher_id: int):
     """Needs PORTAL_VIEW_ACCESS_REQUESTS at the publisher in the path, whichever one is selected."""
-    return _get_service().get_settings(request.user, publisher_id)
+    return _get_service().get_settings(request.user, publisher_id, _selected_publisher_id(request))
 
 
 @router.put(
@@ -181,4 +187,6 @@ def set_access_requests_settings(request: Request, publisher_id: int, data: Acce
         f"Access requests settings updated [publisher_id={publisher_id}, user_id={request.user.id}, "
         f"value={data.auto_accept_access_requests}]"
     )
-    return _get_service().set_auto_accept(request.user, publisher_id, data.auto_accept_access_requests)
+    return _get_service().set_auto_accept(
+        request.user, publisher_id, data.auto_accept_access_requests, _selected_publisher_id(request)
+    )
