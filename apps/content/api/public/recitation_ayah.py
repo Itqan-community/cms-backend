@@ -1,18 +1,17 @@
 import json
 from typing import Literal
 
-from django.core.cache import cache
 from django.db.models import Q
 from django.http import HttpResponse
 from ninja import Query, Schema
 
 from apps.content.cache import (
-    RECITATION_ASSET_META_CACHE_TTL,
     RECITATION_AYAH_RESPONSE_CACHE_TTL,
     public_recitation_cache_control,
     quality_cache_token,
-    recitation_asset_meta_cache_key,
+    read_recitation_cache,
     recitation_ayah_response_cache_key,
+    store_recitation_cache,
 )
 from apps.content.repositories.recitation import RecitationRepository
 from apps.content.services.asset_access import enforce_asset_access_on_public_api
@@ -64,13 +63,10 @@ def get_recitation_ayah(
     # guarantee. Matches the established pattern in recitation_track_list.
     token = quality_cache_token(quality)
     _resp_key = recitation_ayah_response_cache_key(asset_id, token, ayah_key)
-    _meta_key = recitation_asset_meta_cache_key(asset_id)
 
-    cached_resp: bytes | None = cache.get(_resp_key)
-    cached_meta: dict | None = cache.get(_meta_key)
-
-    if cached_resp is not None and cached_meta is not None and "is_open_access" in cached_meta:
-        is_open_access: bool = cached_meta["is_open_access"]
+    # Read before the DB, so a change committed meanwhile retires what this request stores.
+    generation, drawn, cached_resp, is_open_access = read_recitation_cache(asset_id, _resp_key)
+    if cached_resp is not None:
         if not is_open_access:
             enforce_asset_access_on_public_api(
                 getattr(request, "user", None),
@@ -117,8 +113,15 @@ def get_recitation_ayah(
     serialized_out = RecitationAyahAudioOut(**result_payload).model_dump()
     response_bytes = json.dumps(serialized_out).encode("utf-8")
 
-    cache.set(_resp_key, response_bytes, RECITATION_AYAH_RESPONSE_CACHE_TTL)
-    cache.set(_meta_key, asset_meta, RECITATION_ASSET_META_CACHE_TTL)
+    store_recitation_cache(
+        asset_id,
+        generation,
+        drawn,
+        asset_meta,
+        resp_key=_resp_key,
+        body=response_bytes,
+        ttl=RECITATION_AYAH_RESPONSE_CACHE_TTL,
+    )
 
     resp = HttpResponse(response_bytes, content_type="application/json")
     resp["Cache-Control"] = public_recitation_cache_control(asset.is_open_access)
