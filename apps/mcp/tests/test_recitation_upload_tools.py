@@ -279,7 +279,7 @@ class RecitationUploadToolsTests(BaseTestCase):
                 "create_recitation": (False, False),
                 # replace=true deletes the surah's draft track first.
                 "start_recitation_track_upload": (True, False),
-                "finish_recitation_track_upload": (False, False),
+                "finish_recitation_track_upload": (True, False),
                 "abort_recitation_track_upload": (False, True),
                 # Replaces the timings of the ayahs (and the words) it carries.
                 "upload_recitation_timings": (True, True),
