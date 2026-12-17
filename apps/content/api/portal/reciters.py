@@ -132,7 +132,9 @@ def list_reciters(request: Request, filters: ReciterFilter = Query()):
             filter=Q(assets__category=CategoryChoice.RECITATION, assets__status=StatusChoice.READY),
             distinct=True,
         )
-    )
+    ).order_by(
+        "name", "id"
+    )  # a stable default, so pages don't repeat or skip reciters; ordering= overrides it
     return filters.filter(qs)
 
 
