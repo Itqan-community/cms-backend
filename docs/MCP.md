@@ -61,7 +61,7 @@ Write tools need `mcp:write`:
 
 - **Write:** `create_recitation`: create a recitation for the publisher (names, reciter, riwayah, license...).
 - **Write:** `start_recitation_track_upload`: start uploading one surah's MP3 (named like `002.mp3`). It answers with a signed upload URL for each part of the file. With `replace`, it starts a replacement of that surah's draft track and names that track (`replaces_track_id`). Claude is told to ask you first.
-- **Write:** `finish_recitation_track_upload`: finish the upload with each part's `ETag`. This creates the surah's track. For an upload started with `replace`, this is the moment the track start named, with its timings, is deleted, in the same step that saves the new one: an upload that fails or is cancelled deletes nothing.
+- **Write:** `finish_recitation_track_upload`: finish the upload with each part's `ETag`. This creates the surah's track. For an upload started with `replace`, this is the moment the track start named, with its timings and its generated lower-bitrate copies, is deleted, in the same step that saves the new one: an upload that fails or is cancelled deletes nothing.
 - **Write:** `abort_recitation_track_upload`: cancel an unfinished upload.
 - **Write:** `upload_recitation_timings`: upload ayah timings, with word timings, for surahs that have their audio. One timing object per surah, in the same format as a timing file in the portal. It replaces the timings of those ayahs. **If an ayah's times change and the object has no word or breath-group timings, the surah's stored word and breath-group timings are deleted**, because they no longer line up. If no ayah's times change, the levels the object leaves out are kept.
 
@@ -73,11 +73,11 @@ There are no tools to delete (other than replacing a surah's draft track), publi
 
 Audio does not go through the MCP connection. Claude uploads the file straight to Fanar's file storage, the same way the portal does:
 
-1. `start_recitation_track_upload` with the file name and its exact size in bytes. The answer lists the parts: each has a byte range and a URL that works for one hour. Every part but the last is 8 MiB or larger; the last one can be smaller (even 1 byte). A file has at most 20 parts. Files can be up to 1 GiB.
+1. `start_recitation_track_upload` with the file name and its exact size in bytes. The answer lists the parts: each has a byte range and a URL that works for one hour. Every part but the last is 8 MiB or larger; the last one can be smaller (even 1 byte). A file has at most 20 parts, so files can be up to 1 GiB. That limit applies to the size start is given; the storage URLs themselves don't check what they receive. Fanar records the size of the stored file.
 2. Claude sends each part's bytes to its URL with an HTTP `PUT`, for example `curl -sS -D - -o /dev/null --upload-file part1 '<url>'`, and keeps the `ETag` header of each answer.
 3. `finish_recitation_track_upload` with the recitation id, file name, key and upload id that start returned, and the parts' numbers and ETags. Fanar measures the stored file's size itself.
 
-To replace a surah's draft track, pass `replace=true` to start. The upload's storage key then names that track, and finishing the upload deletes exactly that track, only if it is still the surah's draft. If someone else saved a newer draft in the meantime, the finish is refused as a duplicate and their draft is kept. Finish has no `replace` argument, so an ordinary upload can never delete anything.
+To replace a surah's draft track, pass `replace=true` to start. The upload's storage key then names that track. Finishing the upload deletes that track, its timings, and its generated lower-bitrate copies with their timings, only if it is still the surah's draft. The new track gets new copies only if lower-quality generation is on for it. If someone else saved a newer draft in the meantime, the finish is refused as a duplicate and their draft is kept. Finish has no `replace` argument, so an ordinary upload can never delete anything. A replacement can only be finished through the portal API (which MCP uses), where delete permission is checked again; the Django admin upload refuses it.
 
 This needs a Claude that can run commands and reach the storage host (`*.r2.cloudflarestorage.com`), such as Claude Code. On claude.ai it works only if code execution may reach that host.
 

@@ -51,7 +51,9 @@ Part size: 8 MiB (the web app's chunk), raised so that a file has at most 20 par
 
 Once finish has saved the track (and any swap), refreshing caches and rebuilding the recitations JSON can no longer fail the call: a failed rebuild is logged and queued as a task, and the answer still carries the new and replaced track ids.
 
-**Known limits (not in this PR):** a timing upload targets each surah's current draft track; it can't yet require the track id that finish returned, so a track replaced between the two calls gets the timings (TODO C17). The 1 GiB limit shapes the upload plan and the signed part count; it does not cap what R2 accepts per part. Fanar records the measured size.
+**Known limits (not in this PR):** a timing upload targets each surah's current draft track; it can't yet require the track id that finish returned, so a track replaced between the two calls gets the timings (TODO C17). The 1 GiB limit shapes the upload plan and the signed part count; it does not cap what R2 accepts per part. Fanar records the measured size. A finish whose answer is lost after commit can't be replayed: finishing again fails, so the caller checks the surah's draft with `get_recitation` before starting another replacement. The replaced track's files are removed by the same after-commit task as an explicit delete; if that task never runs, the files stay in R2 unreferenced.
+
+**Who may finish a replacement:** only the portal finish, after checking delete permission again; it passes `allow_replace` to the shared service. The Django admin finish doesn't check that permission, so the service refuses a replacement key from it (`replace_not_allowed`, 403) before completing anything. The swap locks the quality before the track, the order lower-bitrate generation locks them in, so the two can't deadlock.
 
 ## 5. Timings
 
