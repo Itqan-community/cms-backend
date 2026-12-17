@@ -261,8 +261,10 @@ class RecitationService:
                 reciter_id=fields.get("reciter_id", asset.reciter_id),
                 qiraah_id=fields.get("qiraah_id", asset.qiraah_id),
                 riwayah_id=fields.get("riwayah_id", asset.riwayah_id),
-                # Only when the pair itself changes: a pair saved before the check must not block other edits.
-                check_pair="qiraah_id" in fields or "riwayah_id" in fields,
+                # Only when the pair itself changes: a pair saved before the check must not block other edits,
+                # even when a full update resends it unchanged.
+                check_pair=fields.get("qiraah_id", asset.qiraah_id) != asset.qiraah_id
+                or fields.get("riwayah_id", asset.riwayah_id) != asset.riwayah_id,
             )
 
         updated = self.repo.update_recitation(asset, fields=fields)
