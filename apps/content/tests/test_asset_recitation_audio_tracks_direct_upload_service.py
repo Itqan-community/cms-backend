@@ -750,6 +750,51 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
         self.assertFalse(RecitationSurahTrack.objects.filter(asset=asset).exists())
         s3.delete_object.assert_called_once_with(Bucket=settings.CLOUDFLARE_R2_BUCKET, Key=f"media/{key}")
 
+    def test_finish_upload_where_the_commit_happened_but_raised_should_keep_the_object_a_track_names(self):
+        # Arrange: the commit's acknowledgment was lost; the track row (stood in for here) names the object.
+        asset, quality = self._make_asset_with_default_quality()
+        key = f"uploads/assets/{asset.id}/recitations/{quality.id}/001-b1b1b1b1b1b1.mp3"
+        s3 = Mock()
+        module = "apps.content.services.admin.asset_recitation_audio_tracks_direct_upload_service"
+
+        # Act
+        with (
+            patch.object(
+                asset_recitation_audio_tracks_direct_upload_service.transaction,
+                "on_commit",
+                side_effect=RuntimeError("lost acknowledgment"),
+            ),
+            patch(f"{module}.RecitationTrackRepository.get_file_names_in_use", return_value={key}),
+            self.assertRaises(RuntimeError),
+        ):
+            self._finish(asset, quality, key, s3, size_bytes=10)
+
+        # Assert
+        s3.delete_object.assert_not_called()
+
+    def test_finish_upload_where_the_reference_check_fails_should_keep_the_object(self):
+        # Arrange: the database can't be asked whether a track names the object.
+        asset, quality = self._make_asset_with_default_quality()
+        key = f"uploads/assets/{asset.id}/recitations/{quality.id}/001-c1c1c1c1c1c1.mp3"
+        s3 = Mock()
+        module = "apps.content.services.admin.asset_recitation_audio_tracks_direct_upload_service"
+
+        # Act
+        with (
+            patch.object(
+                asset_recitation_audio_tracks_direct_upload_service.transaction,
+                "on_commit",
+                side_effect=RuntimeError("late failure"),
+            ),
+            patch(f"{module}.RecitationTrackRepository.get_file_names_in_use", side_effect=RuntimeError("db down")),
+            self.assertRaises(RuntimeError) as ctx,
+        ):
+            self._finish(asset, quality, key, s3, size_bytes=10)
+
+        # Assert
+        self.assertEqual("late failure", str(ctx.exception))
+        s3.delete_object.assert_not_called()
+
     def test_finish_upload_where_completing_fails_should_not_delete_the_object(self):
         # Arrange: a repeated finish; the object may belong to a track an earlier finish saved.
         asset, quality = self._make_asset_with_default_quality()
