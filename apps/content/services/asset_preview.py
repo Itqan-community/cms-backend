@@ -80,7 +80,7 @@ class AssetPreviewService:
         highlight what is being recited. Only the surahs the preview plays are served.
         ``track_id`` (from the preview's track) names the recording being played: if the preview
         no longer offers it (another quality became the default), nothing is served rather than
-        another recording's timings, and the player reloads the preview. Without it, the
+        another recording's timings, and the follow-along says it is unavailable. Without it, the
         current preview's. Read from one snapshot, so the track and its timing rows agree."""
         with consistent_reads():
             return self._recitation_timings(asset, surah_number, level, track_id)
