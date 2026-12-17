@@ -44,7 +44,10 @@ class UpdateIssueReportIn(ToolInput):
         None, description="Itqan staff, or a publisher member who may edit the report's asset."
     )
     reply: str | None = Field(
-        None, min_length=1, max_length=MCP_TEXT_MAX_CHARS, description="Comment on the thread; emails the reporter."
+        None,
+        min_length=1,
+        max_length=MCP_TEXT_MAX_CHARS,
+        description="Comment on the thread; emails the reporter. Needs the reply permission, except on your own report.",
     )
 
     @model_validator(mode="after")
@@ -154,7 +157,8 @@ WRITE_TOOLS: tuple[Tool, ...] = (
     _write_tool(
         "update_issue_report",
         "Reply to the reporter on an issue report's thread, and/or change its status. Itqan staff, and publisher "
-        "members who may edit the report's asset, can change its status; others can only reply." + _UNTRUSTED,
+        "members who may edit the report's asset, can change its status; others with the reply permission can only "
+        "reply. The reporter can always answer their own report." + _UNTRUSTED,
         UpdateIssueReportIn,
         update_issue_report,
         # A reply posts a new comment each time.

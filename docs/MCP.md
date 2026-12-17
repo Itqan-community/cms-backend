@@ -46,15 +46,15 @@ Read tools need `mcp:read`:
 - `list_text_asset_versions`: a text asset's published versions, newest first.
 - `list_recitations`: the publisher's recitations.
 - `get_recitation`: one recitation, with its descriptions and audio qualities.
-- `list_issue_reports`: issue reports users filed on the publisher's assets.
-- `get_issue_report`: one issue report with its comments.
+- `list_issue_reports`: issue reports users filed on the publisher's assets. As in the portal, this needs the "View Issue Reports" permission; without it you see only reports you filed yourself.
+- `get_issue_report`: one issue report with its comments (same rule).
 - `list_access_requests`: developers' requests for access to restricted assets.
 - `get_usage_summary`: headline usage numbers for a date range.
 - `get_usage_timeseries`: one usage number over time.
 
 Write tools need `mcp:write`:
 
-- **Write:** `update_issue_report`: reply on an issue report, or change its status. As in the portal, Itqan staff and publisher members who may edit the report's asset can change the status; others can only reply.
+- **Write:** `update_issue_report`: reply on an issue report, or change its status. As in the portal, Itqan staff and publisher members who may edit the report's asset can change the status; replying needs the "Reply to Issue Reports" permission, except on a report you filed yourself.
 - **Write:** `decide_access_request`: accept or reject a developer's access request. **The decision is final.** It cannot be undone in Fanar, and the developer gets an email. Claude is told to ask you first.
 
 There are no tools to delete, publish, upload or change many things at once.

@@ -39,6 +39,8 @@ PERMISSIONS = (
     PermissionChoice.PORTAL_ACCESS,
     PermissionChoice.PORTAL_VIEW_ACCESS_REQUESTS,
     PermissionChoice.PORTAL_ACCEPT_OR_REJECT_ACCESS_REQUESTS,
+    PermissionChoice.PORTAL_VIEW_ISSUE_REPORTS,
+    PermissionChoice.PORTAL_REPLY_ISSUE_REPORTS,
 )
 WRITE_TOOL_NAMES = {"update_issue_report", "decide_access_request"}
 
@@ -196,8 +198,8 @@ class WriteToolsTests(BaseTestCase):
         )
         # So a model whose user may not triage replies instead of retrying a status change the portal refuses.
         self.assertIn(
-            "Itqan staff, and publisher members who may edit the report's asset, can change its status; others can "
-            "only reply.",
+            "Itqan staff, and publisher members who may edit the report's asset, can change its status; others with "
+            "the reply permission can only reply.",
             listed["update_issue_report"]["description"],
         )
 

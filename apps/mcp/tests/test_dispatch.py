@@ -394,11 +394,12 @@ class CallPortalTests(BaseTestCase):
         with CaptureQueriesContext(db_connection) as dispatch_queries:
             result = call_portal(ctx, "GET", "/portal/issue-reports/")
 
-        # Assert: the X-Tenant publisher, the user's memberships, the count and the page; nothing for auth or the
-        # middleware. The portal call adds 3 for session-token auth (session exists, session, user).
+        # Assert: the X-Tenant publisher, the user's memberships, their permissions there (global, then the role),
+        # the count and the page; nothing for auth or the middleware. The portal call adds 3 for session-token auth
+        # (session exists, session, user).
         self.assertEqual(200, portal_response.status_code)
         self.assertEqual(portal_response.json(), result.data)
-        self.assertEqual(4, len(dispatch_queries), [query["sql"] for query in dispatch_queries])
+        self.assertEqual(6, len(dispatch_queries), [query["sql"] for query in dispatch_queries])
         self.assertLessEqual(len(dispatch_queries), len(portal_queries))
 
 
