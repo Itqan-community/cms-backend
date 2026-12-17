@@ -339,38 +339,41 @@ def _list_version_tracks(
 ) -> HttpResponse:
     """One published version of a quality, read from its frozen snapshot. Not cached
     server-side: pinned reads are rare."""
-    asset = _public_asset(request, asset_id)
-    service = RecitationVersionService()
-    resolved = service.resolve_public_quality(asset.id, quality)
-    tracks = service.public_tracks(service.public_version(resolved, version))
-    if surahs is not None:
-        wanted = set(surahs)
-        tracks = [t for t in tracks if t["surah_number"] in wanted]
-    results = []
-    for track in tracks:
-        surah = QURAN_SURAHS[track["surah_number"]]
-        results.append(
-            {
-                "surah_number": track["surah_number"],
-                "surah_name": surah["name"],
-                "surah_name_en": surah["name_en"],
-                "audio_url": f"{CLOUDFLARE_R2_PUBLIC_BASE_URL}/media/{track['audio_name']}",
-                "duration_ms": track["duration_ms"],
-                "size_bytes": track["size_bytes"],
-                "revelation_order": surah["revelation_order"],
-                "revelation_place": surah["revelation_place"],
-                "ayahs_count": surah["ayahs_count"],
-                # A frozen snapshot keeps ayahs in key order; serve them in play order.
-                "ayahs_timings": sorted(track["ayahs_timings"], key=lambda t: (t["start_ms"], t["end_ms"])),
-                "timing_levels": track["timing_levels"],
-            }
+    # One snapshot for the access decision and the version served, so a version first published
+    # after the asset was restricted is never served on the earlier, open decision.
+    with consistent_reads():
+        asset = _public_asset(request, asset_id)
+        service = RecitationVersionService()
+        resolved = service.resolve_public_quality(asset.id, quality)
+        tracks = service.public_tracks(service.public_version(resolved, version))
+        if surahs is not None:
+            wanted = set(surahs)
+            tracks = [t for t in tracks if t["surah_number"] in wanted]
+        results = []
+        for track in tracks:
+            surah = QURAN_SURAHS[track["surah_number"]]
+            results.append(
+                {
+                    "surah_number": track["surah_number"],
+                    "surah_name": surah["name"],
+                    "surah_name_en": surah["name_en"],
+                    "audio_url": f"{CLOUDFLARE_R2_PUBLIC_BASE_URL}/media/{track['audio_name']}",
+                    "duration_ms": track["duration_ms"],
+                    "size_bytes": track["size_bytes"],
+                    "revelation_order": surah["revelation_order"],
+                    "revelation_place": surah["revelation_place"],
+                    "ayahs_count": surah["ayahs_count"],
+                    # A frozen snapshot keeps ayahs in key order; serve them in play order.
+                    "ayahs_timings": sorted(track["ayahs_timings"], key=lambda t: (t["start_ms"], t["end_ms"])),
+                    "timing_levels": track["timing_levels"],
+                }
+            )
+        offset = (page - 1) * page_size
+        page_results = results[offset : offset + page_size]
+        page_tracks = tracks[offset : offset + page_size]
+        RecitationTimingLevelService().attach_frozen(
+            page_results, [track["timings_data"] for track in page_tracks], words=words, sentences=sentences
         )
-    offset = (page - 1) * page_size
-    page_results = results[offset : offset + page_size]
-    page_tracks = tracks[offset : offset + page_size]
-    RecitationTimingLevelService().attach_frozen(
-        page_results, [track["timings_data"] for track in page_tracks], words=words, sentences=sentences
-    )
     body = json.dumps({"results": page_results, "count": len(results)}).encode()
     resp = HttpResponse(body, content_type="application/json")
     resp["Cache-Control"] = public_recitation_cache_control(asset.is_open_access)
