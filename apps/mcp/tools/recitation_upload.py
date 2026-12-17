@@ -88,7 +88,7 @@ class StartTrackUploadIn(ToolInput):
     quality_id: int | None = Field(None, ge=1, description="Default quality when omitted.")
     replace: bool = Field(
         False,
-        description="Replace the surah's draft track: it and its timings stay until finish (with replace) saves "
+        description="Replace the surah's draft track: it and its timings stay until finishing this upload saves "
         "the new one. Confirm with the user first.",
     )
 
@@ -138,13 +138,15 @@ def start_recitation_track_upload(ctx: McpContext, args: StartTrackUploadIn) -> 
         "size_bytes": args.size_bytes,
         "part_size_bytes": part_size,
         "replace": args.replace,
+        # The draft track finishing this upload deletes: fixed now, so a draft saved meanwhile is never deleted.
+        "replaces_track_id": started.get("replaces_track_id"),
         "expires_in_seconds": MCP_UPLOAD_URL_SECONDS,
         "parts": parts,
         "next_step": (
             "PUT each part's bytes (first_byte..last_byte of the file) to its url, e.g. "
             "`curl -sS -D - -o /dev/null --upload-file <part file> '<url>'`, and keep the ETag response header. "
             "Then call finish_recitation_track_upload with recitation_id, filename, key and upload_id as returned "
-            "here, and parts [{part_number, etag}]" + (", and replace=true" if args.replace else "") + "; "
+            "here, and parts [{part_number, etag}]; "
             "call abort_recitation_track_upload instead to give up."
         ),
     }
@@ -174,9 +176,6 @@ class FinishTrackUploadIn(ToolInput):
     generate_lower_qualities: bool | None = Field(
         None, description="Make lower-bitrate copies; default per recitation."
     )
-    replace: bool = Field(
-        False, description="As given to start: delete the surah's draft track and its timings as this one is saved."
-    )
 
 
 def finish_recitation_track_upload(ctx: McpContext, args: FinishTrackUploadIn) -> dict[str, Any]:
@@ -204,7 +203,6 @@ def finish_recitation_track_upload(ctx: McpContext, args: FinishTrackUploadIn) -
         "duration_ms": args.duration_ms,
         "quality_id": key_parts.quality_id if key_parts is not None else None,
         "generate_lower_qualities": args.generate_lower_qualities,
-        "replace": args.replace or None,
     }
     data = _send(ctx, "POST", f"{UPLOADS}/finish/", {key: value for key, value in body.items() if value is not None})
     return {
@@ -315,8 +313,8 @@ UPLOAD_TOOLS: tuple[Tool, ...] = (
         "start_recitation_track_upload",
         "Start uploading one surah's MP3 to a recitation. Returns a signed PUT URL per part of the file; upload the "
         "parts, then call finish_recitation_track_upload. replace=true starts a replacement of the surah's draft "
-        "track: finish (with replace=true) deletes it and its timings as the new track is saved, and an abandoned "
-        "upload deletes nothing. Confirm with the user before replacing." + _DRAFT,
+        "track (replaces_track_id): finishing this upload deletes that track and its timings as the new track is "
+        "saved, and an abandoned upload deletes nothing. Confirm with the user before replacing." + _DRAFT,
         StartTrackUploadIn,
         start_recitation_track_upload,
         idempotent=False,
@@ -325,8 +323,8 @@ UPLOAD_TOOLS: tuple[Tool, ...] = (
     write_tool(
         "finish_recitation_track_upload",
         "Finish an upload from start_recitation_track_upload with each part's ETag; creates the surah's track. "
-        "With replace=true (as given to start) it deletes the surah's old draft track and its timings in the same "
-        "step." + _DRAFT,
+        "An upload started with replace=true deletes the track start named (replaces_track_id) in the same step, "
+        "if it is still the surah's draft." + _DRAFT,
         FinishTrackUploadIn,
         finish_recitation_track_upload,
         idempotent=False,

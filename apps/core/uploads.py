@@ -57,13 +57,20 @@ def upload_to_asset_files(instance: "AssetVersion", filename: str) -> str:
     return f"uploads/assets/{instance.asset_id}/versions/{version_id}/{safe_filename}"
 
 
-def recitation_draft_audio_key(asset_id: int, quality_id: int, surah_number: int, ext: str = "mp3") -> str:
+def recitation_draft_audio_key(
+    asset_id: int, quality_id: int, surah_number: int, ext: str = "mp3", replaces_track_id: int | None = None
+) -> str:
     """A new, never reused storage key for an uploaded surah track (B40).
 
     Each upload gets a fresh random token, so an upload never overwrites a file that a
-    published track or a recitation version still serves.
+    published track or a recitation version still serves. ``replaces_track_id`` (``-r{id}``)
+    names the draft track a replacement upload deletes when it finishes: storage binds the key
+    to its upload, so finish can neither change nor drop it.
     """
-    return f"uploads/assets/{asset_id}/recitations/{quality_id}/{surah_number:03}-{secrets.token_hex(6)}.{ext}"
+    replaces = f"-r{replaces_track_id}" if replaces_track_id else ""
+    return (
+        f"uploads/assets/{asset_id}/recitations/{quality_id}/{surah_number:03}-{secrets.token_hex(6)}{replaces}.{ext}"
+    )
 
 
 def upload_to_recitation_surah_track_files(instance: "RecitationSurahTrack", filename: str) -> str:

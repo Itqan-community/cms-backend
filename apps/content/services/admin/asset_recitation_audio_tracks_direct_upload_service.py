@@ -35,6 +35,7 @@ class RecitationUploadKeyParts:
     quality_id: int
     surah_number: int
     token: str
+    replaces_track_id: int | None = None  # the draft track a replacement upload deletes at finish
 
 
 class AssetRecitationAudioTracksDirectUploadService:
@@ -46,7 +47,8 @@ class AssetRecitationAudioTracksDirectUploadService:
     _MAX_ENCODED_FILENAME_LEN = 1024
     _UPLOAD_KEY_RE = re.compile(
         r"^uploads/assets/(?P<asset_id>[1-9]\d{0,18})/recitations/"
-        r"(?P<quality_id>[1-9]\d{0,18})/(?P<surah_number>\d{3})-(?P<token>[0-9a-f]{12})\.mp3$"
+        r"(?P<quality_id>[1-9]\d{0,18})/(?P<surah_number>\d{3})-(?P<token>[0-9a-f]{12})"
+        r"(?:-r(?P<replaces_track_id>[1-9]\d{0,18}))?\.mp3$"
     )
 
     def _get_s3_client(self):
@@ -67,7 +69,9 @@ class AssetRecitationAudioTracksDirectUploadService:
             config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
         )
 
-    def _build_key(self, asset_id: int, quality_id: int, surah_number: int, token: str) -> str:
+    def _build_key(
+        self, asset_id: int, quality_id: int, surah_number: int, token: str, replaces_track_id: int | None = None
+    ) -> str:
         """
         The storage key of one upload: ``.../recitations/{quality}/{surah:03}-{token}.mp3``.
 
@@ -76,8 +80,10 @@ class AssetRecitationAudioTracksDirectUploadService:
         published track or a recitation version still serves (B40). Older tracks keep their
         old keys (``{quality}/{surah:03}.mp3``, ``recitations/{surah:03}.mp3``); each row
         stores its full key, so the layouts coexist, and nothing writes to the old keys.
+        A replacement upload's key ends ``-r{track id}`` (see ``recitation_draft_audio_key``).
         """
-        return f"uploads/assets/{asset_id}/recitations/{quality_id}/{surah_number:03}-{token}.mp3"
+        replaces = f"-r{replaces_track_id}" if replaces_track_id else ""
+        return f"uploads/assets/{asset_id}/recitations/{quality_id}/{surah_number:03}-{token}{replaces}.mp3"
 
     def parse_key(self, key: str) -> RecitationUploadKeyParts | None:
         """Parse a canonical key, rejecting anything that does not round-trip through _build_key."""
@@ -90,8 +96,9 @@ class AssetRecitationAudioTracksDirectUploadService:
             quality_id=int(match.group("quality_id")),
             surah_number=int(match.group("surah_number")),
             token=match.group("token"),
+            replaces_track_id=int(match.group("replaces_track_id")) if match.group("replaces_track_id") else None,
         )
-        if parts.asset_id > self._MAX_BIGINT_ID or parts.quality_id > self._MAX_BIGINT_ID:
+        if max(parts.asset_id, parts.quality_id, parts.replaces_track_id or 0) > self._MAX_BIGINT_ID:
             return None
 
         expected_key = self._build_key(
@@ -99,6 +106,7 @@ class AssetRecitationAudioTracksDirectUploadService:
             quality_id=parts.quality_id,
             surah_number=parts.surah_number,
             token=parts.token,
+            replaces_track_id=parts.replaces_track_id,
         )
         if key != expected_key:
             return None
@@ -156,13 +164,21 @@ class AssetRecitationAudioTracksDirectUploadService:
         # One draft track per surah: refuse before any bytes are written (the draft track has
         # to be deleted first, as before).
         # With ``replace`` the draft track stays until finish_upload swaps it, so a failed upload loses nothing.
-        if not replace and RecitationTrackRepository().track_exists(
-            asset_id=asset_id, quality_id=resolved_quality_id, surah_number=surah_number
-        ):
+        # The key names that track, so finish deletes it and no other (not one saved in the meantime).
+        repo = RecitationTrackRepository()
+        replaces_track_id = None
+        if replace:
+            draft_ids = repo.get_draft_track_ids(
+                asset_id=asset_id, quality_id=resolved_quality_id, surah_number=surah_number
+            )
+            replaces_track_id = draft_ids[0] if draft_ids else None
+        elif repo.track_exists(asset_id=asset_id, quality_id=resolved_quality_id, surah_number=surah_number):
             raise _duplicate_track_error(surah_number, resolved_quality_id)
 
         # DB/storage name (no "media/" prefix), new for every upload.
-        key = recitation_draft_audio_key(asset_id, resolved_quality_id, surah_number)
+        key = recitation_draft_audio_key(
+            asset_id, resolved_quality_id, surah_number, replaces_track_id=replaces_track_id
+        )
         r2_key = self._to_r2_key(key)  # R2 object key with "media/" prefix
 
         try:
@@ -190,6 +206,7 @@ class AssetRecitationAudioTracksDirectUploadService:
             "assetId": asset_id,
             "qualityId": resolved_quality_id,
             "filename": filename,
+            "replacesTrackId": replaces_track_id,
         }
 
     def sign_part(self, key: str, upload_id: str, part_number: int, expires_in: int = 3600) -> dict[str, Any]:
@@ -219,12 +236,13 @@ class AssetRecitationAudioTracksDirectUploadService:
         size_bytes: int | None = None,
         quality_id: int | None = None,
         generation_bitrates_kbps: list[int] | None = None,
-        replace: bool = False,
     ) -> dict[str, Any]:
         """Complete the multipart upload and create the track.
 
-        ``replace`` deletes the surah's draft track in this quality (with its timings and generated copies) in
-        the transaction that creates the new one: if the new track cannot be saved, the old one stays.
+        A replacement upload (its key names a track: see ``start_upload``) deletes that track, with its timings
+        and generated copies, in the transaction that creates the new one, if it is still the surah's draft:
+        if the new track cannot be saved, the old one stays. A draft saved since start is never deleted: the
+        new track then fails as a duplicate.
 
         ``generation_bitrates_kbps`` (already resolved and validated by the caller) queues the
         job that makes lower-bitrate copies of the track; empty means none, and None (a
@@ -259,7 +277,6 @@ class AssetRecitationAudioTracksDirectUploadService:
                     size_bytes,
                     quality_id,
                     list(generation_bitrates_kbps or []),
-                    replace,
                 )
         except Exception:
             # The transaction rolled back, so no row names an object this call published (every upload has
@@ -284,7 +301,6 @@ class AssetRecitationAudioTracksDirectUploadService:
         size_bytes: int | None,
         quality_id: int | None,
         generation_bitrates_kbps: list[int],
-        replace: bool = False,
     ) -> dict[str, Any]:
         r2_key = self._to_r2_key(key)
         resolved_quality_id = self._resolve_quality_id(asset_id, quality_id)
@@ -331,13 +347,26 @@ class AssetRecitationAudioTracksDirectUploadService:
         replaced_quality_ids: list[int] = []
         try:
             with transaction.atomic():
-                if replace:
-                    replaced_track_ids = repo.get_draft_track_ids(
-                        asset_id=asset_id, quality_id=resolved_quality_id, surah_number=surah_number
-                    )
+                key_parts = self.parse_key(key)
+                replaces_track_id = key_parts.replaces_track_id if key_parts else None
+                if replaces_track_id:
+                    # Only the track named at start, and only while it is still this surah's draft.
+                    replaced_track_ids = [
+                        track_id
+                        for track_id in repo.get_draft_track_ids(
+                            asset_id=asset_id, quality_id=resolved_quality_id, surah_number=surah_number
+                        )
+                        if track_id == replaces_track_id
+                    ]
                     if replaced_track_ids:
-                        # The draft's generated copies live in other qualities: their caches go stale too.
-                        replaced_quality_ids = [q.id for q in RecitationService().delete_tracks(replaced_track_ids)]
+                        try:
+                            # The draft's generated copies live in other qualities: their caches go stale too.
+                            replaced_quality_ids = [q.id for q in RecitationService().delete_tracks(replaced_track_ids)]
+                        except ItqanError as error:
+                            # Deleted since the lookup (it raises before writing): nothing left to replace.
+                            if error.error_name != "track_not_found":
+                                raise
+                            replaced_track_ids = []
                 track = repo.create_recitation_track(
                     asset_id=asset_id,
                     quality_id=resolved_quality_id,
