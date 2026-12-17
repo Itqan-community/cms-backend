@@ -21,6 +21,7 @@ from apps.content.models import Asset, AssetVersion, CategoryChoice, RecitationS
 from apps.content.repositories.asset_preview import AssetPreviewRepository
 from apps.content.services.recitation_timing_levels import RecitationTimingLevelService, TimingLevelName
 from apps.core.ninja_utils.errors import ItqanError
+from apps.core.utils.consistent_reads import consistent_reads
 from apps.core.utils.media_urls import public_media_url
 from apps.quran.models import Ayah
 
@@ -74,7 +75,12 @@ class AssetPreviewService:
 
     def recitation_timings(self, asset: Asset, surah_number: int, level: TimingLevelName) -> dict:
         """One preview surah's timings at one level, plus its ayahs' text, so the gallery can
-        highlight what is being recited. Only the surahs the preview plays are served."""
+        highlight what is being recited. Only the surahs the preview plays are served.
+        Read from one snapshot, so the track and its timing rows agree."""
+        with consistent_reads():
+            return self._recitation_timings(asset, surah_number, level)
+
+    def _recitation_timings(self, asset: Asset, surah_number: int, level: TimingLevelName) -> dict:
         tracks = []
         if asset.category == CategoryChoice.RECITATION and asset.status == StatusChoice.READY:
             tracks = self.repo.first_default_tracks(asset, PREVIEW_TRACKS)

@@ -37,6 +37,7 @@ from apps.core.ninja_utils.paginations import DEFAULT_PAGE_SIZE, PUBLIC_RECITATI
 from apps.core.ninja_utils.request import Request
 from apps.core.ninja_utils.router import ItqanRouter
 from apps.core.ninja_utils.tags import NinjaTag
+from apps.core.utils.consistent_reads import consistent_reads
 from config.settings.base import CLOUDFLARE_R2_PUBLIC_BASE_URL
 
 router = ItqanRouter(tags=[NinjaTag.RECITATIONS])
@@ -205,7 +206,37 @@ def list_recitation_tracks(
         resp["Cache-Control"] = public_recitation_cache_control(is_open_access)
         return resp
 
-    # Cache miss - hit DB.
+    # Cache miss - hit DB, from one snapshot: publishing replaces a track and its timing
+    # rows, and the track query and the timing queries must not straddle it.
+    with consistent_reads():
+        return _build_track_list(
+            request,
+            asset_id,
+            quality,
+            page,
+            page_size,
+            surahs,
+            include_words,
+            include_sentences,
+            _resp_key,
+            _meta_key,
+            generation,
+        )
+
+
+def _build_track_list(
+    request: Request,
+    asset_id: int,
+    quality: str | None,
+    page: int,
+    page_size: int,
+    surahs: list[int] | None,
+    include_words: bool,
+    include_sentences: bool,
+    _resp_key: str,
+    _meta_key: str,
+    generation: int,
+) -> HttpResponse:
     repo = RecitationRepository()
     service = RecitationService(repo)
 
