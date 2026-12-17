@@ -729,6 +729,18 @@ Accept and reject act only on pending requests. The service locks the request
 inside a transaction before checking its status, so one competing decision wins
 and the other receives `409 invalid_status`.
 
+In the portal, requests belong to their asset's publisher. The list and detail see only
+requests in `request.publisher_q("asset__publisher")` (the `X-Tenant` publisher; without it,
+every publisher the member belongs to; staff without it: all), and anything else is 404
+`not_found`. Viewing a request also needs `portal_view_access_requests` at the asset's own
+publisher. Accept and reject lock the asset first (the same order as submissions, so the two
+cannot deadlock), then the request, and check `portal_accept_or_reject_access_requests` at the
+asset's own publisher (403 `permission_denied` otherwise): a role held at the selected publisher
+never decides another publisher's requests, and the asset cannot move to another publisher
+between the check and the decision. `GET`/`PUT /portal/publishers/{id}/access-requests-settings/`
+check `portal_view_access_requests` / `portal_manage_access_requests_settings` at the publisher in
+the path, not at `X-Tenant` (403 `permission_denied`). Staff keep access to every publisher.
+
 Submissions lock the asset and, when present, the latest request to prevent
 concurrent submissions from creating duplicate requests. Approval and grant
 creation commit together. A grant is unique per developer and asset; approving a

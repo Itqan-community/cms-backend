@@ -411,7 +411,7 @@ class WriteToolsTests(BaseTestCase):
         self.assertIsNotNone(result["structuredContent"]["approved_at"])
 
     def test_decide_access_request_other_publishers_request_is_not_found(self) -> None:
-        # Arrange: the portal's accept/reject ignore X-Tenant; the user is a member of both publishers.
+        # Arrange: the user is a member of both publishers and may decide requests at both.
         request = self._access_request(self.other_mushaf)
 
         # Act

@@ -322,7 +322,7 @@ def _access_request_row(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def list_access_requests(ctx: McpContext, args: ListAccessRequestsIn) -> dict[str, Any]:
-    # This portal list spans every publisher the user belongs to (it ignores X-Tenant), so pin the connection's.
+    # The portal list is scoped to X-Tenant (the connection's publisher); publisher_id is a second guard.
     params = _query(args, publisher_id=ctx.connection.publisher_id)
     return _page(_get(ctx, "/portal/access-requests/", params), args, _access_request_row)
 

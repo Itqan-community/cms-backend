@@ -13,10 +13,17 @@ from apps.content.services.asset_access import (
     user_has_access,
 )
 from apps.core.ninja_utils.errors import ItqanError
+from apps.core.permissions import PermissionChoice
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher, PublisherMember
 from apps.publishers.tests.group_helpers import admin_group
 from apps.users.models import User
+
+# Deciding a request needs the right at the asset's own publisher.
+REVIEWER_PERMISSIONS = (
+    PermissionChoice.PORTAL_VIEW_ACCESS_REQUESTS,
+    PermissionChoice.PORTAL_ACCEPT_OR_REJECT_ACCESS_REQUESTS,
+)
 
 
 def _make_asset(publisher: Publisher, *, auto_accept: bool | None = None) -> Asset:
@@ -47,7 +54,7 @@ class AssetAccessRequestServiceTests(BaseTestCase):
         PublisherMember.objects.create(
             user=self.member,
             publisher=self.publisher,
-            group=admin_group(),
+            group=admin_group(*REVIEWER_PERMISSIONS, publisher=self.publisher),
             status=PublisherMember.StatusChoice.ACTIVE,
         )
         self.staff = baker.make(User, is_staff=True)
@@ -423,7 +430,7 @@ class AssetAccessRequestServiceNotificationsTests(BaseTestCase):
         PublisherMember.objects.create(
             user=self.member,
             publisher=self.publisher,
-            group=admin_group(),
+            group=admin_group(*REVIEWER_PERMISSIONS, publisher=self.publisher),
             status=PublisherMember.StatusChoice.ACTIVE,
         )
 
