@@ -532,7 +532,9 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
     def _replacing_key(self, asset: Asset, quality: RecitationQuality, token: str, track_id: int) -> str:
         return f"uploads/assets/{asset.id}/recitations/{quality.id}/001-{token}-r{track_id}.mp3"
 
-    def _finish_replacing(self, asset: Asset, quality: RecitationQuality, key: str, s3: Mock | None = None) -> dict:
+    def _finish_replacing(
+        self, asset: Asset, quality: RecitationQuality, key: str, s3: Mock | None = None, allow_replace: bool = True
+    ) -> dict:
         s3 = s3 or Mock()
         service = AssetRecitationAudioTracksDirectUploadService()
         with patch.object(service, "_get_s3_client", return_value=s3):
@@ -545,7 +547,24 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
                 duration_ms=1000,
                 size_bytes=10,
                 quality_id=quality.id,
+                allow_replace=allow_replace,
             )
+
+    def test_finish_upload_where_caller_may_not_replace_should_refuse_a_replacement_key_before_completing(self):
+        # Arrange: the Django admin finish doesn't check delete permission, so it can't finish a replacement.
+        asset, quality = self._make_asset_with_default_quality()
+        old = baker.make(RecitationSurahTrack, asset=asset, quality=quality, surah_number=1, audio_file="old/001.mp3")
+        key = self._replacing_key(asset, quality, "a2a2a2a2a2a2", old.pk)
+        s3 = Mock()
+
+        # Act
+        with self.assertRaises(ItqanError) as ctx:
+            self._finish_replacing(asset, quality, key, s3, allow_replace=False)
+
+        # Assert
+        self.assertEqual(("replace_not_allowed", 403), (ctx.exception.error_name, ctx.exception.status_code))
+        self.assertTrue(RecitationSurahTrack.objects.filter(pk=old.pk).exists())
+        s3.complete_multipart_upload.assert_not_called()
 
     def test_finish_upload_where_key_names_the_draft_track_should_swap_it_and_drop_its_timings(self):
         # Arrange
