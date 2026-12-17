@@ -19,6 +19,7 @@ from apps.content.models import (
     Reciter,
     Riwayah,
 )
+from apps.content.repositories.recitation_version import RecitationVersionRepository
 from apps.content.services.admin import asset_recitation_audio_tracks_direct_upload_service
 from apps.content.services.admin.asset_recitation_audio_tracks_direct_upload_service import (
     AssetRecitationAudioTracksDirectUploadService,
@@ -26,7 +27,7 @@ from apps.content.services.admin.asset_recitation_audio_tracks_direct_upload_ser
 from apps.content.tasks import generate_track_qualities_task
 from apps.core.ninja_utils.errors import ItqanError
 from apps.core.tests.base import BaseTestCase
-from apps.core.uploads import audio_name_digest
+from apps.core.uploads import draft_state_digest
 
 
 class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
@@ -74,7 +75,7 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
                 parts.surah_number,
                 parts.token,
                 parts.replaces_track_id,
-                parts.replaces_audio,
+                parts.replaces_state,
             ),
         )
 
@@ -521,7 +522,7 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
 
         # Assert
         self.assertEqual(("u-1", old.pk), (result["uploadId"], result["replacesTrackId"]))
-        self.assertTrue(result["key"].endswith(f"-r{old.pk}-{audio_name_digest('old/001.mp3')}.mp3"))
+        self.assertTrue(result["key"].endswith(f"-r{old.pk}-{draft_state_digest('old/001.mp3', None)}.mp3"))
         self.assertEqual(old.pk, service.parse_key(result["key"]).replaces_track_id)
         self.assertTrue(RecitationSurahTrack.objects.filter(pk=old.pk).exists())
 
@@ -543,8 +544,10 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
     def _replacing_key(
         self, asset: Asset, quality: RecitationQuality, token: str, track_id: int, audio_name: str = "old/001.mp3"
     ) -> str:
-        """A replacement key naming ``track_id`` as it was with ``audio_name``."""
-        digest = audio_name_digest(audio_name)
+        """A replacement key naming ``track_id`` as it was with ``audio_name`` and the timings it has now."""
+        digest = draft_state_digest(
+            audio_name, RecitationVersionRepository().timing_fingerprints([track_id]).get(track_id)
+        )
         return f"uploads/assets/{asset.id}/recitations/{quality.id}/001-{token}-r{track_id}-{digest}.mp3"
 
     def _finish_replacing(
@@ -700,6 +703,21 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
         self.assertEqual("duplicate_track", ctx.exception.error_name)
         self.assertTrue(RecitationAyahTiming.objects.filter(track=named).exists())
         s3.delete_object.assert_called_once_with(Bucket=settings.CLOUDFLARE_R2_BUCKET, Key=f"media/{key}")
+
+    def test_finish_upload_where_the_named_tracks_timings_changed_since_start_should_keep_it(self):
+        # Arrange: same track and audio, but a restore (or an upload) changed its timings after start.
+        asset, quality = self._make_asset_with_default_quality()
+        named = baker.make(RecitationSurahTrack, asset=asset, quality=quality, surah_number=1, audio_file="old/001.mp3")
+        key = self._replacing_key(asset, quality, "acacacacacac", named.pk)
+        baker.make(RecitationAyahTiming, track=named, ayah_key="1:1", start_ms=0, end_ms=1000)
+
+        # Act
+        with self.assertRaises(ItqanError) as ctx:
+            self._finish_replacing(asset, quality, key)
+
+        # Assert
+        self.assertEqual("duplicate_track", ctx.exception.error_name)
+        self.assertTrue(RecitationAyahTiming.objects.filter(track=named).exists())
 
     def _finish(self, asset: Asset, quality: RecitationQuality, key: str, s3: Mock, **kwargs) -> dict:
         service = AssetRecitationAudioTracksDirectUploadService()
