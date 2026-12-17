@@ -16,6 +16,7 @@ from apps.content.cache import (
     public_recitation_cache_control,
     quality_cache_token,
     recitation_asset_meta_cache_key,
+    recitation_generation_cache_key,
     recitation_response_cache_key,
     recitation_response_generation,
 )
@@ -182,10 +183,14 @@ def list_recitation_tracks(
     )
     _meta_key = recitation_asset_meta_cache_key(asset_id)
 
-    cached = cache.get_many([_resp_key, _meta_key])
+    _generation_key = recitation_generation_cache_key(asset_id)
+
+    # The generation is read before the DB, so a change committed meanwhile retires
+    # whatever this request stores (see recitation_response_generation).
+    cached = cache.get_many([_resp_key, _meta_key, _generation_key])
     cached_entry: tuple[int, bytes] | None = cached.get(_resp_key)
     cached_meta: dict | None = cached.get(_meta_key)
-    generation = recitation_response_generation(cached_meta)
+    generation = recitation_response_generation(asset_id, cached.get(_generation_key))
 
     if (
         cached_entry is not None
@@ -257,7 +262,6 @@ def _build_track_list(
         "publisher_id": asset.publisher_id,
         "publisher_name": publisher_name,
         "is_open_access": asset.is_open_access,
-        "generation": generation,
     }
 
     tracks = service.get_asset_tracks(
