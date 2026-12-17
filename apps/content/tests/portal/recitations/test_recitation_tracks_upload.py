@@ -497,6 +497,7 @@ class RecitationTracksUploadAPITest(BaseTestCase):
             size_bytes=777,
             quality_id=self.upload_quality.id,  # the key's quality, not the request's
             generation_bitrates_kbps=[],
+            allow_replace=True,
         )
 
     def test_finish_upload_where_body_quality_or_surah_differs_from_key_should_return_400_and_finish_nothing(self):

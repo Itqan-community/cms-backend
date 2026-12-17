@@ -299,6 +299,8 @@ def finish_upload(request: Request, data: UploadFinishIn):
         size_bytes=data.size_bytes,
         quality_id=parts_of_key.quality_id,
         generation_bitrates_kbps=generation_bitrates,
+        # A replacement key's delete permission was checked above.
+        allow_replace=True,
     )
     # The track (and any swap) is committed: what follows refreshes caches and exports, and must not turn
     # into an error that hides it. A failed rebuild is queued again instead.

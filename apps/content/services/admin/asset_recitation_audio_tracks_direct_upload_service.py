@@ -236,19 +236,28 @@ class AssetRecitationAudioTracksDirectUploadService:
         size_bytes: int | None = None,
         quality_id: int | None = None,
         generation_bitrates_kbps: list[int] | None = None,
+        allow_replace: bool = False,
     ) -> dict[str, Any]:
         """Complete the multipart upload and create the track.
 
         A replacement upload (its key names a track: see ``start_upload``) deletes that track, with its timings
         and generated copies, in the transaction that creates the new one, if it is still the surah's draft:
         if the new track cannot be saved, the old one stays. A draft saved since start is never deleted: the
-        new track then fails as a duplicate.
+        new track then fails as a duplicate. Only a caller that checked the user may delete the named track
+        passes ``allow_replace``; for any other caller a replacement key is refused before anything is stored.
 
         ``generation_bitrates_kbps`` (already resolved and validated by the caller) queues the
         job that makes lower-bitrate copies of the track; empty means none, and None (a
         caller with no choice of its own, such as the Django admin upload) means the
         recitation's default.
         """
+        key_parts = self.parse_key(key)
+        if key_parts and key_parts.replaces_track_id and not allow_replace:
+            raise ItqanError(
+                "replace_not_allowed",
+                _("This upload was started as a replacement: finish it where it was started."),
+                status_code=403,
+            )
         if generation_bitrates_kbps is None:
             # Imported here: the generation service's imports lead back to this module via admin.
             from apps.content.models import Asset
