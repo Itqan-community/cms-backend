@@ -106,12 +106,15 @@ def recitation_range_cache_key(
     # range identity so repeat requests for the same passage hit Django cache
     # (and R2, see RecitationRangeService) instead of re-running ffmpeg.
     # Shares RECITATION_RESPONSE_CACHE_TTL with the track-list responses.
-    return f"public_recitation_range:{asset_id}:{surah_number}:{from_ayah}:{to_ayah}:{quality_slug}"
+    # v2: the value is `(generation, body)`, see `read_recitation_cache`.
+    return f"public_recitation_range:v2:{asset_id}:{surah_number}:{from_ayah}:{to_ayah}:{quality_slug}"
 
 
 def recitation_ayah_response_cache_key(asset_id: int, quality_token: str, ayah_key: str) -> str:
-    """Build the Redis cache key for a single ayah audio public response."""
-    return f"public_recitation_ayah_resp:{asset_id}:{quality_token}:{ayah_key}"
+    """Build the Redis cache key for a single ayah audio public response.
+
+    v2: the value is ``(generation, body)``, see ``read_recitation_cache``."""
+    return f"public_recitation_ayah_resp:v2:{asset_id}:{quality_token}:{ayah_key}"
 
 
 AYAH_TEXT_RESPONSE_CACHE_TTL = 60 * 5  # 5 minutes, like the recitation responses
@@ -180,14 +183,63 @@ def claim_recitation_generation(asset_id: int, generation: int, drawn: bool) -> 
     return cache.get(key) == generation
 
 
+def read_recitation_cache(asset_id: int, resp_key: str) -> tuple[int, bool, bytes | None, bool | None]:
+    """A public recitation response and its access decision from the cache, in one round trip.
+
+    Returns ``(generation, drawn, body, is_open_access)``: the generation to build under (see
+    ``recitation_response_generation``), and the cached body with the asset's open-access flag
+    when both were stored under that generation, else ``(None, None)``. The response and the
+    asset meta that authorizes it are checked against the same current generation, so a request
+    that read the asset before an access change can store neither in a form that is served: not
+    its own body, and not an old access decision beside a newer body.
+    """
+    meta_key = recitation_asset_meta_cache_key(asset_id)
+    generation_key = recitation_generation_cache_key(asset_id)
+    cached = cache.get_many([resp_key, meta_key, generation_key])
+    generation, drawn = recitation_response_generation(cached.get(generation_key))
+    entry = cached.get(resp_key)
+    meta = cached.get(meta_key)
+    if (
+        not drawn
+        and isinstance(entry, tuple)
+        and entry[0] == generation
+        and isinstance(meta, dict)
+        and meta.get("generation") == generation
+        and "is_open_access" in meta
+    ):
+        return generation, drawn, entry[1], meta["is_open_access"]
+    return generation, drawn, None, None
+
+
+def store_recitation_cache(
+    asset_id: int,
+    generation: int,
+    drawn: bool,
+    asset_meta: dict,
+    resp_key: str | None = None,
+    body: bytes | None = None,
+    ttl: int = RECITATION_RESPONSE_CACHE_TTL,
+) -> None:
+    """Stores a response (when ``resp_key`` is given) and the asset meta that authorizes it,
+    both under ``generation``; nothing if another generation was stored meanwhile (see
+    ``claim_recitation_generation``)."""
+    if not claim_recitation_generation(asset_id, generation, drawn):
+        return
+    if resp_key is not None:
+        cache.set(resp_key, (generation, body), ttl)
+    cache.set(
+        recitation_asset_meta_cache_key(asset_id),
+        {**asset_meta, "generation": generation},
+        RECITATION_ASSET_META_CACHE_TTL,
+    )
+
+
 def invalidate_recitation_tracks_cache(asset_id: int) -> None:
-    # A track-list resp only counts under the asset's current generation, so replacing it
-    # retires every (page, quality, surah, includes) variant at once, including ones an
-    # in-flight request stores later; see recitation_response_generation. Untouched
-    # variants expire within RECITATION_RESPONSE_CACHE_TTL (5 min).
-    # The same holds for ayah-range clips: the range view also requires its range
-    # resp key AND this meta key, so clearing meta busts range responses too while
-    # per-range bytes expire naturally. The persisted R2 range objects are
+    # A response (track list, single ayah or range) and the asset meta that authorizes it only
+    # count under the asset's current generation, so replacing it retires every cached
+    # variant and access decision at once, including ones an in-flight request stores later;
+    # see read_recitation_cache. Untouched entries expire within RECITATION_RESPONSE_CACHE_TTL
+    # (5 min). The persisted R2 range objects are
     # deterministic (asset/quality/surah/from/to) and safe to keep: rebuilt timings
     # produce the same key only when the underlying audio offsets are unchanged.
     cache.set(recitation_generation_cache_key(asset_id), time.time_ns(), RECITATION_GENERATION_CACHE_TTL)
