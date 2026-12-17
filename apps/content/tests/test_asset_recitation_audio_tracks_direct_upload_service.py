@@ -57,6 +57,19 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
         self.assertEqual(5, parts.surah_number)
         self.assertEqual("0123456789ab", parts.token)
 
+    def test_parse_key_where_key_names_a_replaced_track_should_return_it(self):
+        # Arrange
+        service = AssetRecitationAudioTracksDirectUploadService()
+
+        # Act
+        parts = service.parse_key("uploads/assets/12/recitations/34/005-0123456789ab-r41.mp3")
+
+        # Assert
+        self.assertEqual(
+            (12, 34, 5, "0123456789ab", 41),
+            (parts.asset_id, parts.quality_id, parts.surah_number, parts.token, parts.replaces_track_id),
+        )
+
     def test_parse_key_where_key_is_not_canonical_should_return_none(self):
         # Arrange
         service = AssetRecitationAudioTracksDirectUploadService()
@@ -72,6 +85,12 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
             "uploads/assets/12/recitations/34/005.mp3",
             "uploads/assets/12/recitations/34/005-0123456789AB.mp3",
             "uploads/assets/12/recitations/34/005-0123.mp3",
+            # a replacement key names one track, as a canonical id
+            "uploads/assets/12/recitations/34/005-0123456789ab-r0.mp3",
+            "uploads/assets/12/recitations/34/005-0123456789ab-r07.mp3",
+            "uploads/assets/12/recitations/34/005-0123456789ab-r.mp3",
+            "uploads/assets/12/recitations/34/005-0123456789ab-r1-r2.mp3",
+            "uploads/assets/12/recitations/34/005-0123456789ab-r99999999999999999999.mp3",
         ]
 
         # Act & Assert
@@ -477,7 +496,7 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
         self.assertEqual(("duplicate_track", 409), (ctx.exception.error_name, ctx.exception.status_code))
         s3.create_multipart_upload.assert_not_called()
 
-    def test_start_upload_where_replacing_a_draft_track_should_start_without_deleting_it(self):
+    def test_start_upload_where_replacing_a_draft_track_should_name_it_in_the_key_without_deleting_it(self):
         # Arrange
         asset, quality = self._make_asset_with_default_quality()
         old = baker.make(RecitationSurahTrack, asset=asset, quality=quality, surah_number=1, audio_file="old/001.mp3")
@@ -490,8 +509,28 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
             result = service.start_upload(asset_id=asset.id, filename="001.mp3", quality_id=quality.id, replace=True)
 
         # Assert
-        self.assertEqual("u-1", result["uploadId"])
+        self.assertEqual(("u-1", old.pk), (result["uploadId"], result["replacesTrackId"]))
+        self.assertTrue(result["key"].endswith(f"-r{old.pk}.mp3"))
+        self.assertEqual(old.pk, service.parse_key(result["key"]).replaces_track_id)
         self.assertTrue(RecitationSurahTrack.objects.filter(pk=old.pk).exists())
+
+    def test_start_upload_where_replacing_but_no_draft_track_exists_should_start_a_plain_upload(self):
+        # Arrange
+        asset, quality = self._make_asset_with_default_quality()
+        s3 = Mock()
+        s3.create_multipart_upload.return_value = {"UploadId": "u-1"}
+        service = AssetRecitationAudioTracksDirectUploadService()
+
+        # Act
+        with patch.object(service, "_get_s3_client", return_value=s3):
+            result = service.start_upload(asset_id=asset.id, filename="001.mp3", quality_id=quality.id, replace=True)
+
+        # Assert
+        self.assertIsNone(result["replacesTrackId"])
+        self.assertIsNone(service.parse_key(result["key"]).replaces_track_id)
+
+    def _replacing_key(self, asset: Asset, quality: RecitationQuality, token: str, track_id: int) -> str:
+        return f"uploads/assets/{asset.id}/recitations/{quality.id}/001-{token}-r{track_id}.mp3"
 
     def _finish_replacing(self, asset: Asset, quality: RecitationQuality, key: str, s3: Mock | None = None) -> dict:
         s3 = s3 or Mock()
@@ -506,15 +545,14 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
                 duration_ms=1000,
                 size_bytes=10,
                 quality_id=quality.id,
-                replace=True,
             )
 
-    def test_finish_upload_where_replacing_should_swap_the_draft_track_and_drop_its_timings(self):
+    def test_finish_upload_where_key_names_the_draft_track_should_swap_it_and_drop_its_timings(self):
         # Arrange
         asset, quality = self._make_asset_with_default_quality()
         old = baker.make(RecitationSurahTrack, asset=asset, quality=quality, surah_number=1, audio_file="old/001.mp3")
         baker.make(RecitationAyahTiming, track=old)
-        key = f"uploads/assets/{asset.id}/recitations/{quality.id}/001-dddddddddddd.mp3"
+        key = self._replacing_key(asset, quality, "dddddddddddd", old.pk)
 
         # Act
         with self.captureOnCommitCallbacks(execute=False):
@@ -527,12 +565,47 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
         new = RecitationSurahTrack.objects.get(asset=asset, quality=quality, surah_number=1, is_published=False)
         self.assertEqual((result["trackId"], key), (new.pk, new.audio_file.name))
 
+    def test_finish_upload_where_key_names_no_track_should_not_delete_the_draft_track(self):
+        # Arrange: an ordinary upload can't turn into a replacement at finish.
+        asset, quality = self._make_asset_with_default_quality()
+        old = baker.make(RecitationSurahTrack, asset=asset, quality=quality, surah_number=1, audio_file="old/001.mp3")
+        key = f"uploads/assets/{asset.id}/recitations/{quality.id}/001-cccccccccccc.mp3"
+
+        # Act
+        with self.assertRaises(ItqanError) as ctx:
+            self._finish_replacing(asset, quality, key)
+
+        # Assert
+        self.assertEqual("duplicate_track", ctx.exception.error_name)
+        self.assertTrue(RecitationSurahTrack.objects.filter(pk=old.pk).exists())
+
+    def test_finish_upload_where_another_draft_replaced_the_named_one_should_keep_it(self):
+        # Arrange: the track named at start was replaced by someone else before this finish.
+        asset, quality = self._make_asset_with_default_quality()
+        named = baker.make(RecitationSurahTrack, asset=asset, quality=quality, surah_number=1, audio_file="a/001.mp3")
+        key = self._replacing_key(asset, quality, "bcbcbcbcbcbc", named.pk)
+        named.delete()
+        successor = baker.make(
+            RecitationSurahTrack, asset=asset, quality=quality, surah_number=1, audio_file="b/001.mp3"
+        )
+        baker.make(RecitationAyahTiming, track=successor)
+        s3 = Mock()
+
+        # Act
+        with self.assertRaises(ItqanError) as ctx:
+            self._finish_replacing(asset, quality, key, s3)
+
+        # Assert
+        self.assertEqual("duplicate_track", ctx.exception.error_name)
+        self.assertTrue(RecitationAyahTiming.objects.filter(track=successor).exists())
+        s3.delete_object.assert_called_once_with(Bucket=settings.CLOUDFLARE_R2_BUCKET, Key=f"media/{key}")
+
     def test_finish_upload_where_replacing_and_the_new_track_cannot_be_saved_should_keep_the_old_one(self):
         # Arrange
         asset, quality = self._make_asset_with_default_quality()
         old = baker.make(RecitationSurahTrack, asset=asset, quality=quality, surah_number=1, audio_file="old/001.mp3")
         baker.make(RecitationAyahTiming, track=old)
-        key = f"uploads/assets/{asset.id}/recitations/{quality.id}/001-eeeeeeeeeeee.mp3"
+        key = self._replacing_key(asset, quality, "eeeeeeeeeeee", old.pk)
 
         # Act
         with (
@@ -550,27 +623,22 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
         self.assertTrue(RecitationSurahTrack.objects.filter(pk=old.pk).exists())
         self.assertTrue(RecitationAyahTiming.objects.filter(track_id=old.pk).exists())
 
-    def test_finish_upload_where_the_replaced_draft_was_deleted_meanwhile_should_delete_the_new_object(self):
-        # Arrange: the draft found for replacing is gone by the time it is deleted.
+    def test_finish_upload_where_the_named_draft_is_deleted_during_the_swap_should_just_create_the_track(self):
+        # Arrange: found as the draft, gone by the time delete_tracks locks it.
         asset, quality = self._make_asset_with_default_quality()
-        key = f"uploads/assets/{asset.id}/recitations/{quality.id}/001-abababababab.mp3"
-        s3 = Mock()
+        key = self._replacing_key(asset, quality, "abababababab", 987654)
 
         # Act
-        with (
-            patch(
-                "apps.content.services.admin.asset_recitation_audio_tracks_direct_upload_service."
-                "RecitationTrackRepository.get_draft_track_ids",
-                return_value=[987654],
-            ),
-            self.assertRaises(ItqanError) as ctx,
+        with patch(
+            "apps.content.services.admin.asset_recitation_audio_tracks_direct_upload_service."
+            "RecitationTrackRepository.get_draft_track_ids",
+            return_value=[987654],
         ):
-            self._finish_replacing(asset, quality, key, s3)
+            result = self._finish_replacing(asset, quality, key)
 
         # Assert
-        self.assertEqual("track_not_found", ctx.exception.error_name)
-        self.assertFalse(RecitationSurahTrack.objects.filter(asset=asset).exists())
-        s3.delete_object.assert_called_once_with(Bucket=settings.CLOUDFLARE_R2_BUCKET, Key=f"media/{key}")
+        self.assertEqual([], result["replacedTrackIds"])
+        self.assertTrue(RecitationSurahTrack.objects.filter(pk=result["trackId"]).exists())
 
     def _finish(self, asset: Asset, quality: RecitationQuality, key: str, s3: Mock, **kwargs) -> dict:
         service = AssetRecitationAudioTracksDirectUploadService()
@@ -635,10 +703,10 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
         # Assert
         s3.delete_object.assert_not_called()
 
-    def test_finish_upload_where_replacing_but_no_draft_track_exists_should_just_create_it(self):
+    def test_finish_upload_where_the_named_draft_is_already_gone_should_just_create_the_track(self):
         # Arrange
         asset, quality = self._make_asset_with_default_quality()
-        key = f"uploads/assets/{asset.id}/recitations/{quality.id}/001-ffffffffffff.mp3"
+        key = self._replacing_key(asset, quality, "ffffffffffff", 987654)
 
         # Act
         result = self._finish_replacing(asset, quality, key)

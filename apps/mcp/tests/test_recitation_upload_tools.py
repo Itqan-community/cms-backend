@@ -189,9 +189,10 @@ class RecitationUploadToolsTests(BaseTestCase):
             scopes=frozenset({MCP_SCOPE_READ, MCP_SCOPE_WRITE}),
         )
 
-    def _start_result(self, surah_number: int = 2) -> dict[str, Any]:
+    def _start_result(self, surah_number: int = 2, replaces_track_id: int | None = None) -> dict[str, Any]:
         """What the storage service answers when R2 opened the multipart upload."""
         return {
+            "replacesTrackId": replaces_track_id,
             "key": self._key(surah_number),
             "uploadId": "upload-1",
             "contentType": "audio/mpeg",
@@ -201,11 +202,11 @@ class RecitationUploadToolsTests(BaseTestCase):
             "filename": f"{surah_number:03}.mp3",
         }
 
-    def _patch_start(self, surah_number: int = 2):
+    def _patch_start(self, surah_number: int = 2, replaces_track_id: int | None = None):
         return patch.object(
             AssetRecitationAudioTracksDirectUploadService,
             AssetRecitationAudioTracksDirectUploadService.start_upload.__name__,
-            return_value=self._start_result(surah_number),
+            return_value=self._start_result(surah_number, replaces_track_id),
         )
 
     @staticmethod
@@ -413,6 +414,7 @@ class RecitationUploadToolsTests(BaseTestCase):
                 "size_bytes": size,
                 "part_size_bytes": MCP_UPLOAD_PART_BYTES,
                 "replace": False,
+                "replaces_track_id": None,
             },
             {key: upload[key] for key in upload if key not in ("parts", "expires_in_seconds", "next_step")},
         )
@@ -491,16 +493,17 @@ class RecitationUploadToolsTests(BaseTestCase):
         baker.make(RecitationAyahTiming, track=track, ayah_key="2:1", start_ms=0, end_ms=1000)
 
         # Act
-        with self._patch_start() as start, self._patch_sign():
+        with self._patch_start(replaces_track_id=track.pk) as start, self._patch_sign():
             result = self._call(
                 "start_recitation_track_upload",
                 {"recitation_id": self.recitation.id, "filename": "002.mp3", "size_bytes": MIB, "replace": True},
             )
 
-        # Assert: nothing is deleted yet, and the client is told to finish with replace too.
+        # Assert: nothing is deleted yet, and the answer names the track finishing will replace.
         self.assertFalse(result["isError"], result)
-        self.assertTrue(result["structuredContent"]["replace"])
-        self.assertIn("replace=true", result["structuredContent"]["next_step"])
+        self.assertEqual(
+            (True, track.pk), (result["structuredContent"]["replace"], result["structuredContent"]["replaces_track_id"])
+        )
         self.assertTrue(RecitationSurahTrack.objects.filter(pk=track.pk).exists())
         self.assertTrue(RecitationAyahTiming.objects.filter(track_id=track.pk).exists())
         start.assert_called_once_with(asset_id=self.recitation.id, filename="002.mp3", quality_id=None, replace=True)
@@ -617,17 +620,28 @@ class RecitationUploadToolsTests(BaseTestCase):
             },
             result["structuredContent"],
         )
-        self.assertFalse(kwargs["replace"])
 
-    def test_finish_upload_where_replace_should_pass_it_on_and_return_the_replaced_track(self) -> None:
+    def test_finish_upload_where_started_as_a_replacement_should_return_the_replaced_track(self) -> None:
+        # Arrange: start put the replaced track in the key.
+        key = self._key(2).replace(".mp3", "-r41.mp3")
+
         # Act
         with self._patch_finish(replaced_track_ids=[41]) as finish, self._patch_sync():
-            result = self._call("finish_recitation_track_upload", {**self._finish_args(), "replace": True})
+            result = self._call("finish_recitation_track_upload", self._finish_args(key=key))
 
         # Assert
         self.assertFalse(result["isError"], result)
-        self.assertTrue(finish.call_args.kwargs["replace"])
+        self.assertEqual(key, finish.call_args.kwargs["key"])
         self.assertEqual(41, result["structuredContent"]["replaced_track_id"])
+
+    def test_finish_upload_where_replace_is_passed_should_be_an_input_error(self) -> None:
+        # Act: only start decides a replacement.
+        with self._patch_finish() as finish:
+            result = self._call("finish_recitation_track_upload", {**self._finish_args(), "replace": True})
+
+        # Assert
+        self.assertTrue(result["isError"])
+        finish.assert_not_called()
 
     def test_finish_upload_where_duration_does_not_fit_the_column_should_be_error(self) -> None:
         # Act
