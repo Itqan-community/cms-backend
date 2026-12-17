@@ -204,6 +204,76 @@ class RecitationPortalTest(BaseTestCase):
         self.assertEqual(self.publisher.id, asset.publisher_id)
         self.assertEqual(self.reciter.id, asset.reciter_id)
 
+    def test_create_recitation_where_riwayah_belongs_to_another_qiraah_should_return_400_and_create_nothing(self):
+        # Arrange
+        self.authenticate_user(self.user)
+        self.give_permission(self.user, PermissionChoice.PORTAL_CREATE_RECITATION)
+        other_riwayah = baker.make(Riwayah, name="Other Riwayah", qiraah=baker.make(Qiraah, name="Other Qiraah"))
+        payload = {
+            "name_en": "Mismatched",
+            "publisher_id": self.publisher.id,
+            "reciter_id": self.reciter.id,
+            "qiraah_id": self.qiraah.id,
+            "riwayah_id": other_riwayah.id,
+            "license": "CC0",
+        }
+
+        # Act
+        response = self.client.post("/portal/recitations/", data=payload, content_type="application/json")
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("invalid_riwayah_qiraah_combo", response.json()["error_name"])
+        self.assertFalse(Asset.objects.filter(name_en="Mismatched").exists())
+
+    def test_update_recitation_where_riwayah_changes_to_another_qiraahs_should_return_400_and_keep_it(self):
+        # Arrange
+        self.authenticate_user(self.user)
+        self.give_permission(self.user, PermissionChoice.PORTAL_UPDATE_RECITATION)
+        asset = baker.make(
+            Asset,
+            category=CategoryChoice.RECITATION,
+            publisher=self.publisher,
+            reciter=self.reciter,
+            qiraah=self.qiraah,
+            riwayah=self.riwayah,
+        )
+        other_riwayah = baker.make(Riwayah, name="Other Riwayah", qiraah=baker.make(Qiraah, name="Other Qiraah"))
+
+        # Act
+        response = self.client.patch(
+            f"/portal/recitations/{asset.slug}/", data={"riwayah_id": other_riwayah.id}, content_type="application/json"
+        )
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("invalid_riwayah_qiraah_combo", response.json()["error_name"])
+        asset.refresh_from_db()
+        self.assertEqual(self.riwayah.id, asset.riwayah_id)
+
+    def test_update_recitation_where_stored_pair_already_mismatched_and_other_ids_change_should_return_200(self):
+        # Arrange: a pair saved before the check existed must not block unrelated edits.
+        self.authenticate_user(self.user)
+        self.give_permission(self.user, PermissionChoice.PORTAL_UPDATE_RECITATION)
+        other_riwayah = baker.make(Riwayah, name="Other Riwayah", qiraah=baker.make(Qiraah, name="Other Qiraah"))
+        asset = baker.make(
+            Asset,
+            category=CategoryChoice.RECITATION,
+            publisher=self.publisher,
+            reciter=self.reciter,
+            qiraah=self.qiraah,
+            riwayah=other_riwayah,
+        )
+        new_reciter = baker.make(Reciter, name="New Reciter")
+
+        # Act
+        response = self.client.patch(
+            f"/portal/recitations/{asset.slug}/", data={"reciter_id": new_reciter.id}, content_type="application/json"
+        )
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+
     def test_create_recitation_defaults_visibility_flags_to_false_and_channels_to_true(self):
         # Arrange
         self.authenticate_user(self.user)
