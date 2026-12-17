@@ -746,20 +746,24 @@ class RecitationUploadToolsTests(BaseTestCase):
     def test_upload_timings_where_a_surah_repeats_should_return_its_error_and_store_nothing(self) -> None:
         # Arrange
         self._track(1)
+        # Both the same file name (surah-001.json) and "1" next to 1 (file-2.json) are caught.
+        cases = {"same number": (1, "surah-001.json"), "number as text": ("1", "file-2.json")}
 
-        # Act: "1" and 1 are the same surah.
-        result = self._call(
-            "upload_recitation_timings",
-            {
-                "recitation_id": self.recitation.id,
-                "surahs": [self._timing(1), {**self._timing(1), "surah_number": "1"}],
-            },
-        )
+        for label, (second_number, second_name) in cases.items():
+            with self.subTest(label):
+                # Act
+                result = self._call(
+                    "upload_recitation_timings",
+                    {
+                        "recitation_id": self.recitation.id,
+                        "surahs": [self._timing(1), {**self._timing(1), "surah_number": second_number}],
+                    },
+                )
 
-        # Assert
-        self.assertTrue(result["isError"])
-        self.assertIn("file-2.json: surah 1 is also in surah-001.json", result["content"][0]["text"])
-        self.assertFalse(RecitationAyahTiming.objects.exists())
+                # Assert
+                self.assertTrue(result["isError"])
+                self.assertIn(f"{second_name}: surah 1 is also in surah-001.json", result["content"][0]["text"])
+                self.assertFalse(RecitationAyahTiming.objects.exists())
 
     def test_upload_timings_where_text_has_a_lone_surrogate_should_be_an_input_error(self) -> None:
         # Arrange
