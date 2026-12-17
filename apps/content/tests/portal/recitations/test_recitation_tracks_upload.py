@@ -593,19 +593,25 @@ class RecitationTracksUploadAPITest(BaseTestCase):
         self.authenticate_user(self.staff_user)
         self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPDATE_RECITATION)
         self.give_permission(self.staff_user, PermissionChoice.PORTAL_DELETE_RECITATION)
-        with patch(
-            "apps.content.api.portal.recitation_tracks_upload.AssetRecitationAudioTracksDirectUploadService.finish_upload",
-            return_value={
-                "trackId": 56,
-                "qualityId": self.upload_quality.id,
-                "assetId": self.recitation_asset.id,
-                "surahNumber": 2,
-                "sizeBytes": 777,
-                "finishedAt": "2026-04-08T12:00:00+03:00",
-                "key": self.upload_key,
-                "replacedTrackIds": [41],
-            },
-        ) as finish_upload:
+        generated_quality = baker.make(RecitationQuality, asset=self.recitation_asset, name="64k", slug="64k")
+        with (
+            patch(
+                "apps.content.api.portal.recitation_tracks_upload.AssetRecitationAudioTracksDirectUploadService.finish_upload",
+                return_value={
+                    "trackId": 56,
+                    "qualityId": self.upload_quality.id,
+                    "assetId": self.recitation_asset.id,
+                    "surahNumber": 2,
+                    "sizeBytes": 777,
+                    "finishedAt": "2026-04-08T12:00:00+03:00",
+                    "key": self.upload_key,
+                    "replacedTrackIds": [41],
+                    # The draft's own quality and the quality of one of its generated copies.
+                    "replacedQualityIds": [self.upload_quality.id, generated_quality.id],
+                },
+            ) as finish_upload,
+            patch("apps.content.api.portal.recitation_tracks_upload.invalidate_recitation_quality_cache") as invalidate,
+        ):
             # Act
             response = self.client.post(
                 "/portal/recitation-tracks/uploads/finish/",
@@ -624,6 +630,9 @@ class RecitationTracksUploadAPITest(BaseTestCase):
         self.assertEqual(200, response.status_code, response.content)
         self.assertEqual(41, response.json()["replaced_track_id"])
         self.assertTrue(finish_upload.call_args.kwargs["replace"])
+        self.assertEqual(
+            {self.upload_quality.id, generated_quality.id}, {call.args[1].id for call in invalidate.call_args_list}
+        )
 
     def test_finish_upload_where_upload_succeeds_should_sync_recitations_json_file(self):
         # Arrange

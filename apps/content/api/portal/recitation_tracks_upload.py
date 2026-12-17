@@ -6,6 +6,7 @@ from ninja import Schema
 from pydantic import Field
 
 from apps.content.cache import invalidate_recitation_quality_cache
+from apps.content.models import RecitationQuality
 from apps.content.services.admin.asset_recitation_audio_tracks_direct_upload_service import (
     AssetRecitationAudioTracksDirectUploadService,
 )
@@ -295,8 +296,10 @@ def finish_upload(request: Request, data: UploadFinishIn):
         generation_bitrates_kbps=generation_bitrates,
         replace=data.replace,
     )
-    if result.get("replacedTrackIds"):
-        invalidate_recitation_quality_cache(asset.id, resolve_quality_for_asset(asset.id, result["qualityId"]))
+    # A replaced draft's qualities: its own and those of its generated copies (as the delete endpoint does).
+    if result.get("replacedQualityIds"):
+        for quality in RecitationQuality.objects.filter(id__in=result["replacedQualityIds"]):
+            invalidate_recitation_quality_cache(quality.asset_id, quality)
 
     sync_asset_recitations_json_file(asset.id, quality_id=result["qualityId"])
 
