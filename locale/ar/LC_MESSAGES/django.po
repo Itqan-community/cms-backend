@@ -1268,6 +1268,12 @@ msgstr "لوحة التحكم - قبول أو رفض طلبات الوصول"
 msgid "Portal - Manage Access Requests Settings"
 msgstr "لوحة التحكم - إدارة إعدادات طلبات الوصول"
 
+msgid "Portal - View Issue Reports"
+msgstr "لوحة التحكم - عرض البلاغات"
+
+msgid "Portal - Reply to Issue Reports"
+msgstr "لوحة التحكم - الرد على البلاغات"
+
 msgid "Portal - View Usage Statistics"
 msgstr "لوحة التحكم - عرض إحصائيات الاستخدام"
 
@@ -1333,6 +1339,9 @@ msgstr "الأدوار"
 
 msgid "Access requests"
 msgstr "طلبات الوصول"
+
+msgid "Issue reports"
+msgstr "البلاغات"
 
 msgid "Usage statistics"
 msgstr "إحصائيات الاستخدام"
