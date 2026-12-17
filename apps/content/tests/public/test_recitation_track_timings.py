@@ -4,6 +4,7 @@ from apps.content.models import (
     Asset,
     RecitationSentenceTiming,
     RecitationSurahTrack,
+    RecitationTimingSnapshot,
     RecitationWordTiming,
 )
 from apps.content.tests.quran_data import QuranDataMixin
@@ -214,6 +215,20 @@ class PublicRecitationTrackTimingsTest(QuranDataMixin, RecitationVersionTestMixi
 
         # Assert
         self.assertIn("words_timings", response.json()["results"][0])
+
+    def test_list_recitation_tracks_where_version_snapshot_keeps_key_order_should_serve_ayahs_in_play_order(self):
+        # Arrange: a frozen snapshot holding ayahs in key order, recited out of that order
+        snapshot = RecitationTimingSnapshot.objects.filter(data__ayahs__isnull=False).order_by("id").first()
+        snapshot.data["ayahs"] = [["1:1", 1000, 1500, None], ["1:2", 0, 500, None]]
+        snapshot.save(update_fields=["data"])
+
+        # Act
+        response = self._get("version=1.0&surah=1")
+
+        # Assert
+        self.assertEqual(response.status_code, 200, response.content)
+        ayahs = response.json()["results"][0]["ayahs_timings"]
+        self.assertEqual([a["ayah_key"] for a in ayahs], ["1:2", "1:1"])
 
     def test_list_recitation_tracks_where_restricted_and_anonymous_should_return_authentication_required(self):
         # Arrange
