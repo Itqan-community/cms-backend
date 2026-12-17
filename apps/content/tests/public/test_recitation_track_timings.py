@@ -2,7 +2,7 @@ from unittest import mock
 
 from django.core.cache import cache
 
-from apps.content.cache import invalidate_recitation_tracks_cache
+from apps.content.cache import invalidate_recitation_tracks_cache, recitation_generation_cache_key
 from apps.content.models import (
     Asset,
     RecitationSentenceTiming,
@@ -256,6 +256,17 @@ class PublicRecitationTrackTimingsTest(QuranDataMixin, RecitationVersionTestMixi
         self.assertEqual(ayah.status_code, 200, ayah.content)
         with self.assertNumQueries(0):
             self._get("surah=1&include_words=true")
+
+    def test_list_recitation_tracks_where_asset_missing_should_leave_nothing_cached(self):
+        # Arrange
+        missing = self.asset.id + 1000
+
+        # Act
+        response = self.client.get(f"/recitations/{missing}/")
+
+        # Assert
+        self.assertEqual(response.status_code, 404, response.content)
+        self.assertIsNone(cache.get(recitation_generation_cache_key(missing)))
 
     def test_list_recitation_tracks_where_invalidated_while_building_should_not_serve_the_stored_response(self):
         # Arrange: a publication commits while this request reads the tracks

@@ -13,6 +13,7 @@ from apps.content.api.recitation_timing_schemas import SentenceTimingEntryOut, W
 from apps.content.cache import (
     RECITATION_ASSET_META_CACHE_TTL,
     RECITATION_RESPONSE_CACHE_TTL,
+    claim_recitation_generation,
     public_recitation_cache_control,
     quality_cache_token,
     recitation_asset_meta_cache_key,
@@ -190,7 +191,7 @@ def list_recitation_tracks(
     cached = cache.get_many([_resp_key, _meta_key, _generation_key])
     cached_entry: tuple[int, bytes] | None = cached.get(_resp_key)
     cached_meta: dict | None = cached.get(_meta_key)
-    generation = recitation_response_generation(asset_id, cached.get(_generation_key))
+    generation, drawn = recitation_response_generation(cached.get(_generation_key))
 
     if (
         cached_entry is not None
@@ -226,6 +227,7 @@ def list_recitation_tracks(
             _resp_key,
             _meta_key,
             generation,
+            drawn,
         )
 
 
@@ -241,6 +243,7 @@ def _build_track_list(
     _resp_key: str,
     _meta_key: str,
     generation: int,
+    drawn: bool,
 ) -> HttpResponse:
     repo = RecitationRepository()
     service = RecitationService(repo)
@@ -316,8 +319,8 @@ def _build_track_list(
 
     response_bytes = json.dumps({"results": paginated, "count": total}).encode()
 
-    if offset < total:
-        # Only cache pages that have content; out-of-range pages are not worth storing.
+    # Only cache pages that have content; out-of-range pages are not worth storing.
+    if offset < total and claim_recitation_generation(asset_id, generation, drawn):
         cache.set(_resp_key, (generation, response_bytes), RECITATION_RESPONSE_CACHE_TTL)
     cache.set(_meta_key, asset_meta, RECITATION_ASSET_META_CACHE_TTL)
 
