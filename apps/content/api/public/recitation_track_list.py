@@ -329,7 +329,8 @@ def _list_version_tracks(
                 "revelation_order": surah["revelation_order"],
                 "revelation_place": surah["revelation_place"],
                 "ayahs_count": surah["ayahs_count"],
-                "ayahs_timings": track["ayahs_timings"],
+                # A frozen snapshot keeps ayahs in key order; serve them in play order.
+                "ayahs_timings": sorted(track["ayahs_timings"], key=lambda t: (t["start_ms"], t["end_ms"])),
                 "timing_levels": track["timing_levels"],
             }
         )
