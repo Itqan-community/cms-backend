@@ -96,8 +96,14 @@ class TextMatcher:
         strict_spans = _spans(self.strict, target, low, high)
         loose_spans = _spans(self.loose, loose, low, high)
         split_word = None
-        # 2. The words where the recitation has reached, in either spelling.
-        span = next((sp for sp in strict_spans + loose_spans if sp[0] == self.cursor), None)
+        # 2. The words where the recitation has reached, in either spelling; but not a looser
+        #    spelling of the whole word when its letters only start with the text and the next
+        #    text goes on with it (مَآ timed as "م" + "ا": "م" is all of it without alifs).
+        span = next((sp for sp in strict_spans if sp[0] == self.cursor), None)
+        if span is None:
+            span = next((sp for sp in loose_spans if sp[0] == self.cursor), None)
+            if span is not None and self._starts_word(target, following, low, high):
+                span = None
         # 3. The same spelling elsewhere (a repetition, or a skipped word); but not further on
         #    when the word reached starts with it and the next text goes on with that word.
         if span is None:
