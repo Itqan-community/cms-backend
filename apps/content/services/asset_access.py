@@ -75,6 +75,9 @@ class AssetAccessRequestService:
         if asset is None:
             raise ItqanError("not_found", _("Not found."), status_code=404)
         req = self._get_in_scope(user, request_id, publisher_q, for_update=True)
+        if req.asset_id != asset.pk:
+            # Moved to another asset (an admin edit) between the two locks: the asset lock no longer covers it.
+            raise ItqanError("not_found", _("Not found."), status_code=404)
         self._require_permission(user, PermissionChoice.PORTAL_ACCEPT_OR_REJECT_ACCESS_REQUESTS, asset.publisher_id)
         return req
 
