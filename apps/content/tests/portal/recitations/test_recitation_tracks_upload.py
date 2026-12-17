@@ -546,7 +546,7 @@ class RecitationTracksUploadAPITest(BaseTestCase):
                     "asset_id": self.recitation_asset.id,
                     "filename": "002.mp3",
                     # Started as a replacement of track 41.
-                    "key": self.upload_key.replace(".mp3", "-r41.mp3"),
+                    "key": self.upload_key.replace(".mp3", "-r41-abcdef012345.mp3"),
                     "upload_id": "upload-123",
                     "parts": [{"ETag": '"etag-1"', "PartNumber": 1}],
                 },
@@ -619,7 +619,7 @@ class RecitationTracksUploadAPITest(BaseTestCase):
                 {
                     "asset_id": self.recitation_asset.id,
                     "filename": "002.mp3",
-                    "key": self.upload_key.replace(".mp3", "-r41.mp3"),
+                    "key": self.upload_key.replace(".mp3", "-r41-abcdef012345.mp3"),
                     "upload_id": "upload-123",
                     "parts": [{"ETag": '"etag-1"', "PartNumber": 1}],
                 },
@@ -629,7 +629,9 @@ class RecitationTracksUploadAPITest(BaseTestCase):
         # Assert
         self.assertEqual(200, response.status_code, response.content)
         self.assertEqual(41, response.json()["replaced_track_id"])
-        self.assertEqual(self.upload_key.replace(".mp3", "-r41.mp3"), finish_upload.call_args.kwargs["key"])
+        self.assertEqual(
+            self.upload_key.replace(".mp3", "-r41-abcdef012345.mp3"), finish_upload.call_args.kwargs["key"]
+        )
         self.assertEqual(
             {self.upload_quality.id, generated_quality.id}, {call.args[1].id for call in invalidate.call_args_list}
         )

@@ -26,6 +26,7 @@ from apps.content.services.admin.asset_recitation_audio_tracks_direct_upload_ser
 from apps.content.tasks import generate_track_qualities_task
 from apps.core.ninja_utils.errors import ItqanError
 from apps.core.tests.base import BaseTestCase
+from apps.core.uploads import audio_name_digest
 
 
 class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
@@ -62,12 +63,19 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
         service = AssetRecitationAudioTracksDirectUploadService()
 
         # Act
-        parts = service.parse_key("uploads/assets/12/recitations/34/005-0123456789ab-r41.mp3")
+        parts = service.parse_key("uploads/assets/12/recitations/34/005-0123456789ab-r41-abcdef012345.mp3")
 
         # Assert
         self.assertEqual(
-            (12, 34, 5, "0123456789ab", 41),
-            (parts.asset_id, parts.quality_id, parts.surah_number, parts.token, parts.replaces_track_id),
+            (12, 34, 5, "0123456789ab", 41, "abcdef012345"),
+            (
+                parts.asset_id,
+                parts.quality_id,
+                parts.surah_number,
+                parts.token,
+                parts.replaces_track_id,
+                parts.replaces_audio,
+            ),
         )
 
     def test_parse_key_where_key_is_not_canonical_should_return_none(self):
@@ -86,8 +94,11 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
             "uploads/assets/12/recitations/34/005-0123456789AB.mp3",
             "uploads/assets/12/recitations/34/005-0123.mp3",
             # a replacement key names one track, as a canonical id
-            "uploads/assets/12/recitations/34/005-0123456789ab-r0.mp3",
-            "uploads/assets/12/recitations/34/005-0123456789ab-r07.mp3",
+            "uploads/assets/12/recitations/34/005-0123456789ab-r0-abcdef012345.mp3",
+            "uploads/assets/12/recitations/34/005-0123456789ab-r07-abcdef012345.mp3",
+            "uploads/assets/12/recitations/34/005-0123456789ab-r41.mp3",
+            "uploads/assets/12/recitations/34/005-0123456789ab-r41-ABCDEF012345.mp3",
+            "uploads/assets/12/recitations/34/005-0123456789ab-r41-abcdef01234.mp3",
             "uploads/assets/12/recitations/34/005-0123456789ab-r.mp3",
             "uploads/assets/12/recitations/34/005-0123456789ab-r1-r2.mp3",
             "uploads/assets/12/recitations/34/005-0123456789ab-r99999999999999999999.mp3",
@@ -510,7 +521,7 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
 
         # Assert
         self.assertEqual(("u-1", old.pk), (result["uploadId"], result["replacesTrackId"]))
-        self.assertTrue(result["key"].endswith(f"-r{old.pk}.mp3"))
+        self.assertTrue(result["key"].endswith(f"-r{old.pk}-{audio_name_digest('old/001.mp3')}.mp3"))
         self.assertEqual(old.pk, service.parse_key(result["key"]).replaces_track_id)
         self.assertTrue(RecitationSurahTrack.objects.filter(pk=old.pk).exists())
 
@@ -529,8 +540,12 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
         self.assertIsNone(result["replacesTrackId"])
         self.assertIsNone(service.parse_key(result["key"]).replaces_track_id)
 
-    def _replacing_key(self, asset: Asset, quality: RecitationQuality, token: str, track_id: int) -> str:
-        return f"uploads/assets/{asset.id}/recitations/{quality.id}/001-{token}-r{track_id}.mp3"
+    def _replacing_key(
+        self, asset: Asset, quality: RecitationQuality, token: str, track_id: int, audio_name: str = "old/001.mp3"
+    ) -> str:
+        """A replacement key naming ``track_id`` as it was with ``audio_name``."""
+        digest = audio_name_digest(audio_name)
+        return f"uploads/assets/{asset.id}/recitations/{quality.id}/001-{token}-r{track_id}-{digest}.mp3"
 
     def _finish_replacing(
         self, asset: Asset, quality: RecitationQuality, key: str, s3: Mock | None = None, allow_replace: bool = True
@@ -667,22 +682,24 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
         self.assertTrue(RecitationSurahTrack.objects.filter(pk=old.pk).exists())
         self.assertTrue(RecitationAyahTiming.objects.filter(track_id=old.pk).exists())
 
-    def test_finish_upload_where_the_named_draft_is_deleted_during_the_swap_should_just_create_the_track(self):
-        # Arrange: found as the draft, gone by the time delete_tracks locks it.
+    def test_finish_upload_where_a_restore_pointed_the_named_track_at_other_audio_should_keep_it(self):
+        # Arrange: same track id, but a version restore replaced its audio and timings after start.
         asset, quality = self._make_asset_with_default_quality()
-        key = self._replacing_key(asset, quality, "abababababab", 987654)
+        named = baker.make(
+            RecitationSurahTrack, asset=asset, quality=quality, surah_number=1, audio_file="restored/001.mp3"
+        )
+        baker.make(RecitationAyahTiming, track=named)
+        key = self._replacing_key(asset, quality, "abababababab", named.pk, audio_name="old/001.mp3")
+        s3 = Mock()
 
         # Act
-        with patch(
-            "apps.content.services.admin.asset_recitation_audio_tracks_direct_upload_service."
-            "RecitationTrackRepository.get_draft_track_ids",
-            return_value=[987654],
-        ):
-            result = self._finish_replacing(asset, quality, key)
+        with self.assertRaises(ItqanError) as ctx:
+            self._finish_replacing(asset, quality, key, s3)
 
         # Assert
-        self.assertEqual([], result["replacedTrackIds"])
-        self.assertTrue(RecitationSurahTrack.objects.filter(pk=result["trackId"]).exists())
+        self.assertEqual("duplicate_track", ctx.exception.error_name)
+        self.assertTrue(RecitationAyahTiming.objects.filter(track=named).exists())
+        s3.delete_object.assert_called_once_with(Bucket=settings.CLOUDFLARE_R2_BUCKET, Key=f"media/{key}")
 
     def _finish(self, asset: Asset, quality: RecitationQuality, key: str, s3: Mock, **kwargs) -> dict:
         service = AssetRecitationAudioTracksDirectUploadService()
