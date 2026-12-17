@@ -19,12 +19,13 @@ from django.utils.translation import gettext_lazy as _
 
 from apps.content.repositories.recitation_quality import RecitationQualityRepository
 from apps.content.repositories.recitation_track import RecitationTrackRepository
+from apps.content.repositories.recitation_version import RecitationVersionRepository
 from apps.content.repositories.storage_key_locks import lock_storage_keys
 from apps.content.services.recitation import RecitationService
 from apps.content.services.recitation_quality_resolution import resolve_quality_for_asset
 from apps.content.tasks import compute_track_waveform_peaks_task
 from apps.core.ninja_utils.errors import ItqanError
-from apps.core.uploads import audio_name_digest, recitation_draft_audio_key
+from apps.core.uploads import draft_state_digest, recitation_draft_audio_key
 from apps.mixins.recitations_helpers import extract_surah_number_from_mp3_filename, get_mp3_duration_ms
 
 logger = logging.getLogger(__name__)
@@ -37,7 +38,7 @@ class RecitationUploadKeyParts:
     surah_number: int
     token: str
     replaces_track_id: int | None = None  # the draft track a replacement upload deletes at finish
-    replaces_audio: str | None = None  # the digest of that track's audio name at start
+    replaces_state: str | None = None  # the digest of that track's audio and timings name at start
 
 
 class AssetRecitationAudioTracksDirectUploadService:
@@ -50,7 +51,7 @@ class AssetRecitationAudioTracksDirectUploadService:
     _UPLOAD_KEY_RE = re.compile(
         r"^uploads/assets/(?P<asset_id>[1-9]\d{0,18})/recitations/"
         r"(?P<quality_id>[1-9]\d{0,18})/(?P<surah_number>\d{3})-(?P<token>[0-9a-f]{12})"
-        r"(?:-r(?P<replaces_track_id>[1-9]\d{0,18})-(?P<replaces_audio>[0-9a-f]{12}))?\.mp3$"
+        r"(?:-r(?P<replaces_track_id>[1-9]\d{0,18})-(?P<replaces_state>[0-9a-f]{12}))?\.mp3$"
     )
 
     def _get_s3_client(self):
@@ -78,7 +79,7 @@ class AssetRecitationAudioTracksDirectUploadService:
         surah_number: int,
         token: str,
         replaces_track_id: int | None = None,
-        replaces_audio: str | None = None,
+        replaces_state: str | None = None,
     ) -> str:
         """
         The storage key of one upload: ``.../recitations/{quality}/{surah:03}-{token}.mp3``.
@@ -90,8 +91,14 @@ class AssetRecitationAudioTracksDirectUploadService:
         stores its full key, so the layouts coexist, and nothing writes to the old keys.
         A replacement upload's key ends ``-r{track id}-{audio}`` (see ``recitation_draft_audio_key``).
         """
-        replaces = f"-r{replaces_track_id}-{replaces_audio}" if replaces_track_id else ""
+        replaces = f"-r{replaces_track_id}-{replaces_state}" if replaces_track_id else ""
         return f"uploads/assets/{asset_id}/recitations/{quality_id}/{surah_number:03}-{token}{replaces}.mp3"
+
+    @staticmethod
+    def _draft_state(track_id: int, audio_name: str) -> str:
+        """The digest of a draft track's audio and timings that a replacement key carries."""
+        fingerprint = RecitationVersionRepository().timing_fingerprints([track_id]).get(track_id)
+        return draft_state_digest(audio_name, fingerprint)
 
     def parse_key(self, key: str) -> RecitationUploadKeyParts | None:
         """Parse a canonical key, rejecting anything that does not round-trip through _build_key."""
@@ -105,7 +112,7 @@ class AssetRecitationAudioTracksDirectUploadService:
             surah_number=int(match.group("surah_number")),
             token=match.group("token"),
             replaces_track_id=int(match.group("replaces_track_id")) if match.group("replaces_track_id") else None,
-            replaces_audio=match.group("replaces_audio"),
+            replaces_state=match.group("replaces_state"),
         )
         if max(parts.asset_id, parts.quality_id, parts.replaces_track_id or 0) > self._MAX_BIGINT_ID:
             return None
@@ -116,7 +123,7 @@ class AssetRecitationAudioTracksDirectUploadService:
             surah_number=parts.surah_number,
             token=parts.token,
             replaces_track_id=parts.replaces_track_id,
-            replaces_audio=parts.replaces_audio,
+            replaces_state=parts.replaces_state,
         )
         if key != expected_key:
             return None
@@ -174,16 +181,16 @@ class AssetRecitationAudioTracksDirectUploadService:
         # One draft track per surah: refuse before any bytes are written (the draft track has
         # to be deleted first, as before).
         # With ``replace`` the draft track stays until finish_upload swaps it, so a failed upload loses nothing.
-        # The key names that track and its audio, so finish deletes it and nothing else: not a draft saved in the
-        # meantime, nor this one once a restore has pointed it at other audio.
+        # The key names that track and the state of its audio and timings, so finish deletes it and nothing else:
+        # not a draft saved in the meantime, nor this one once a restore or an edit has changed it.
         repo = RecitationTrackRepository()
-        replaces_track_id = replaces_audio = None
+        replaces_track_id = replaces_state = None
         if replace:
             draft = repo.get_draft_track_audio(
                 asset_id=asset_id, quality_id=resolved_quality_id, surah_number=surah_number
             )
             if draft:
-                replaces_track_id, replaces_audio = draft[0], audio_name_digest(draft[1])
+                replaces_track_id, replaces_state = draft[0], self._draft_state(*draft)
         elif repo.track_exists(asset_id=asset_id, quality_id=resolved_quality_id, surah_number=surah_number):
             raise _duplicate_track_error(surah_number, resolved_quality_id)
 
@@ -193,7 +200,7 @@ class AssetRecitationAudioTracksDirectUploadService:
             resolved_quality_id,
             surah_number,
             replaces_track_id=replaces_track_id,
-            replaces_audio=replaces_audio,
+            replaces_state=replaces_state,
         )
         r2_key = self._to_r2_key(key)  # R2 object key with "media/" prefix
 
@@ -390,15 +397,18 @@ class AssetRecitationAudioTracksDirectUploadService:
                 if replaces_track_id:
                     # The quality before the track, the order lower-bitrate generation locks them in.
                     RecitationQualityRepository().lock_quality(resolved_quality_id)
-                    # Only the track named at start, while it is still this surah's draft and still has the
-                    # audio it had then (a restore can point it at other audio without changing its id).
+                    # Only the track named at start, while it is still this surah's draft with the audio and
+                    # timings it had then (a restore can change either without changing its id).
                     audio_name = repo.lock_draft_track_audio(
                         replaces_track_id,
                         asset_id=asset_id,
                         quality_id=resolved_quality_id,
                         surah_number=surah_number,
                     )
-                    if audio_name is not None and audio_name_digest(audio_name) == key_parts.replaces_audio:
+                    if (
+                        audio_name is not None
+                        and self._draft_state(replaces_track_id, audio_name) == key_parts.replaces_state
+                    ):
                         replaced_track_ids = [replaces_track_id]
                         # The draft's generated copies live in other qualities: their caches go stale too.
                         replaced_quality_ids = [q.id for q in RecitationService().delete_tracks(replaced_track_ids)]

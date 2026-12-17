@@ -57,9 +57,9 @@ def upload_to_asset_files(instance: "AssetVersion", filename: str) -> str:
     return f"uploads/assets/{instance.asset_id}/versions/{version_id}/{safe_filename}"
 
 
-def audio_name_digest(audio_name: str) -> str:
-    """A short digest of a track's stored audio name: a replacement key carries it (see below)."""
-    return hashlib.sha256(audio_name.encode()).hexdigest()[:12]
+def draft_state_digest(audio_name: str, timings_fingerprint: str | None) -> str:
+    """A short digest of a draft track's audio and timings: a replacement key carries it (see below)."""
+    return hashlib.sha256(f"{audio_name}|{timings_fingerprint or ''}".encode()).hexdigest()[:12]
 
 
 def recitation_draft_audio_key(
@@ -68,18 +68,18 @@ def recitation_draft_audio_key(
     surah_number: int,
     ext: str = "mp3",
     replaces_track_id: int | None = None,
-    replaces_audio: str | None = None,
+    replaces_state: str | None = None,
 ) -> str:
     """A new, never reused storage key for an uploaded surah track (B40).
 
     Each upload gets a fresh random token, so an upload never overwrites a file that a
     published track or a recitation version still serves. A replacement upload's key ends
-    ``-r{track id}-{audio}``: the draft track it deletes when it finishes, and the digest
-    (``audio_name_digest``) of the audio that track had at start, so a restore that points the
-    track at other audio meanwhile isn't deleted. Storage binds the key to its upload, so finish
+    ``-r{track id}-{state}``: the draft track it deletes when it finishes, and the digest
+    (``draft_state_digest``) of the audio and timings that track had at start, so a restore (or
+    any other edit) that changed them meanwhile isn't deleted. Storage binds the key to its upload, so finish
     can neither change nor drop them.
     """
-    replaces = f"-r{replaces_track_id}-{replaces_audio}" if replaces_track_id else ""
+    replaces = f"-r{replaces_track_id}-{replaces_state}" if replaces_track_id else ""
     return (
         f"uploads/assets/{asset_id}/recitations/{quality_id}/{surah_number:03}-{secrets.token_hex(6)}{replaces}.{ext}"
     )
