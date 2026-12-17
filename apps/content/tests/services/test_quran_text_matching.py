@@ -58,6 +58,47 @@ class QuranTextMatchingTests(BaseTestCase):
         # Assert
         self.assertEqual([e["position"] for e in entries], [1, 1, 2])
 
+    def test_place_words_where_one_word_is_timed_in_three_parts_should_place_all_on_it(self):
+        # Arrange: ٱلرَّحۡمَٰنِ timed as "الر" + "حم" + "ن"
+        entries = _words(("1:1", "بِسْمِ"), ("1:1", "ٱللَّهِ"), ("1:1", "ٱلرَّ"), ("1:1", "حْمَ"), ("1:1", "نِ"))
+
+        # Act
+        place_words(entries, FATIHA)
+
+        # Assert
+        self.assertEqual([e["position"] for e in entries], [1, 2, 3, 3, 3])
+        self.assertEqual({e["text"] for e in entries[2:]}, {"ٱلرَّحۡمَٰنِ"})
+
+    def test_place_words_where_split_word_starts_like_a_later_word_should_keep_it_on_the_word_reached(self):
+        # Arrange: مَاذَا (Al-Baqarah 215) timed as "ما" + "ذا", with a whole مَآ later in the ayah
+        texts = {215: "يَسۡـَٔلُونَكَ مَاذَا يُنفِقُونَۖ قُلۡ مَآ أَنفَقۡتُم"}
+        entries = _words(
+            ("2:215", "يَسْأَلُونَكَ"),
+            ("2:215", "مَا"),
+            ("2:215", "ذَا"),
+            ("2:215", "يُنْفِقُونَ"),
+            ("2:215", "قُلْ"),
+            ("2:215", "مَا"),
+            ("2:215", "أَنْفَقْتُمْ"),
+        )
+
+        # Act
+        place_words(entries, texts)
+
+        # Assert
+        self.assertEqual([e["position"] for e in entries], [1, 2, 2, 3, 4, 5, 6])
+        self.assertEqual(entries[2]["text"], "مَاذَا")
+
+    def test_place_words_where_reciter_repeats_a_word_that_starts_the_next_should_place_the_repetition(self):
+        # Arrange: بِسْمِ recited, then بِسْمِ again (not the start of a later word)
+        entries = _words(("1:1", "بِسْمِ"), ("1:1", "ٱللَّهِ"), ("1:1", "ٱللَّهِ"), ("1:1", "ٱلرَّحْمَٰنِ"))
+
+        # Act
+        place_words(entries, FATIHA)
+
+        # Assert
+        self.assertEqual([e["position"] for e in entries], [1, 2, 2, 3])
+
     def test_place_words_where_exact_spelling_is_further_on_should_prefer_the_word_reached(self):
         # Arrange: the same word twice, spelled like ours only the second time (Fatir 35:43)
         texts = {43: "وَمَكۡرَ ٱلسَّيِّيِٕۚ وَلَا يَحِيقُ ٱلۡمَكۡرُ ٱلسَّيِّئُ"}
