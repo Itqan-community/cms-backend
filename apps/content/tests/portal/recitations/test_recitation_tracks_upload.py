@@ -8,7 +8,16 @@ from apps.content.api.portal.recitation_tracks_upload import (
     AssetRecitationAudioTracksDirectUploadService,
     sync_asset_recitations_json_file,
 )
-from apps.content.models import Asset, CategoryChoice, Qiraah, RecitationSurahTrack, Reciter, Riwayah, StatusChoice
+from apps.content.models import (
+    Asset,
+    CategoryChoice,
+    Qiraah,
+    RecitationQuality,
+    RecitationSurahTrack,
+    Reciter,
+    Riwayah,
+    StatusChoice,
+)
 from apps.core.ninja_utils.errors import ItqanError
 from apps.core.permissions import PermissionChoice
 from apps.core.tests.base import BaseTestCase
@@ -483,9 +492,43 @@ class RecitationTracksUploadAPITest(BaseTestCase):
             filename="002.mp3",
             duration_ms=2000,
             size_bytes=777,
-            quality_id=None,
+            quality_id=self.upload_quality.id,  # the key's quality, not the request's
             generation_bitrates_kbps=[],
         )
+
+    def test_finish_upload_where_body_quality_or_surah_differs_from_key_should_return_400_and_finish_nothing(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPDATE_RECITATION)
+        other_quality = baker.make(RecitationQuality, asset=self.recitation_asset, name="Other", slug="other")
+        cases = {
+            "quality": {"filename": "002.mp3", "quality_id": other_quality.id},
+            "surah": {"filename": "003.mp3"},
+        }
+        for label, mismatch in cases.items():
+            with (
+                self.subTest(label),
+                patch(
+                    "apps.content.api.portal.recitation_tracks_upload.AssetRecitationAudioTracksDirectUploadService.finish_upload"
+                ) as finish_upload,
+            ):
+                # Act
+                response = self.client.post(
+                    "/portal/recitation-tracks/uploads/finish/",
+                    {
+                        "asset_id": self.recitation_asset.id,
+                        "key": self.upload_key,
+                        "upload_id": "upload-123",
+                        "parts": [{"ETag": '"etag-1"', "PartNumber": 1}],
+                        **mismatch,
+                    },
+                    format="json",
+                )
+
+                # Assert
+                self.assertEqual(400, response.status_code, response.content)
+                self.assertEqual("upload_key_mismatch", response.json()["error_name"])
+                finish_upload.assert_not_called()
 
     def test_finish_upload_where_upload_succeeds_should_sync_recitations_json_file(self):
         # Arrange
