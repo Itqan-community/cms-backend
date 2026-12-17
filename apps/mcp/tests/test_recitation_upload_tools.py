@@ -38,6 +38,7 @@ from apps.mcp.auth import McpContext
 from apps.mcp.constants import MCP_SCOPE_READ, MCP_SCOPE_WRITE, MCP_UPLOAD_MAX_PARTS, MCP_UPLOAD_PART_BYTES
 from apps.mcp.dispatch import call_portal
 from apps.mcp.models import McpConnection, McpTokenLink, McpToolCall
+from apps.mcp.tools import recitation_upload
 from apps.publishers.models import Publisher, PublisherMember
 from apps.publishers.tests.group_helpers import admin_group, publisher_role
 from apps.users.models import User
@@ -404,6 +405,7 @@ class RecitationUploadToolsTests(BaseTestCase):
         self.assertEqual(
             {
                 "recitation_id": self.recitation.id,
+                "filename": "002.mp3",
                 "quality_id": self.quality.id,
                 "surah_number": 2,
                 "key": self._key(2),
@@ -419,7 +421,9 @@ class RecitationUploadToolsTests(BaseTestCase):
             [(part["part_number"], part["first_byte"], part["last_byte"]) for part in upload["parts"]],
         )
         self.assertTrue(upload["parts"][2]["url"].startswith("https://r2.example.test/"))
-        self.assertIn("finish_recitation_track_upload", upload["next_step"])
+        self.assertIn(
+            "finish_recitation_track_upload with recitation_id, filename, key and upload_id", upload["next_step"]
+        )
         self.assertEqual(3600, upload["expires_in_seconds"])
 
     def test_start_upload_where_file_is_large_should_cap_the_part_count(self) -> None:
@@ -571,7 +575,6 @@ class RecitationUploadToolsTests(BaseTestCase):
             "filename": "002.mp3",
             "key": self._key(2),
             "upload_id": "upload-1",
-            "size_bytes": 20 * MIB,
             "parts": [{"part_number": 1, "etag": '"etag-1"'}, {"part_number": 2, "etag": '"etag-2"'}],
             **overrides,
         }
@@ -588,7 +591,8 @@ class RecitationUploadToolsTests(BaseTestCase):
             [{"ETag": '"etag-1"', "PartNumber": 1}, {"ETag": '"etag-2"', "PartNumber": 2}], kwargs["parts"]
         )
         self.assertEqual(
-            (self.recitation.id, "002.mp3", self._key(2), "upload-1", self.quality.id, 61_000, 20 * MIB),
+            # No size: the portal measures the stored object, so the track records what really arrived.
+            (self.recitation.id, "002.mp3", self._key(2), "upload-1", self.quality.id, 61_000, None),
             (
                 kwargs["asset_id"],
                 kwargs["filename"],
@@ -624,6 +628,16 @@ class RecitationUploadToolsTests(BaseTestCase):
         self.assertFalse(result["isError"], result)
         self.assertTrue(finish.call_args.kwargs["replace"])
         self.assertEqual(41, result["structuredContent"]["replaced_track_id"])
+
+    def test_finish_upload_where_duration_does_not_fit_the_column_should_be_error(self) -> None:
+        # Act
+        with self._patch_finish() as finish:
+            result = self._call("finish_recitation_track_upload", self._finish_args(duration_ms=2**31))
+
+        # Assert
+        self.assertTrue(result["isError"])
+        self.assertIn("duration_ms", result["content"][0]["text"])
+        finish.assert_not_called()
 
     def test_finish_upload_where_filename_is_another_surah_than_the_key_should_be_error(self) -> None:
         # Act
@@ -729,6 +743,40 @@ class RecitationUploadToolsTests(BaseTestCase):
         self.assertIn("end < start", text)
         self.assertFalse(RecitationAyahTiming.objects.exists())
 
+    def test_upload_timings_where_a_surah_repeats_should_return_its_error_and_store_nothing(self) -> None:
+        # Arrange
+        self._track(1)
+
+        # Act: "1" and 1 are the same surah.
+        result = self._call(
+            "upload_recitation_timings",
+            {
+                "recitation_id": self.recitation.id,
+                "surahs": [self._timing(1), {**self._timing(1), "surah_number": "1"}],
+            },
+        )
+
+        # Assert
+        self.assertTrue(result["isError"])
+        self.assertIn("file-2.json: surah 1 is also in surah-001.json", result["content"][0]["text"])
+        self.assertFalse(RecitationAyahTiming.objects.exists())
+
+    def test_upload_timings_where_text_has_a_lone_surrogate_should_be_an_input_error(self) -> None:
+        # Arrange
+        self._track(1)
+
+        # Act
+        with patch.object(recitation_upload, call_portal.__name__) as portal:
+            result = self._call(
+                "upload_recitation_timings",
+                {"recitation_id": self.recitation.id, "surahs": [{**self._timing(1), "reciter": "\ud800"}]},
+            )
+
+        # Assert
+        self.assertTrue(result["isError"])
+        self.assertIn("lone surrogate", result["content"][0]["text"])
+        portal.assert_not_called()
+
     def test_upload_timings_where_recitation_is_another_publishers_should_be_not_found(self) -> None:
         # Arrange
         self._track(1, self.other_recitation)
@@ -794,7 +842,6 @@ class RecitationUploadToolsTests(BaseTestCase):
             "key": self._key(2),
             "upload_id": "upload-1",
             "parts": [{"ETag": '"etag-1"', "PartNumber": 1}, {"ETag": '"etag-2"', "PartNumber": 2}],
-            "size_bytes": 20 * MIB,
             "quality_id": self.quality.id,
         }
         twin = self._recitation(self.publisher)
