@@ -46,14 +46,15 @@ def quality_cache_token(quality: str | None) -> str:
     rejects such keys outright, and Django warns on every request under any backend).
 
     Slug-shaped values pass through unchanged so keys stay readable in Redis;
-    anything else is hashed. Case is folded first because quality-name matching is
-    case-insensitive: "With echo" and "WITH ECHO" resolve to the same quality and so
-    must share one cache entry rather than duplicating it.
+    anything else is hashed. The token is lossless: case is *not* folded, because an
+    exact slug wins over a case-insensitive name match, so ``with-echo`` (a slug) and
+    ``With-Echo`` (another quality's name) can resolve to different qualities. Spellings
+    of one name just get separate entries.
     """
     if quality is None:
         return DEFAULT_QUALITY_CACHE_TOKEN
 
-    normalized = quality.strip().casefold()
+    normalized = quality.strip()
     if _SAFE_CACHE_TOKEN_RE.match(normalized):
         return normalized
     return hashlib.blake2b(normalized.encode("utf-8"), digest_size=8).hexdigest()
