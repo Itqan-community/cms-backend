@@ -1435,6 +1435,9 @@ msgstr "تعذّر على فنار التحقق من التطبيق الذي ي�
 msgid "The status was not changed: only Itqan staff and publisher members who may edit the asset can change an issue report's status."
 msgstr "لم تتغيّر الحالة: لا يغيّر حالة بلاغ المشكلة إلا فريق إتقان وأعضاء الناشر الذين يحق لهم تعديل الأصل."
 
+msgid "Nothing was changed: you may not reply to this publisher's issue reports."
+msgstr "لم يتغيّر شيء: لا يحق لك الرد على بلاغات هذا الناشر."
+
 #, python-brace-format
 msgid "Filename must end with surah number as 3 digits .mp3: {filename}"
 msgstr "يجب أن ينتهي اسم الملف برقم السورة من 3 أرقام .mp3: {filename}"

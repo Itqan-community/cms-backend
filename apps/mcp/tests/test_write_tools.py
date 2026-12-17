@@ -29,7 +29,7 @@ from apps.mcp.constants import MCP_CHALLENGE_SCOPE, MCP_SCOPE_READ, MCP_SCOPE_WR
 from apps.mcp.dispatch import call_portal
 from apps.mcp.models import McpConnection, McpTokenLink, McpToolCall
 from apps.publishers.models import Publisher, PublisherMember
-from apps.publishers.tests.group_helpers import admin_group
+from apps.publishers.tests.group_helpers import admin_group, publisher_role
 from apps.users.models import User
 
 API_HOST = "api.example.test"
@@ -347,6 +347,30 @@ class WriteToolsTests(BaseTestCase):
         self.report.refresh_from_db()
         self.assertEqual("resolved", self.report.status)
         self.assertEqual(400, McpToolCall.objects.get().status)
+
+    def test_update_issue_report_where_member_may_triage_but_not_reply_should_change_nothing(self) -> None:
+        # Arrange: may view the reports and edit the mushaf (so change its status), but not reply. Asked for both,
+        # the tool must refuse before the status is saved, not leave a status change behind a failed reply.
+        PublisherMember.objects.filter(user=self.user, publisher=self.publisher).update(
+            group=publisher_role(
+                self.publisher,
+                "Triager",
+                PermissionChoice.PORTAL_ACCESS,
+                PermissionChoice.PORTAL_VIEW_ISSUE_REPORTS,
+                PermissionChoice.PORTAL_UPDATE_MUSHAF,
+            )
+        )
+
+        # Act
+        result = self._call(
+            "update_issue_report", {"report_id": self.report.id, "status": "resolved", "reply": "Fixed, thanks."}
+        )
+
+        # Assert
+        self.assertTrue(result["isError"])
+        self.report.refresh_from_db()
+        self.assertEqual("pending", self.report.status)
+        self.assertFalse(ContentIssueReportComment.objects.filter(report=self.report).exists())
 
     def test_update_issue_report_where_report_is_another_publishers_should_be_error(self) -> None:
         # Arrange: staff may change any status, but the connection pins one publisher.
