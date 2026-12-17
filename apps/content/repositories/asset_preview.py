@@ -22,6 +22,20 @@ class AssetPreviewRepository:
             .order_by("surah_number")[:limit]
         )
 
+    def preview_track(self, asset: Asset, track_id: int, surah: int) -> RecitationSurahTrack | None:
+        """Track ``track_id`` of ``asset`` for ``surah`` while it is published in a quality visible
+        to consumers, annotated with its timing level flags: the recording the gallery is playing,
+        which may have stopped being the default's since the preview listed it."""
+        return (
+            with_timing_level_flags(
+                RecitationSurahTrack.objects.filter(
+                    pk=track_id, asset=asset, surah_number=surah, quality__is_visible=True, is_published=True
+                )
+            )
+            .exclude(audio_file="")
+            .first()
+        )
+
     def surah_ayah_texts(self, surah: int) -> dict[int, str]:
         return dict(Ayah.objects.filter(surah_id=surah).values_list("number_in_surah", "text"))
 

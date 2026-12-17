@@ -3,7 +3,7 @@
 from typing import Literal
 
 from django.shortcuts import get_object_or_404
-from ninja import Path, Query, Schema
+from ninja import Field, Path, Query, Schema
 
 from apps.content.api.recitation_timing_schemas import (
     AyahTimingEntryOut,
@@ -24,6 +24,7 @@ router = ItqanRouter(tags=[NinjaTag.ASSETS])
 
 
 class PreviewTrackOut(Schema):
+    track_id: int = Field(description="The recording; pass it as `track` when asking for its timings")
     surah_number: int
     surah_name: str
     surah_name_en: str
@@ -76,6 +77,7 @@ def asset_recitation_preview(request: Request, id: int):
     return {
         "tracks": [
             {
+                "track_id": track.pk,
                 "surah_number": track.surah_number,
                 "surah_name": QURAN_SURAHS[track.surah_number]["name"],
                 "surah_name_en": QURAN_SURAHS[track.surah_number]["name_en"],
@@ -102,10 +104,11 @@ def asset_recitation_preview_timings(
     id: int,
     surah_number: int = Path(..., ge=1, le=114),
     level: TimingLevelName = Query("ayah"),
+    track: int | None = Query(None, description="The preview track's `track_id`: the recording being played"),
 ):
     """One preview surah's ayah, word or sentence timings and its ayahs' text, to highlight
     what is being recited while the gallery plays it."""
-    return AssetPreviewService().recitation_timings(_gallery_asset(request, id), surah_number, level)
+    return AssetPreviewService().recitation_timings(_gallery_asset(request, id), surah_number, level, track)
 
 
 @router.get(
