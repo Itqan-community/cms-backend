@@ -7,8 +7,9 @@ from django.core.cache import cache
 from apps.core.ninja_utils.paginations import DEFAULT_PAGE_SIZE, PUBLIC_RECITATION_MAX_PAGE_SIZE
 
 # Stands in for "caller did not name a quality" in cache keys, so the default-quality
-# response gets its own entry without a DB lookup to resolve the real slug.
-DEFAULT_QUALITY_CACHE_TOKEN = "__default__"
+# response gets its own entry without a DB lookup to resolve the real slug. Every token
+# starts with its kind ("@", "s~" or "h~"), so no ``?quality=`` value can produce this one.
+DEFAULT_QUALITY_CACHE_TOKEN = "@default"
 
 # Slug-shaped tokens are safe to embed in a cache key verbatim; see quality_cache_token.
 _SAFE_CACHE_TOKEN_RE = re.compile(r"^[a-z0-9_.-]{1,64}$")
@@ -45,19 +46,21 @@ def quality_cache_token(quality: str | None) -> str:
     Arabic, or arbitrary length -- none of which belong in a cache key (memcached
     rejects such keys outright, and Django warns on every request under any backend).
 
-    Slug-shaped values pass through unchanged so keys stay readable in Redis;
-    anything else is hashed. The token is lossless: case is *not* folded, because an
-    exact slug wins over a case-insensitive name match, so ``with-echo`` (a slug) and
-    ``With-Echo`` (another quality's name) can resolve to different qualities. Spellings
-    of one name just get separate entries.
+    Slug-shaped values pass through (``s~with-echo``) so keys stay readable in Redis;
+    anything else is hashed (``h~<hex>``). The kind prefix keeps the three namespaces
+    apart: a slug can't equal a hash, and no value can equal the omitted-quality token.
+    The token is lossless: case is *not* folded, because an exact slug wins over a
+    case-insensitive name match, so ``with-echo`` (a slug) and ``With-Echo`` (another
+    quality's name) can resolve to different qualities. Spellings of one name just get
+    separate entries.
     """
     if quality is None:
         return DEFAULT_QUALITY_CACHE_TOKEN
 
     normalized = quality.strip()
     if _SAFE_CACHE_TOKEN_RE.match(normalized):
-        return normalized
-    return hashlib.blake2b(normalized.encode("utf-8"), digest_size=8).hexdigest()
+        return f"s~{normalized}"
+    return "h~" + hashlib.blake2b(normalized.encode("utf-8"), digest_size=8).hexdigest()
 
 
 def recitation_response_cache_key(

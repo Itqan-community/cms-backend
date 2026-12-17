@@ -7,7 +7,11 @@ from django.test.utils import CaptureQueriesContext
 from model_bakery import baker
 from oauth2_provider.models import Application
 
-from apps.content.cache import DEFAULT_QUALITY_CACHE_TOKEN, quality_cache_token, recitation_response_cache_key
+from apps.content.cache import (
+    DEFAULT_QUALITY_CACHE_TOKEN,
+    quality_cache_token,
+    recitation_response_cache_key,
+)
 from apps.content.models import (
     Asset,
     CategoryChoice,
@@ -36,7 +40,7 @@ class QualityCacheTokenTest(BaseTestCase):
 
     def test_quality_cache_token_where_value_is_slug_shaped_should_pass_through(self):
         # Arrange / Act / Assert - keeps Redis keys readable in the common case
-        self.assertEqual("with-echo", quality_cache_token("with-echo"))
+        self.assertEqual("s~with-echo", quality_cache_token("with-echo"))
 
     def test_quality_cache_token_where_value_has_spaces_should_be_key_safe(self):
         # Arrange / Act
@@ -44,7 +48,8 @@ class QualityCacheTokenTest(BaseTestCase):
 
         # Assert
         self.assertNotIn(" ", token)
-        self.assertTrue(token.isalnum())
+        self.assertTrue(token.startswith("h~"))
+        self.assertTrue(token[2:].isalnum())
 
     def test_quality_cache_token_where_value_is_arabic_should_be_key_safe(self):
         # Arrange / Act
@@ -59,6 +64,19 @@ class QualityCacheTokenTest(BaseTestCase):
         # `with-echo` (a slug) and `With-Echo` (another quality's name) can resolve to
         # different qualities and must not share a cached response
         self.assertNotEqual(quality_cache_token("with-echo"), quality_cache_token("With-Echo"))
+
+    def test_quality_cache_token_where_value_spells_the_omitted_token_should_not_share_it(self):
+        # Arrange / Act / Assert
+        for value in (DEFAULT_QUALITY_CACHE_TOKEN, "__default__", "default"):
+            self.assertNotEqual(quality_cache_token(None), quality_cache_token(value), value)
+
+    def test_quality_cache_token_where_slug_equals_a_hashed_token_should_not_share_it(self):
+        # Arrange: a name that is hashed, and a slug spelling that hash out
+        hashed = quality_cache_token("With echo")
+        slug = hashed.removeprefix("h~")
+
+        # Act / Assert
+        self.assertNotEqual(hashed, quality_cache_token(slug))
 
     def test_quality_cache_token_where_values_differ_should_produce_different_tokens(self):
         # Arrange / Act / Assert
@@ -289,7 +307,7 @@ class PublicRecitationQualityFilteringTest(ServeNewRecitationsMixin, BaseTestCas
             self.asset.id, page=1, page_size=DEFAULT_PAGE_SIZE, quality_slug=DEFAULT_QUALITY_CACHE_TOKEN
         )
         echo_key = recitation_response_cache_key(
-            self.asset.id, page=1, page_size=DEFAULT_PAGE_SIZE, quality_slug="with-echo"
+            self.asset.id, page=1, page_size=DEFAULT_PAGE_SIZE, quality_slug=quality_cache_token("with-echo")
         )
         self.assertNotEqual(default_key, echo_key)
 
