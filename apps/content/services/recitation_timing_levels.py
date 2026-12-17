@@ -57,13 +57,19 @@ def parse_surah_filter(values: list[str] | None) -> list[int] | None:
             part = part.strip()
             if not part:
                 continue
-            if not part.isdigit() or not 1 <= int(part) <= SURAH_COUNT:
+            # ASCII digits only: "²" passes isdigit() but not int(), and int() refuses
+            # thousands of digits.
+            try:
+                number = int(part) if part.isascii() and part.isdigit() else 0
+            except ValueError:
+                number = 0
+            if not 1 <= number <= SURAH_COUNT:
                 raise ItqanError(
                     error_name="validation_error",
                     message=_("surah must be a surah number from 1 to 114, got {value}.").format(value=part),
                     status_code=400,
                 )
-            numbers.add(int(part))
+            numbers.add(number)
     return sorted(numbers) or None
 
 
