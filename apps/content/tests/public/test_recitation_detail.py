@@ -304,13 +304,13 @@ class RecitationTracksPageSizeCapTest(BaseTestCase):
         self.assertEqual(200, first.status_code, first.content)
 
         # Pre-serialized response bytes must exist after first request.
-        cached_bytes = django_cache.get(
+        cached_entry = django_cache.get(
             recitation_response_cache_key(
                 self.asset.id, page=1, page_size=DEFAULT_PAGE_SIZE, quality_slug=DEFAULT_QUALITY_CACHE_TOKEN
             )
         )
-        self.assertIsNotNone(cached_bytes)
-        cached_data = json.loads(cached_bytes)
+        self.assertIsNotNone(cached_entry)
+        cached_data = json.loads(cached_entry[1])  # `(generation, body)`
         self.assertEqual(3, len(cached_data["results"]))
 
         # Second request returns same data (served from cache).

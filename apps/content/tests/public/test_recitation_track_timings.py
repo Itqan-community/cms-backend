@@ -1,5 +1,6 @@
 from django.core.cache import cache
 
+from apps.content.cache import invalidate_recitation_tracks_cache
 from apps.content.models import (
     Asset,
     RecitationSentenceTiming,
@@ -215,6 +216,29 @@ class PublicRecitationTrackTimingsTest(QuranDataMixin, RecitationVersionTestMixi
 
         # Assert
         self.assertIn("words_timings", response.json()["results"][0])
+
+    def test_list_recitation_tracks_where_one_variant_rebuilt_after_invalidation_should_not_revive_the_others(self):
+        # Arrange: two cached variants, then a publication changes the words and invalidates
+        self._get("surah=1&include_words=true")
+        self._get("surah=1")
+        RecitationWordTiming.objects.filter(track=self.published).update(start_ms=7000, end_ms=7500)
+        invalidate_recitation_tracks_cache(self.asset.id)
+
+        # Act: the plain variant is rebuilt first, recreating the asset's meta
+        self._get("surah=1")
+        response = self._get("surah=1&include_words=true")
+
+        # Assert: the word variant is rebuilt too, not served from before the change
+        self.assertEqual(response.json()["results"][0]["words_timings"][0]["start_ms"], 7000)
+
+    def test_list_recitation_tracks_where_variant_rebuilt_while_meta_current_should_keep_the_others_cached(self):
+        # Arrange
+        self._get("surah=1&include_words=true")
+
+        # Act / Assert: another variant is built under the same generation
+        self._get("surah=1")
+        with self.assertNumQueries(0):
+            self._get("surah=1&include_words=true")
 
     def test_list_recitation_tracks_where_version_snapshot_keeps_key_order_should_serve_ayahs_in_play_order(self):
         # Arrange: a frozen snapshot holding ayahs in key order, recited out of that order
