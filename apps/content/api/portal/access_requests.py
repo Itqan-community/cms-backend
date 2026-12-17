@@ -103,7 +103,7 @@ def _get_service() -> AssetAccessRequestService:
 @ordering(ordering_fields=["created_at", "id"])
 @searching(search_fields=["developer_user__name", "developer_user__email", "asset__name"])
 def list_access_requests(request: Request, filters: AccessRequestFilter = Query(...)):
-    qs = _get_service().list_requests(request.user)
+    qs = _get_service().list_requests(request.user, publisher_q=request.publisher_q("asset__publisher"))
     return filters.filter(qs)
 
 
@@ -113,7 +113,7 @@ def list_access_requests(request: Request, filters: AccessRequestFilter = Query(
 )
 @permission_required([permission_class(PermissionChoice.PORTAL_VIEW_ACCESS_REQUESTS)])
 def get_access_request(request: Request, request_id: int):
-    return _get_service().get_for_user(request.user, request_id)
+    return _get_service().get_for_user(request.user, request_id, publisher_q=request.publisher_q("asset__publisher"))
 
 
 @router.post(
@@ -127,7 +127,9 @@ def get_access_request(request: Request, request_id: int):
 )
 @permission_required([permission_class(PermissionChoice.PORTAL_ACCEPT_OR_REJECT_ACCESS_REQUESTS)])
 def accept_access_request(request: Request, request_id: int):
-    req = _get_service().accept(request.user, request_id)
+    # Checked again at the asset's own publisher, with the asset locked: the role at the selected
+    # publisher (X-Tenant) never decides another publisher's requests.
+    req = _get_service().accept(request.user, request_id, publisher_q=request.publisher_q("asset__publisher"))
     logger.info(f"Access request accepted [request_id={request_id}, user_id={request.user.id}]")
     return req
 
@@ -144,7 +146,9 @@ def accept_access_request(request: Request, request_id: int):
 )
 @permission_required([permission_class(PermissionChoice.PORTAL_ACCEPT_OR_REJECT_ACCESS_REQUESTS)])
 def reject_access_request(request: Request, request_id: int, data: RejectIn):
-    req = _get_service().reject(request.user, request_id, data.rejection_reason)
+    req = _get_service().reject(
+        request.user, request_id, data.rejection_reason, publisher_q=request.publisher_q("asset__publisher")
+    )
     logger.info(f"Access request rejected [request_id={request_id}, user_id={request.user.id}]")
     return req
 
@@ -162,8 +166,8 @@ class AccessRequestsSettingsIn(Schema):
     "publishers/{int:publisher_id}/access-requests-settings/",
     response={200: AccessRequestsSettingsOut, 403: NinjaErrorResponse, 404: NinjaErrorResponse},
 )
-@permission_required([permission_class(PermissionChoice.PORTAL_VIEW_ACCESS_REQUESTS)])
 def get_access_requests_settings(request: Request, publisher_id: int):
+    """Needs PORTAL_VIEW_ACCESS_REQUESTS at the publisher in the path, whichever one is selected."""
     return _get_service().get_settings(request.user, publisher_id)
 
 
@@ -171,8 +175,8 @@ def get_access_requests_settings(request: Request, publisher_id: int):
     "publishers/{int:publisher_id}/access-requests-settings/",
     response={200: AccessRequestsSettingsOut, 403: NinjaErrorResponse, 404: NinjaErrorResponse},
 )
-@permission_required([permission_class(PermissionChoice.PORTAL_MANAGE_ACCESS_REQUESTS_SETTINGS)])
 def set_access_requests_settings(request: Request, publisher_id: int, data: AccessRequestsSettingsIn):
+    """Needs PORTAL_MANAGE_ACCESS_REQUESTS_SETTINGS at the publisher in the path, whichever one is selected."""
     logger.info(
         f"Access requests settings updated [publisher_id={publisher_id}, user_id={request.user.id}, "
         f"value={data.auto_accept_access_requests}]"
