@@ -148,6 +148,16 @@ Update the docs if the change does any of:
 
 Skip the docs only when the change is genuinely invisible to them — an internal refactor, a test-only change, or a bugfix that restores already-documented behaviour.
 
+### Public API docs and examples (required)
+Any change to the public API (`config/developers_api.py` and the routers it mounts, including `/packages/`) must update its documentation and examples **in the same change set**. This applies to new endpoints, changed request/response shapes, new or renamed parameters, filters, status codes and `error_name` values, and changed access rules. For every endpoint the change touches:
+- The operation has a `summary` and a `description` saying what it is for, who may call it and which access/channel rules apply.
+- Every path/query parameter and every request/response schema field has a `description` (units, format, allowed values, nullability).
+- The OpenAPI schema carries a realistic example for the request body (writes) and for the success response, plus one for each documented error code. Use real-looking Quran data (Al-Fatiha, Al-Mulk, a real reciter), never `"string"` or `0`.
+- `docs-website/docs/` shows a working `curl` example and explains any new behaviour; update the existing guide rather than adding a page when one already covers the resource.
+- If a test checks the developers_api OpenAPI schema for missing descriptions or examples, it must pass; never add an endpoint to its allowlist to get around it.
+
+Leaving a touched endpoint without examples is a blocking issue in review, not a follow-up.
+
 ### How
 - Fix **surrounding** stale statements you notice while editing, not just the line your change touched. Docs drift; leaving a known-wrong neighbouring line is not acceptable.
 - Keep the existing structure, tone, and formatting of the file. Do not restructure a doc as a side effect of a small change.
