@@ -283,7 +283,6 @@ class AssetRecitationAudioTracksDirectUploadService:
                 Asset.objects.get(pk=asset_id), resolve_quality_for_asset(asset_id, quality_id)
             )
         s3 = self._get_s3_client()
-        r2_key = self._to_r2_key(key)
         completed: list[bool] = []  # set once this call has published the object
         try:
             # Hold the key's lock from publishing the object until the track row exists, so the
@@ -304,14 +303,28 @@ class AssetRecitationAudioTracksDirectUploadService:
                     list(generation_bitrates_kbps or []),
                 )
         except Exception:
-            # The transaction rolled back, so no row names an object this call published (every upload has
-            # its own key): delete it. An object a finish before this one published is left alone.
+            # Usually the transaction rolled back and no row names the object this call published (every upload
+            # has its own key): delete it. An object a finish before this one published is left alone.
             if completed:
-                try:
-                    s3.delete_object(Bucket=settings.CLOUDFLARE_R2_BUCKET, Key=r2_key)
-                except Exception as e:
-                    logger.warning(f"Failed to delete orphaned object in R2 {r2_key}: {e}")
+                self._delete_object_if_unreferenced(s3, key)
             raise
+
+    def _delete_object_if_unreferenced(self, s3: Any, key: str) -> None:
+        """Delete an upload's object unless a committed row names it, checked under the key's lock.
+
+        A commit whose acknowledgment was lost raises like a rollback, but its track names the object; and
+        if the database can't be asked, the object is kept: a stray file is cheaper than a track with no audio.
+        """
+        r2_key = self._to_r2_key(key)
+        try:
+            with transaction.atomic():
+                lock_storage_keys([key])
+                if RecitationTrackRepository().get_file_names_in_use([key]):
+                    logger.warning(f"Kept uploaded object in R2 {r2_key}: a track names it")
+                    return
+                s3.delete_object(Bucket=settings.CLOUDFLARE_R2_BUCKET, Key=r2_key)
+        except Exception as e:
+            logger.warning(f"Failed to delete orphaned object in R2 {r2_key}: {e}")
 
     def _finish_upload_locked(
         self,
