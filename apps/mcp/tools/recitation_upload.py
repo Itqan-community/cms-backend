@@ -18,6 +18,7 @@ from typing import Any
 
 from pydantic import Field
 
+from apps.content.api.portal.recitation_tracks_upload import MAX_DB_INTEGER
 from apps.content.models import Asset, LicenseChoice
 from apps.content.services.admin.asset_recitation_audio_tracks_direct_upload_service import (
     AssetRecitationAudioTracksDirectUploadService,
@@ -129,6 +130,7 @@ def start_recitation_track_upload(ctx: McpContext, args: StartTrackUploadIn) -> 
         )
     return {
         "recitation_id": args.recitation_id,
+        "filename": args.filename,
         "quality_id": started["quality_id"],
         "surah_number": started["surah_number"],
         "key": started["key"],
@@ -141,8 +143,8 @@ def start_recitation_track_upload(ctx: McpContext, args: StartTrackUploadIn) -> 
         "next_step": (
             "PUT each part's bytes (first_byte..last_byte of the file) to its url, e.g. "
             "`curl -sS -D - -o /dev/null --upload-file <part file> '<url>'`, and keep the ETag response header. "
-            "Then call finish_recitation_track_upload with key, upload_id, size_bytes and parts "
-            "[{part_number, etag}]" + (", and replace=true" if args.replace else "") + "; "
+            "Then call finish_recitation_track_upload with recitation_id, filename, key and upload_id as returned "
+            "here, and parts [{part_number, etag}]" + (", and replace=true" if args.replace else "") + "; "
             "call abort_recitation_track_upload instead to give up."
         ),
     }
@@ -165,9 +167,10 @@ class FinishTrackUploadIn(ToolInput):
     filename: str = Field(..., min_length=1, max_length=255)
     key: str = Field(..., min_length=1, max_length=255)
     upload_id: str = Field(..., min_length=1, max_length=1024)
-    size_bytes: int = Field(..., ge=1, le=MCP_UPLOAD_MAX_BYTES)
     parts: list[UploadedPartIn] = Field(..., min_length=1, max_length=MCP_UPLOAD_MAX_PARTS)
-    duration_ms: int | None = Field(None, ge=1, description="If known; else the server reads the file to measure it.")
+    duration_ms: int | None = Field(
+        None, ge=1, le=MAX_DB_INTEGER, description="If known; else the server reads the file to measure it."
+    )
     generate_lower_qualities: bool | None = Field(
         None, description="Make lower-bitrate copies; default per recitation."
     )
@@ -197,7 +200,7 @@ def finish_recitation_track_upload(ctx: McpContext, args: FinishTrackUploadIn) -
         "key": args.key,
         "upload_id": args.upload_id,
         "parts": [{"ETag": part.etag, "PartNumber": part.part_number} for part in args.parts],
-        "size_bytes": args.size_bytes,
+        # No size_bytes: the portal then reads the stored object's size, so the track records what arrived.
         "duration_ms": args.duration_ms,
         "quality_id": key_parts.quality_id if key_parts is not None else None,
         "generate_lower_qualities": args.generate_lower_qualities,
@@ -253,10 +256,13 @@ def _timing_file_name(index: int, surah: dict[str, Any]) -> str:
 def upload_recitation_timings(ctx: McpContext, args: UploadTimingsIn) -> dict[str, Any]:
     # Each object goes to the portal's upload endpoint as one JSON file, so it is read and checked exactly as an
     # uploaded file would be; one bad file rolls the whole upload back.
-    files = [
-        (_timing_file_name(index, surah), json.dumps(surah, ensure_ascii=False).encode())
-        for index, surah in enumerate(args.surahs, start=1)
-    ]
+    try:
+        files = [
+            (_timing_file_name(index, surah), json.dumps(surah, ensure_ascii=False).encode())
+            for index, surah in enumerate(args.surahs, start=1)
+        ]
+    except UnicodeEncodeError as error:  # a lone surrogate (\ud800) cannot be written as UTF-8
+        raise ToolError("A timing object contains text that is not valid Unicode (a lone surrogate).", 422) from error
     body = {"asset_id": args.recitation_id, "quality_id": args.quality_id}
     response = call_portal(ctx, "POST", "/portal/timing/upload/", body=body, files={"files": files})
     if not 200 <= response.status < 300:
@@ -337,7 +343,10 @@ UPLOAD_TOOLS: tuple[Tool, ...] = (
     write_tool(
         "upload_recitation_timings",
         "Upload ayah timings, with word timings in each ayah's words, for surahs whose tracks are uploaded. "
-        "Replaces those ayahs' timings and the surahs' word timings. The request must stay under 1 MB." + _DRAFT,
+        "Replaces those ayahs' timings, and the word and breath-group timings an object includes. If an ayah's "
+        "times change, the surah's stored word and breath-group timings are deleted unless the object sends new "
+        "ones; otherwise levels it leaves out are kept. A surah with no audio track is skipped and listed in "
+        "missing_tracks. The request must stay under 1 MB." + _DRAFT,
         UploadTimingsIn,
         upload_recitation_timings,
         idempotent=True,
