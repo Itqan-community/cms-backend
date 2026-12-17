@@ -16,6 +16,7 @@ from apps.content.models import CategoryChoice, ContentIssueReport, ContentIssue
 from apps.content.repositories.issue_report import IssueReportRepository
 from apps.content.services.issue_context import validate_issue_context
 from apps.core.ninja_utils.errors import ItqanError
+from apps.core.permission_utils import check_permission
 from apps.core.permissions import PermissionChoice
 from apps.publishers.services.effective_permissions import effective_permissions
 
@@ -28,6 +29,7 @@ if TYPE_CHECKING:
     from django.db.models import QuerySet
 
     from apps.content.models import Asset
+    from apps.publishers.models import Publisher
     from apps.usage_tracking.models import UsageApp
     from apps.users.models import User
 
@@ -51,6 +53,22 @@ def can_change_report_status(user: User, report: ContentIssueReport) -> bool:
     asset = report.asset
     needed = TRIAGE_PERMISSIONS.get(asset.category) if asset is not None else None
     return bool(needed) and not needed.isdisjoint(effective_permissions(user, asset.publisher_id))
+
+
+def may_handle_issue_reports(user: User, permission: PermissionChoice, publisher: Publisher | None) -> bool:
+    """Staff, or a member holding ``permission`` at ``publisher``: the one picked with ``X-Tenant``.
+
+    Without a selected publisher no publisher role counts.
+    """
+    if user.is_staff:
+        return True
+    return publisher is not None and check_permission(user, permission, publisher=publisher)
+
+
+def can_view_issue_reports(user: User, publisher: Publisher | None) -> bool:
+    """Whether ``user`` may see the issue reports of ``publisher``'s assets: the issues page, and the
+    open issues the timing editor and the text grid show."""
+    return may_handle_issue_reports(user, PermissionChoice.PORTAL_VIEW_ISSUE_REPORTS, publisher)
 
 
 class IssueReportService:

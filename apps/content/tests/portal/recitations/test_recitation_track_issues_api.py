@@ -6,6 +6,7 @@ from apps.content.models import Asset, CategoryChoice, ContentIssueReport, Statu
 from apps.content.tests.portal.recitations.test_recitation_timings_api import TrackTimingsBaseTest
 from apps.core.permissions import PermissionChoice
 from apps.publishers.models import Publisher, PublisherMember
+from apps.publishers.tests.group_helpers import publisher_role
 from apps.usage_tracking.models import UsageApp
 from apps.users.models import User
 
@@ -152,3 +153,42 @@ class TrackIssuesTest(TrackTimingsBaseTest):
         self.assertEqual(200, response.status_code, response.content)
         self.assertEqual(5, len(response.json()))
         self.assertEqual(len(one.captured_queries), len(many.captured_queries))
+
+    def _member(self, *permissions: PermissionChoice) -> User:
+        member = User.objects.create_user(email=f"track-member-{len(permissions)}@example.com", name="Member")
+        group = publisher_role(
+            self.publisher,
+            member.email,
+            PermissionChoice.PORTAL_ACCESS,
+            PermissionChoice.PORTAL_READ_RECITATION,
+            *permissions,
+        )
+        PublisherMember.objects.create(
+            user=member, publisher=self.publisher, group=group, status=PublisherMember.StatusChoice.ACTIVE
+        )
+        return member
+
+    def test_list_track_issues_where_member_lacks_view_issue_reports_should_return_no_issues(self):
+        # Arrange
+        self._report({"surah": 2, "ayah": 1})
+        self.authenticate_user(self._member(), HTTP_X_TENANT=str(self.publisher.id))
+
+        # Act
+        response = self.client.get(issues_url(self.track.id))
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual([], response.json())
+
+    def test_list_track_issues_where_member_can_view_issue_reports_should_return_them(self):
+        # Arrange
+        report = self._report({"surah": 2, "ayah": 1})
+        member = self._member(PermissionChoice.PORTAL_VIEW_ISSUE_REPORTS)
+        self.authenticate_user(member, HTTP_X_TENANT=str(self.publisher.id))
+
+        # Act
+        response = self.client.get(issues_url(self.track.id))
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual([report.id], [i["id"] for i in response.json()[0]["issues"]])

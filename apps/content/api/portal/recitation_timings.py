@@ -14,6 +14,7 @@ from apps.content.cache import invalidate_recitation_quality_cache
 from apps.content.models import ContentIssueReport, RecitationQuality
 from apps.content.services.admin.recitation_quality_generation_service import schedule_generated_timings_sync
 from apps.content.services.admin.recitation_track_timings_service import RecitationTrackTimingsService
+from apps.content.services.issue_report import can_view_issue_reports
 from apps.content.tasks import sync_recitations_json_task
 from apps.core.ninja_utils.errors import NinjaErrorResponse
 from apps.core.ninja_utils.permission_required import permission_required
@@ -22,6 +23,7 @@ from apps.core.ninja_utils.router import ItqanRouter
 from apps.core.ninja_utils.tags import NinjaTag
 from apps.core.permission_utils import permission_class
 from apps.core.permissions import PermissionChoice
+from apps.publishers.middlewares.publisher_middleware import get_portal_publisher
 
 router = ItqanRouter(tags=[NinjaTag.RECITATIONS])
 
@@ -133,8 +135,11 @@ def list_track_issues(request: Request, track_id: int):
 
     Reports name a surah and ayah of the recitation, not a quality, so every quality's track of
     a surah shows the same reports. Reports without an ayah are left out: no ayah can show them.
+    A user who may not view the selected publisher's issue reports gets none, so the editor still opens.
     """
     track = RecitationTrackTimingsService().get_track(track_id, request.publisher_q("asset__publisher"))
+    if not can_view_issue_reports(request.user, get_portal_publisher(request)):
+        return []
     reports = (
         ContentIssueReport.objects.filter(
             asset_id=track.asset_id,

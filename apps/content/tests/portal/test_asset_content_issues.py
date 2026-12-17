@@ -217,7 +217,12 @@ class GridIssuesTests(QuranDataMixin, BaseTestCase):
         asset = self._asset(AssetTemplateChoice.AYAH)
         report = self._report(asset, {"surah": 1, "ayah": 1})
         member = User.objects.create_user(email="grid-own-member@example.com", name="Own Member")
-        group = role(self.publisher, PermissionChoice.PORTAL_ACCESS, PermissionChoice.PORTAL_READ_TEXT_ASSET)
+        group = role(
+            self.publisher,
+            PermissionChoice.PORTAL_ACCESS,
+            PermissionChoice.PORTAL_READ_TEXT_ASSET,
+            PermissionChoice.PORTAL_VIEW_ISSUE_REPORTS,
+        )
         PublisherMember.objects.create(
             user=member, publisher=self.publisher, group=group, status=PublisherMember.StatusChoice.ACTIVE
         )
@@ -229,3 +234,21 @@ class GridIssuesTests(QuranDataMixin, BaseTestCase):
         # Assert
         self.assertEqual(200, response.status_code, response.content)
         self.assertEqual([report.id], [i["id"] for i in response.json()[0]["issues"]])
+
+    def test_list_grid_issues_where_member_lacks_view_issue_reports_should_return_no_issues(self):
+        # Arrange
+        asset = self._asset(AssetTemplateChoice.AYAH)
+        self._report(asset, {"surah": 1, "ayah": 1})
+        member = User.objects.create_user(email="grid-no-view@example.com", name="Editor Without View")
+        group = role(self.publisher, PermissionChoice.PORTAL_ACCESS, PermissionChoice.PORTAL_READ_TEXT_ASSET)
+        PublisherMember.objects.create(
+            user=member, publisher=self.publisher, group=group, status=PublisherMember.StatusChoice.ACTIVE
+        )
+        self.authenticate_user(member, HTTP_X_TENANT=str(self.publisher.id))
+
+        # Act
+        response = self._get(asset)
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual([], response.json())

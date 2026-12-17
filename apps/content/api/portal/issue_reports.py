@@ -8,14 +8,13 @@ from pydantic import AwareDatetime, Field
 
 from apps.content.models import Asset, ContentIssueReport, ContentIssueReportComment
 from apps.content.repositories.issue_report import IssueReportRepository
-from apps.content.services.issue_report import IssueReportService
+from apps.content.services.issue_report import IssueReportService, may_handle_issue_reports
 from apps.core.ninja_utils.errors import ItqanError, NinjaErrorResponse
 from apps.core.ninja_utils.ordering_base import ordering
 from apps.core.ninja_utils.request import Request
 from apps.core.ninja_utils.router import ItqanRouter
 from apps.core.ninja_utils.searching_base import searching
 from apps.core.ninja_utils.tags import NinjaTag
-from apps.core.permission_utils import check_permission
 from apps.core.permissions import PermissionChoice
 from apps.publishers.middlewares.publisher_middleware import get_portal_publisher
 from apps.users.models import User
@@ -168,10 +167,7 @@ def _may(request: Request, permission: PermissionChoice) -> bool:
 
     Without ``X-Tenant`` no publisher role counts, so a member sees only their own reports there.
     """
-    if request.user.is_staff:
-        return True
-    publisher = get_portal_publisher(request)
-    return publisher is not None and check_permission(request.user, permission, publisher=publisher)
+    return may_handle_issue_reports(request.user, permission, get_portal_publisher(request))
 
 
 def _own_reports_unless_viewer(request: Request) -> User | None:
