@@ -1,4 +1,6 @@
+import hashlib
 import json
+from types import SimpleNamespace
 
 from django.core.cache import cache as django_cache
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -9,6 +11,7 @@ from oauth2_provider.models import Application
 
 from apps.content.cache import (
     DEFAULT_QUALITY_CACHE_TOKEN,
+    invalidate_recitation_quality_cache,
     quality_cache_token,
     recitation_response_cache_key,
 )
@@ -21,7 +24,7 @@ from apps.content.models import (
     StatusChoice,
 )
 from apps.content.tests.served_tracks import ServeNewRecitationsMixin, serve_quality, served_track
-from apps.core.ninja_utils.paginations import DEFAULT_PAGE_SIZE
+from apps.core.ninja_utils.paginations import DEFAULT_PAGE_SIZE, PUBLIC_RECITATION_MAX_PAGE_SIZE
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
 from apps.users.models import User
@@ -81,6 +84,24 @@ class QualityCacheTokenTest(BaseTestCase):
     def test_quality_cache_token_where_values_differ_should_produce_different_tokens(self):
         # Arrange / Act / Assert
         self.assertNotEqual(quality_cache_token("With echo"), quality_cache_token("Without echo"))
+
+    def test_invalidate_recitation_quality_cache_where_old_workers_cached_the_quality_should_delete_their_entries(
+        self,
+    ):
+        # Arrange: first-page entries in the format before v4, keyed by the folded token
+        quality = SimpleNamespace(slug="with-echo", name="With Echo", name_ar="مع صدى", name_en="With Echo")
+        legacy_keys = [
+            f"public_recitation_resp:v2:7:{token}:1:{size}"
+            for token in ("with-echo", hashlib.blake2b(b"with echo", digest_size=8).hexdigest())
+            for size in (DEFAULT_PAGE_SIZE, PUBLIC_RECITATION_MAX_PAGE_SIZE)
+        ]
+        django_cache.set_many(dict.fromkeys(legacy_keys, b"[]"))
+
+        # Act
+        invalidate_recitation_quality_cache(7, quality)
+
+        # Assert
+        self.assertEqual(django_cache.get_many(legacy_keys), {})
 
     def test_quality_cache_token_where_value_is_very_long_should_stay_short(self):
         # Arrange / Act - memcached caps keys at 250 chars
