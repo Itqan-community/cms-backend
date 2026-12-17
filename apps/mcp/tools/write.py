@@ -106,8 +106,8 @@ class DecideAccessRequestIn(ToolInput):
 
 
 def decide_access_request(ctx: McpContext, args: DecideAccessRequestIn) -> dict[str, Any]:
-    # The portal's accept/reject ignore X-Tenant (any publisher the user belongs to), so pin the connection's.
-    # Another publisher's request gets the portal's own answer for an id that does not exist.
+    # The portal answers another publisher's request with 404 too, and decides at the asset's own publisher with
+    # the asset locked, so a transfer cannot slip in. This check only gives that answer without the round trip.
     if not AssetAccessRequestRepository().belongs_to_publisher(args.request_id, ctx.connection.publisher_id):
         raise ToolError(f"{_('Not found.')} (HTTP 404, not_found)", 404)
     path = f"/portal/access-requests/{args.request_id}/{args.decision}/"

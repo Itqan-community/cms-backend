@@ -566,6 +566,9 @@ msgstr "خدمة الذكاء الاصطناعي غير متاحة حالياً.
 msgid "Not found."
 msgstr "غير موجود."
 
+msgid "You do not have permission to handle this publisher's access requests."
+msgstr "ليست لديك صلاحية التعامل مع طلبات الوصول لدى هذا الناشر."
+
 #, python-brace-format
 msgid "Cannot act on request with status '{status}'."
 msgstr "لا يمكن تنفيذ الإجراء على طلب بحالة '{status}'."
