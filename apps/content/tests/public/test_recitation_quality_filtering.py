@@ -54,10 +54,11 @@ class QualityCacheTokenTest(BaseTestCase):
         self.assertTrue(token.isascii())
         self.assertNotIn(" ", token)
 
-    def test_quality_cache_token_where_case_differs_should_produce_same_token(self):
-        # Arrange / Act / Assert - name matching is case-insensitive, so these resolve
-        # to the same quality and must not occupy two cache entries
-        self.assertEqual(quality_cache_token("With echo"), quality_cache_token("WITH ECHO"))
+    def test_quality_cache_token_where_case_differs_should_keep_the_values_apart(self):
+        # Arrange / Act / Assert - an exact slug wins over a case-insensitive name, so
+        # `with-echo` (a slug) and `With-Echo` (another quality's name) can resolve to
+        # different qualities and must not share a cached response
+        self.assertNotEqual(quality_cache_token("with-echo"), quality_cache_token("With-Echo"))
 
     def test_quality_cache_token_where_values_differ_should_produce_different_tokens(self):
         # Arrange / Act / Assert
