@@ -1,7 +1,6 @@
 import json
 from typing import Literal
 
-from django.core.cache import cache
 from django.db.models import Q
 from django.http import HttpResponse
 from django.utils.translation import gettext_lazy as _
@@ -11,15 +10,11 @@ from pydantic import AwareDatetime, Field
 from apps.content.api.recitation_audio_schemas import TrackAudioFieldsOut, track_audio_fields
 from apps.content.api.recitation_timing_schemas import SentenceTimingEntryOut, WordTimingEntryOut
 from apps.content.cache import (
-    RECITATION_ASSET_META_CACHE_TTL,
-    RECITATION_RESPONSE_CACHE_TTL,
-    claim_recitation_generation,
     public_recitation_cache_control,
     quality_cache_token,
-    recitation_asset_meta_cache_key,
-    recitation_generation_cache_key,
+    read_recitation_cache,
     recitation_response_cache_key,
-    recitation_response_generation,
+    store_recitation_cache,
 )
 from apps.content.repositories.recitation import RecitationRepository
 from apps.content.repositories.recitation_timing_levels import with_timing_level_flags
@@ -182,25 +177,10 @@ def list_recitation_tracks(
         words=include_words,
         sentences=include_sentences,
     )
-    _meta_key = recitation_asset_meta_cache_key(asset_id)
-
-    _generation_key = recitation_generation_cache_key(asset_id)
-
     # The generation is read before the DB, so a change committed meanwhile retires
-    # whatever this request stores (see recitation_response_generation).
-    cached = cache.get_many([_resp_key, _meta_key, _generation_key])
-    cached_entry: tuple[int, bytes] | None = cached.get(_resp_key)
-    cached_meta: dict | None = cached.get(_meta_key)
-    generation, drawn = recitation_response_generation(cached.get(_generation_key))
-
-    if (
-        cached_entry is not None
-        and cached_meta is not None
-        and "is_open_access" in cached_meta
-        and cached_entry[0] == generation
-    ):
-        cached_resp = cached_entry[1]
-        is_open_access: bool = cached_meta["is_open_access"]
+    # whatever this request stores (see read_recitation_cache).
+    generation, drawn, cached_resp, is_open_access = read_recitation_cache(asset_id, _resp_key)
+    if cached_resp is not None:
         if not is_open_access:
             enforce_asset_access_on_public_api(
                 getattr(request, "user", None),
@@ -225,7 +205,6 @@ def list_recitation_tracks(
             include_words,
             include_sentences,
             _resp_key,
-            _meta_key,
             generation,
             drawn,
         )
@@ -241,7 +220,6 @@ def _build_track_list(
     include_words: bool,
     include_sentences: bool,
     _resp_key: str,
-    _meta_key: str,
     generation: int,
     drawn: bool,
 ) -> HttpResponse:
@@ -320,9 +298,14 @@ def _build_track_list(
     response_bytes = json.dumps({"results": paginated, "count": total}).encode()
 
     # Only cache pages that have content; out-of-range pages are not worth storing.
-    if offset < total and claim_recitation_generation(asset_id, generation, drawn):
-        cache.set(_resp_key, (generation, response_bytes), RECITATION_RESPONSE_CACHE_TTL)
-    cache.set(_meta_key, asset_meta, RECITATION_ASSET_META_CACHE_TTL)
+    store_recitation_cache(
+        asset_id,
+        generation,
+        drawn,
+        asset_meta,
+        resp_key=_resp_key if offset < total else None,
+        body=response_bytes,
+    )
 
     resp = HttpResponse(response_bytes, content_type="application/json")
     resp["Cache-Control"] = public_recitation_cache_control(asset.is_open_access)
