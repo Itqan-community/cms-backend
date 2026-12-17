@@ -158,8 +158,14 @@ class AssetAccessRequestService:
         return request, access
 
     # --- settings ---
-    def _resolve_publisher_for_user(self, user: User, publisher_id: int, permission: PermissionChoice) -> Publisher:
-        """The path's publisher, if the user is its member and holds ``permission`` there (not at X-Tenant)."""
+    def _resolve_publisher_for_user(
+        self, user: User, publisher_id: int, permission: PermissionChoice, selected_publisher_id: int | None = None
+    ) -> Publisher:
+        """The path's publisher, if the user is its member and holds ``permission`` there (not at X-Tenant).
+
+        Staff follow the same rule as for accept and reject: holding ``permission`` at the selected publisher
+        (X-Tenant) is enough for any publisher. Staff without it anywhere are refused.
+        """
         from django.shortcuts import get_object_or_404
 
         from apps.publishers.models import Publisher
@@ -167,17 +173,22 @@ class AssetAccessRequestService:
 
         publisher = get_object_or_404(Publisher, id=publisher_id)
         enforce_publisher_membership(user, publisher_id)
-        if not check_permission(user, permission, publisher=publisher_id):
+        staff_may = user.is_staff and check_permission(user, permission, publisher=selected_publisher_id)
+        if not staff_may and not check_permission(user, permission, publisher=publisher_id):
             raise PermissionDenied(_("You do not have permission to handle this publisher's access requests."))
         return publisher
 
-    def get_settings(self, user: User, publisher_id: int) -> dict:
-        publisher = self._resolve_publisher_for_user(user, publisher_id, PermissionChoice.PORTAL_VIEW_ACCESS_REQUESTS)
+    def get_settings(self, user: User, publisher_id: int, selected_publisher_id: int | None = None) -> dict:
+        publisher = self._resolve_publisher_for_user(
+            user, publisher_id, PermissionChoice.PORTAL_VIEW_ACCESS_REQUESTS, selected_publisher_id
+        )
         return {"publisher_id": publisher.id, "auto_accept_access_requests": publisher.auto_accept_access_requests}
 
-    def set_auto_accept(self, user: User, publisher_id: int, value: bool) -> dict:
+    def set_auto_accept(
+        self, user: User, publisher_id: int, value: bool, selected_publisher_id: int | None = None
+    ) -> dict:
         publisher = self._resolve_publisher_for_user(
-            user, publisher_id, PermissionChoice.PORTAL_MANAGE_ACCESS_REQUESTS_SETTINGS
+            user, publisher_id, PermissionChoice.PORTAL_MANAGE_ACCESS_REQUESTS_SETTINGS, selected_publisher_id
         )
         self.publisher_repo.set_auto_accept(publisher, value)
         return {"publisher_id": publisher.id, "auto_accept_access_requests": value}
