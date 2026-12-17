@@ -305,7 +305,12 @@ async function playWithWords(recitationId, surahNumber, ayahTexts, container) {
 
   // اعرض الآيات من النص بترتيب كتابتها، مميّزة بالآية والموضع. التوقيتات للتظليل والانتقال
   // فقط، فتظهر الكلمة ولو لم يكن لها توقيت.
-  for (const [ayahKey, text] of Object.entries(ayahTexts)) {
+  const order = key => key.split(":").map(Number);
+  const ayahs = Object.entries(ayahTexts).sort(([a], [b]) => {
+    const [sa, aa] = order(a), [sb, ab] = order(b);
+    return sa - sb || aa - ab;
+  });
+  for (const [ayahKey, text] of ayahs) {
     let position = 0;
     for (const token of text.split(/\s+/)) {
       const span = document.createElement("span");
