@@ -1,3 +1,66 @@
+## v3.7.0 (2026-12-17)
+
+### Feat
+
+- **permissions**: add issue report view and reply permissions
+- **mcp**: revoke MCP connections unused for 90 days
+- **mcp**: mark access-request decisions as final
+- **mcp**: keep tool-call audit rows when their user, publisher, client or connection is deleted
+- **mcp**: one connection per sign-in so devices are revoked separately
+- **mcp**: write tools for issue reports and access requests
+- **mcp**: read-only tools for assets, recitations, issue reports, access requests and usage
+- **mcp**: call portal endpoints in-process with the connection's user and publisher
+- **mcp**: stateless MCP endpoint with OAuth bearer auth
+- **mcp**: consent flow for MCP clients through the Fanar web app
+- **mcp**: connection and tool-call audit models
+- **oauth**: harden OAuth for MCP clients (PKCE S256, iss, CIMD allowlist, 1h MCP tokens)
+
+### Fix
+
+- **mcp**: refuse a status change with a reply the user may not send
+- **issue-reports**: find a report to update only where it may be viewed
+- **issue-reports**: hide editor issue lists without the view permission
+- **access-requests**: let staff manage settings with the permission at the selected publisher
+- **access-requests**: refuse a decision when the request moved after the asset lock
+- **issue-reports**: require view and reply permissions in the portal
+- **access-requests**: decide and scope requests at the asset's publisher
+- **mcp**: keep MCP tokens MCP-only for their whole lifetime
+- **mcp**: refuse a stored CIMD client that left the allowlist
+- **sentry**: drop stack-frame variables from MCP events
+- **mcp**: describe who may change an issue report's status as the portal does
+- **mcp**: hash tool arguments that hold a lone surrogate
+- **mcp**: accept only CIMD clients and staff-owned apps on MCP consent
+- **mcp**: treat a blank resource as absent when choosing token lifetime
+- **mcp**: read a refresh's connection only from the validator's own attribute
+- **sentry**: drop MCP request bodies from performance events too
+- **mcp**: say "Itqan staff" in the issue-report tool text
+- **mcp**: refuse a connection whose user left its publisher
+- **mcp**: keep tool arguments out of Sentry events
+- **mcp**: send every metadata-document client to the consent page
+- **mcp**: allow only the two Claude client documents to register
+- **mcp**: serve the protected-resource metadata only at the /mcp path
+- **mcp**: list the "none" auth method only where it is true
+- **mcp**: let a write step-up reach the consent page and finish
+- **mcp**: switch the whole MCP surface off while MCP_ENABLED is off
+- **i18n**: drop the duplicate "Publisher not found." entry
+- **mcp**: list only the MCP scopes in the resource metadata
+- **mcp**: ask for read and write scopes in the sign-in challenge
+- **mcp**: advertise token auth method none for CIMD clients
+- **mcp**: don't refresh tokens of a revoked connection
+- **mcp**: ignore a client-supplied grant callback parameter
+- **oauth**: turn off the implicit and password grants
+- **mcp**: free the slot of an approval whose code expired unexchanged
+- **mcp**: note that only staff change issue-report status
+- **mcp**: mark the issue-report location as untrusted text
+- **mcp**: negotiate only handshake protocol versions in initialize
+- **mcp**: rate-limit tool calls apart from protocol requests
+- **mcp**: refuse request bodies over 1 MiB before reading them
+- **oauth**: pin the issuer only when MCP_RESOURCE_URI is configured
+- **oauth**: pin the OAuth issuer to the API host
+- **oauth**: accept a localhost loopback callback on any port
+- **auth**: refuse MCP tokens outside the MCP endpoint
+- **oauth**: treat a token as MCP whenever DOT accepts it for the MCP resource
+
 ## v3.6.0 (2026-12-16)
 
 ### Feat
