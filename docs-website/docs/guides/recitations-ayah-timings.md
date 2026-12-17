@@ -222,7 +222,7 @@ curl "{{API_BASE}}/recitations/7/?surah=67&include_words=true&include_sentences=
 
 ### One Quran text
 
-The `text` of every word and sentence is **Fanar's Quran text**: the same text, with the same spelling and marks, as the [ayah text](/docs/guides/ayah-text) everywhere else in Fanar, never the timing file's own spelling. Each timed word and sentence is placed on that text (`position` / `end_position`, `start_position` / `end_position`), so you can show it as it is, or match it to your own copy of the Uthmani text by `ayah_key` and word position. If you spot an error in the text, there is one place to fix it: [report it](/docs/guides/issue-reports).
+The `text` of every word and sentence is **Fanar's Quran text** (Uthmani script, Hafs), never the timing file's own spelling. Each timed word and sentence is placed on that text (`position` / `end_position`, `start_position` / `end_position`), so you can show it as it is, or match it to your own copy of the Uthmani text by `ayah_key` and word position. The API doesn't serve whole ayahs, so to show them use your own copy and count words as Fanar does: the space-separated tokens that hold a letter (a lone mark such as ۞ is not a word). If you spot an error in the text, there is one place to fix it: [report it](/docs/guides/issue-reports).
 
 ### Word Timing Fields
 
@@ -264,7 +264,7 @@ A reciter sometimes stops, then goes back and recites a few words again before c
 ```
 
 - To **highlight** the word on screen, key it by `ayah_key` + `position`, and light every position from `position` to `end_position`: the repetition (order 9) lights up the same word as order 7.
-- To **show the text once**, render each `ayah_key` + `position` once. A repetition, and a word timed in two parts (a pause inside it), share their word's `position`; an entry that covers several words stands for each of them, `position` to `end_position`.
+- To **show the text once**, render the ayah from the Quran text, word by word in written order, and use the entries only to highlight and seek. A repetition, and a word timed in parts (a pause inside it), share their word's `position`; an entry that covers several words stands for each of them, `position` to `end_position`; and a word can have no entry at all.
 - To **play** a word, use its own `start_ms` and `end_ms`; both recitations of it are valid.
 
 ### Things to know
@@ -296,7 +296,8 @@ function activeEntry(entries, ms) {
 ```js
 const BASE = "{{API_BASE}}";
 
-async function playWithWords(recitationId, surahNumber, container) {
+// `ayahTexts` maps each "surah:ayah" of the surah to its Uthmani text (your own copy).
+async function playWithWords(recitationId, surahNumber, ayahTexts, container) {
   const url = `${BASE}/recitations/${recitationId}/?surah=${surahNumber}&include_words=true`;
   const { results } = await (await fetch(url)).json();
   const track = results[0];
@@ -306,31 +307,30 @@ async function playWithWords(recitationId, surahNumber, container) {
   const words = track.words_timings;
   const audio = new Audio(track.audio_url);
 
-  // Render each written word once, keyed by ayah + position. Go by position, not by entry:
-  // an entry can cover several words, and a repetition or a word timed in two parts
-  // shares its word's position.
-  const shown = new Set();
-  for (const w of words) {
-    if (w.position === null) continue;
-    w.text.split(" ").forEach((text, i) => {
-      const position = w.position + i;
-      const key = `${w.ayah_key}#${position}`;
-      if (shown.has(key)) return;
-      shown.add(key);
+  // Render the ayahs from the text, in written order, keyed by ayah + position. The timings
+  // only highlight and seek, so a word without one still shows.
+  for (const [ayahKey, text] of Object.entries(ayahTexts)) {
+    let position = 0;
+    for (const token of text.split(/\s+/)) {
       const span = document.createElement("span");
-      span.textContent = text + " ";
-      span.dataset.word = key;
-      span.dataset.ayah = w.ayah_key;
-      span.dataset.position = position;
-      // Tap a word to play from its first recitation.
-      span.addEventListener("click", () => { audio.currentTime = w.start_ms / 1000; audio.play(); });
+      span.textContent = token + " ";
+      if (/\p{L}/u.test(token)) {
+        position += 1;
+        span.dataset.ayah = ayahKey;
+        span.dataset.position = position;
+        // Tap a word to play from its first recitation.
+        const at = position;
+        const first = words.find(w => w.ayah_key === ayahKey && w.position !== null
+          && w.position <= at && at <= w.end_position);
+        if (first) span.addEventListener("click", () => { audio.currentTime = first.start_ms / 1000; audio.play(); });
+      }
       container.append(span);
-    });
+    }
   }
 
   audio.addEventListener("timeupdate", () => {
     const active = activeEntry(words, audio.currentTime * 1000);
-    container.querySelectorAll("[data-word]").forEach(el => {
+    container.querySelectorAll("[data-position]").forEach(el => {
       const position = Number(el.dataset.position);
       const lit = active !== null && active.position !== null && el.dataset.ayah === active.ayah_key
         && position >= active.position && position <= active.end_position;
