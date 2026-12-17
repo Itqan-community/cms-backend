@@ -479,7 +479,16 @@ def _read_files(files: Iterable, recitation_riwayah: str, file_errors: list[str]
         parsed_files.append((f.name, parsed))
 
     accepted: list[ParsedTimingFile] = []
+    first_file_of_surah: dict[int, str] = {}
     for name, parsed in parsed_files:
+        # Two files for one surah would both write its timings (and its one source row): refuse the second.
+        earlier = first_file_of_surah.setdefault(parsed.surah_number, name)
+        if earlier != name:
+            file_errors.append(
+                f"{name}: "
+                + str(_("surah {surah} is also in {other}").format(surah=parsed.surah_number, other=earlier))
+            )
+            continue
         mismatch = next(
             (
                 manifest_name
