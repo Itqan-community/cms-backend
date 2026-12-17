@@ -144,7 +144,7 @@ def invalidate_ayah_text_responses() -> None:
     cache.set(_AYAH_TEXT_GENERATION_KEY, time.time_ns(), None)
 
 
-def recitation_response_generation(asset_id: int, cached_generation: int | None) -> int:
+def recitation_response_generation(cached_generation: int | None) -> tuple[int, bool]:
     """The generation a track-list response is built and served under.
 
     Responses vary by page, quality, surah filter and includes, so invalidation can't
@@ -156,17 +156,28 @@ def recitation_response_generation(asset_id: int, cached_generation: int | None)
     from state read before the change. Only invalidation changes it, so other writers of
     the asset meta can't evict warm responses.
 
-    ``cached_generation`` is the value read alongside the response; when there is none
-    (first request, or it expired), a new one is drawn, and a concurrent request that
-    drew first wins.
+    ``cached_generation`` is the value read alongside the response. When there is none
+    (first request, or it expired), a new one is drawn but not stored yet, and the second
+    value says so: see ``claim_recitation_generation``.
     """
     if cached_generation is not None:
-        return cached_generation
+        return cached_generation, False
+    return time.time_ns(), True
+
+
+def claim_recitation_generation(asset_id: int, generation: int, drawn: bool) -> bool:
+    """Whether a response built under ``generation`` may be stored.
+
+    A drawn generation is stored only now, once the asset is known to exist, so requests
+    for missing assets leave nothing behind. If another request or an invalidation stored
+    one meanwhile, the response is not stored: it may predate that change.
+    """
+    if not drawn:
+        return True
     key = recitation_generation_cache_key(asset_id)
-    fresh = time.time_ns()
-    if cache.add(key, fresh, RECITATION_GENERATION_CACHE_TTL):
-        return fresh
-    return cache.get(key, fresh)
+    if cache.add(key, generation, RECITATION_GENERATION_CACHE_TTL):
+        return True
+    return cache.get(key) == generation
 
 
 def invalidate_recitation_tracks_cache(asset_id: int) -> None:
