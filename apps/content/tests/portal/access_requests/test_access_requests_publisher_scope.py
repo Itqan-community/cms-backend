@@ -306,6 +306,46 @@ class AccessRequestsPublisherScopeTests(BaseTestCase):
         self.weak_request.refresh_from_db()
         self.assertEqual(AssetAccessRequest.StatusChoice.PENDING, self.weak_request.status)
 
+    def test_set_access_requests_settings_where_staff_holds_the_permission_at_the_selected_publisher_should_save(self):
+        # Arrange: staff whose only role is at their own publisher, which they select (X-Tenant), as for accept.
+        staff = baker.make(User, is_staff=True)
+        PublisherMember.objects.create(
+            user=staff,
+            publisher=self.reviewing,
+            group=publisher_role(self.reviewing, "Staff reviewer", P.PORTAL_MANAGE_ACCESS_REQUESTS_SETTINGS),
+            status=PublisherMember.StatusChoice.ACTIVE,
+        )
+        self.authenticate_user(staff, HTTP_X_TENANT=str(self.reviewing.id))
+
+        # Act
+        resp = self.client.put(
+            f"/portal/publishers/{self.weak.id}/access-requests-settings/",
+            {"auto_accept_access_requests": True},
+            format="json",
+        )
+
+        # Assert
+        self.assertEqual(200, resp.status_code, resp.content)
+        self.weak.refresh_from_db()
+        self.assertTrue(self.weak.auto_accept_access_requests)
+
+    def test_set_access_requests_settings_where_staff_lacks_the_permission_should_return_403(self):
+        # Arrange: staff with no settings permission anywhere.
+        staff = baker.make(User, is_staff=True)
+        self.authenticate_user(staff, HTTP_X_TENANT=str(self.reviewing.id))
+
+        # Act
+        resp = self.client.put(
+            f"/portal/publishers/{self.weak.id}/access-requests-settings/",
+            {"auto_accept_access_requests": True},
+            format="json",
+        )
+
+        # Assert
+        self.assertEqual(403, resp.status_code, resp.content)
+        self.weak.refresh_from_db()
+        self.assertFalse(self.weak.auto_accept_access_requests)
+
     def test_set_access_requests_settings_where_staff_holds_the_permission_should_save_any_publisher(self):
         # Arrange
         staff = baker.make(User, is_staff=True)
