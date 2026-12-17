@@ -19,6 +19,7 @@ from apps.core.ninja_utils.request import Request
 from apps.core.ninja_utils.router import ItqanRouter
 from apps.core.ninja_utils.tags import NinjaTag
 from apps.core.ninja_utils.types import AbsoluteUrl
+from apps.core.utils.consistent_reads import consistent_reads
 
 router = ItqanRouter(tags=[NinjaTag.ASSETS])
 
@@ -108,7 +109,10 @@ def asset_recitation_preview_timings(
 ):
     """One preview surah's ayah, word or sentence timings and its ayahs' text, to highlight
     what is being recited while the gallery plays it."""
-    return AssetPreviewService().recitation_timings(_gallery_asset(request, id), surah_number, level, track)
+    # One snapshot for the gallery check and the recording chosen, so a recording published
+    # after the asset left the gallery is never served as its preview.
+    with consistent_reads():
+        return AssetPreviewService().recitation_timings(_gallery_asset(request, id), surah_number, level, track)
 
 
 @router.get(
