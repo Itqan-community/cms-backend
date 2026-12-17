@@ -331,15 +331,18 @@ class AssetRecitationAudioTracksDirectUploadService:
                     upload_finished_at=timezone.now(),
                     generation_bitrates_kbps=generation_bitrates_kbps,
                 )
-        except IntegrityError as exc:
-            # Another upload for this surah won. Every upload has its own key, so this object
-            # is an orphan no row names: delete it.
+        except Exception as exc:
+            # No row names this object now (every upload has its own key, and the new row rolled back):
+            # delete it. Another upload for this surah winning is the usual cause; a replaced draft that
+            # was deleted meanwhile (track_not_found) is another.
             try:
                 s3.delete_object(Bucket=settings.CLOUDFLARE_R2_BUCKET, Key=r2_key)
             except Exception as e:
                 logger.warning(f"Failed to delete orphaned object in R2 {r2_key}: {e}")
 
-            raise _duplicate_track_error(surah_number, resolved_quality_id) from exc
+            if isinstance(exc, IntegrityError):
+                raise _duplicate_track_error(surah_number, resolved_quality_id) from exc
+            raise
 
         # robust: a worker-side failure (or, with eager Celery in development, a missing
         # ffmpeg) must never fail an upload that has already been stored.
