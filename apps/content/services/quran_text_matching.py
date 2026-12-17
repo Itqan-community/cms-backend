@@ -110,6 +110,12 @@ class TextMatcher:
             self.cursor = span[1] + 1
         return span
 
+    def accept(self, span: tuple[int, int]) -> None:
+        """Takes ``span`` as the next recited words though no text matched it (the file's own
+        word number), so the following text is looked for after it."""
+        self.cursor = span[1] + 1
+        self.split_word = None
+
     def _rest_of_word(self, keys: list[str], part: str, low: int, high: int) -> tuple[int, int] | None:
         """The word whose start was the last match, when ``part`` ends it: a reciter's pause
         inside one written word (e.g. لَّوۡمَا timed as "لو" + "ما")."""
@@ -144,6 +150,7 @@ def place_words(entries: list[dict], ayah_texts: dict[int, str]) -> None:
         known = entry.get("position")
         if span is None and matcher and known and 1 <= known <= len(matcher.words):
             span = (known - 1, known - 1)
+            matcher.accept(span)
         if span is None:
             entry.update(position=None, end_position=None, text="")
         else:
