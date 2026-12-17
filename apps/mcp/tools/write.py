@@ -19,7 +19,10 @@ from typing import Any, Literal
 from django.utils.translation import gettext_lazy as _
 from pydantic import Field, model_validator
 
+from apps.content.models import ContentIssueReport
 from apps.content.repositories.access_request import AssetAccessRequestRepository
+from apps.content.services.issue_report import may_handle_issue_reports
+from apps.core.permissions import PermissionChoice
 from apps.mcp.auth import McpContext
 from apps.mcp.constants import MCP_SCOPE_WRITE, MCP_TEXT_MAX_CHARS
 from apps.mcp.dispatch import call_portal
@@ -59,6 +62,12 @@ class UpdateIssueReportIn(ToolInput):
 
 def update_issue_report(ctx: McpContext, args: UpdateIssueReportIn) -> dict[str, Any]:
     path = f"/portal/issue-reports/{args.report_id}/"
+    if args.status is not None and args.reply is not None and not _may_reply(ctx, args.report_id):
+        # Refused before the status is saved: a status change left behind a refused reply is a half-done write.
+        raise ToolError(
+            str(_("Nothing was changed: you may not reply to this publisher's issue reports.")),
+            403,
+        )
     report = None
     if args.status is not None:
         report = _send(ctx, "PATCH", path, {"status": args.status})
@@ -87,6 +96,13 @@ def update_issue_report(ctx: McpContext, args: UpdateIssueReportIn) -> dict[str,
         "report": _report_row(report) if report is not None else None,
         "reply": _comment_row(reply) if reply is not None else None,
     }
+
+
+def _may_reply(ctx: McpContext, report_id: int) -> bool:
+    """The portal's rule for commenting: reply permission at the connection's publisher, or your own report."""
+    if may_handle_issue_reports(ctx.user, PermissionChoice.PORTAL_REPLY_ISSUE_REPORTS, ctx.connection.publisher):
+        return True
+    return ContentIssueReport.objects.filter(pk=report_id, reporter_id=ctx.user.pk).exists()
 
 
 # ---- access requests ---------------------------------------------------------------------------------------
