@@ -521,7 +521,7 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
             result = self._finish_replacing(asset, quality, key)
 
         # Assert
-        self.assertEqual([old.pk], result["replacedTrackIds"])
+        self.assertEqual(([old.pk], [quality.id]), (result["replacedTrackIds"], result["replacedQualityIds"]))
         self.assertFalse(RecitationSurahTrack.objects.filter(pk=old.pk).exists())
         self.assertFalse(RecitationAyahTiming.objects.filter(track_id=old.pk).exists())
         new = RecitationSurahTrack.objects.get(asset=asset, quality=quality, surah_number=1, is_published=False)
@@ -586,21 +586,19 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
                 **kwargs,
             )
 
-    def test_finish_upload_where_size_cannot_be_read_should_delete_the_object_and_save_nothing(self):
+    def test_finish_upload_where_size_cannot_be_read_should_keep_the_upload(self):
         # Arrange
         asset, quality = self._make_asset_with_default_quality()
         key = f"uploads/assets/{asset.id}/recitations/{quality.id}/001-cdcdcdcdcdcd.mp3"
         s3 = Mock()
         s3.head_object.side_effect = RuntimeError("R2 down")
 
-        # Act
-        with self.assertRaises(ItqanError) as ctx:
-            self._finish(asset, quality, key, s3)
+        # Act: a read failure is not worth losing a completed upload over.
+        result = self._finish(asset, quality, key, s3)
 
         # Assert
-        self.assertEqual(("upload_size_unknown", 503), (ctx.exception.error_name, ctx.exception.status_code))
-        self.assertFalse(RecitationSurahTrack.objects.filter(asset=asset).exists())
-        s3.delete_object.assert_called_once_with(Bucket=settings.CLOUDFLARE_R2_BUCKET, Key=f"media/{key}")
+        self.assertTrue(RecitationSurahTrack.objects.filter(pk=result["trackId"]).exists())
+        s3.delete_object.assert_not_called()
 
     def test_finish_upload_where_the_transaction_fails_after_the_row_is_saved_should_delete_the_object(self):
         # Arrange
