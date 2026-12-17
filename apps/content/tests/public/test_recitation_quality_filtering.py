@@ -293,8 +293,9 @@ class PublicRecitationQualityFilteringTest(ServeNewRecitationsMixin, BaseTestCas
         )
         self.assertNotEqual(default_key, echo_key)
 
-        cached_default = json.loads(django_cache.get(default_key))
-        cached_echo = json.loads(django_cache.get(echo_key))
+        # Each entry is `(generation, body)`
+        cached_default = json.loads(django_cache.get(default_key)[1])
+        cached_echo = json.loads(django_cache.get(echo_key)[1])
         self.assertEqual(2, cached_default["count"])
         self.assertEqual(1, cached_echo["count"])
 
