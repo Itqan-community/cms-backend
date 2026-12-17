@@ -159,15 +159,22 @@ class TextMatcher:
         return None
 
     def _starts_word(self, target: str, following: str | None, low: int, high: int) -> bool:
-        """Whether the word reached starts with ``target`` and ``following`` goes on with it."""
+        """Whether the word reached starts with ``target`` and ``following`` goes on with it
+        (``following`` may also carry the words after it)."""
         word = self.cursor
         rest = _letters(following or "")
         if not rest or not low <= word < high:
             return False
-        return any(
-            len(keys[word]) > len(part) and keys[word].startswith(part + more)
-            for keys, part, more in ((self.strict, target, rest), (self.loose, _loose(target), _loose(rest)))
-        )
+        for keys, part, more in ((self.strict, target, rest), (self.loose, _loose(target), _loose(rest))):
+            remainder = keys[word][len(part) :]
+            if (
+                remainder
+                and more
+                and keys[word].startswith(part)
+                and (more.startswith(remainder) or remainder.startswith(more))
+            ):
+                return True
+        return False
 
     def _start_of_word(self, keys: list[str], part: str, low: int, high: int) -> int | None:
         """The next word, when ``part`` is only its start."""

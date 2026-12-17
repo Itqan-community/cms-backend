@@ -121,6 +121,24 @@ class QuranTextMatchingTests(BaseTestCase):
         # Assert
         self.assertEqual([e["position"] for e in entries], [1, 2, 3, 4, 5, 5, 6])
 
+    def test_place_words_where_word_ends_in_a_segment_of_several_words_should_keep_its_start_on_it(self):
+        # Arrange: مَآ أَنفَقۡتُم (Al-Baqarah 215) timed as "م" + "ا أنفقتم"
+        texts = {215: "يَسۡـَٔلُونَكَ مَاذَا يُنفِقُونَۖ قُلۡ مَآ أَنفَقۡتُم"}
+        entries = _words(
+            ("2:215", "يَسْأَلُونَكَ"),
+            ("2:215", "مَاذَا"),
+            ("2:215", "يُنْفِقُونَ"),
+            ("2:215", "قُلْ"),
+            ("2:215", "مَ"),
+            ("2:215", "ا أَنْفَقْتُمْ"),
+        )
+
+        # Act
+        place_words(entries, texts)
+
+        # Assert
+        self.assertEqual([(e["position"], e["end_position"]) for e in entries][4:], [(5, 5), (5, 6)])
+
     def test_place_words_where_reciter_repeats_a_word_that_starts_the_next_should_place_the_repetition(self):
         # Arrange: بِسْمِ recited, then بِسْمِ again (not the start of a later word)
         entries = _words(("1:1", "بِسْمِ"), ("1:1", "ٱللَّهِ"), ("1:1", "ٱللَّهِ"), ("1:1", "ٱلرَّحْمَٰنِ"))
