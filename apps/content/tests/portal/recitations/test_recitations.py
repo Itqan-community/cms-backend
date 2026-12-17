@@ -274,6 +274,37 @@ class RecitationPortalTest(BaseTestCase):
         # Assert
         self.assertEqual(200, response.status_code, response.content)
 
+    def test_update_recitation_put_where_stored_pair_already_mismatched_and_is_resent_unchanged_should_return_200(self):
+        # Arrange: a full update resends the old pair; only a changed pair is checked.
+        self.authenticate_user(self.user)
+        self.give_permission(self.user, PermissionChoice.PORTAL_UPDATE_RECITATION)
+        other_riwayah = baker.make(Riwayah, name="Other Riwayah", qiraah=baker.make(Qiraah, name="Other Qiraah"))
+        asset = baker.make(
+            Asset,
+            category=CategoryChoice.RECITATION,
+            publisher=self.publisher,
+            reciter=self.reciter,
+            qiraah=self.qiraah,
+            riwayah=other_riwayah,
+            name="Old Name",
+        )
+        payload = {
+            "name_en": "Renamed",
+            "publisher_id": self.publisher.id,
+            "reciter_id": self.reciter.id,
+            "qiraah_id": self.qiraah.id,
+            "riwayah_id": other_riwayah.id,
+            "license": "CC-BY",
+        }
+
+        # Act
+        response = self.client.put(f"/portal/recitations/{asset.slug}/", data=payload, content_type="application/json")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        asset.refresh_from_db()
+        self.assertEqual("Renamed", asset.name_en)
+
     def test_create_recitation_defaults_visibility_flags_to_false_and_channels_to_true(self):
         # Arrange
         self.authenticate_user(self.user)
