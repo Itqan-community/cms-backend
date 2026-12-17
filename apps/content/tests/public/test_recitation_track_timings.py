@@ -172,7 +172,7 @@ class PublicRecitationTrackTimingsTest(QuranDataMixin, RecitationVersionTestMixi
 
     def test_list_recitation_tracks_where_surah_invalid_should_return_validation_error(self):
         # Arrange
-        bad_values = ("0", "115", "abc", "1,x")
+        bad_values = ("0", "115", "abc", "1,x", "²", "٣", "1_0", "9" * 5000)
 
         for value in bad_values:
             # Act
