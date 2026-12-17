@@ -5,6 +5,8 @@ manage the settings; at ``weak`` it may only view. Selecting ``reviewing`` must 
 on ``weak``'s requests or settings.
 """
 
+from unittest.mock import patch
+
 from django.db import connection
 from django.db.models import Q
 from django.test.utils import CaptureQueriesContext
@@ -14,6 +16,7 @@ from rest_framework.exceptions import PermissionDenied
 from apps.content.models import Asset, AssetAccess, AssetAccessRequest, CategoryChoice, LicenseChoice, StatusChoice
 from apps.content.repositories.access_request import AssetAccessRequestRepository
 from apps.content.services.asset_access import AssetAccessRequestService
+from apps.core.ninja_utils.errors import ItqanError
 from apps.core.permissions import PermissionChoice
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher, PublisherMember
@@ -286,6 +289,22 @@ class AccessRequestsPublisherScopeTests(BaseTestCase):
         self.assertEqual(200, resp.status_code, resp.content)
         self.reviewing.refresh_from_db()
         self.assertTrue(self.reviewing.auto_accept_access_requests)
+
+    def test_accept_where_request_moved_to_another_asset_after_the_asset_lock_should_not_decide(self):
+        # Arrange: the asset lock found the request on ``reviewing``'s asset, then an admin edit moved the request
+        # to ``weak``'s asset before the request row was locked. The check must not run at the stale publisher.
+        service = AssetAccessRequestService(AssetAccessRequestRepository())
+        stale_asset = self.own_request.asset
+
+        # Act
+        with patch.object(AssetAccessRequestRepository, "get_request_asset_for_update", return_value=stale_asset):
+            with self.assertRaises(ItqanError) as ctx:
+                service.accept(self.reviewer, self.weak_request.id)
+
+        # Assert
+        self.assertEqual(404, ctx.exception.status_code)
+        self.weak_request.refresh_from_db()
+        self.assertEqual(AssetAccessRequest.StatusChoice.PENDING, self.weak_request.status)
 
     def test_set_access_requests_settings_where_staff_holds_the_permission_should_save_any_publisher(self):
         # Arrange
