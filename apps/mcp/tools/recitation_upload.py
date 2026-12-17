@@ -88,8 +88,8 @@ class StartTrackUploadIn(ToolInput):
     quality_id: int | None = Field(None, ge=1, description="Default quality when omitted.")
     replace: bool = Field(
         False,
-        description="Replace the surah's draft track: it and its timings stay until finishing this upload saves "
-        "the new one. Confirm with the user first.",
+        description="Replace the surah's draft track: it, its timings and its generated lower-bitrate copies stay "
+        "until finishing this upload saves the new one. Confirm with the user first.",
     )
 
 
@@ -313,8 +313,9 @@ UPLOAD_TOOLS: tuple[Tool, ...] = (
         "start_recitation_track_upload",
         "Start uploading one surah's MP3 to a recitation. Returns a signed PUT URL per part of the file; upload the "
         "parts, then call finish_recitation_track_upload. replace=true starts a replacement of the surah's draft "
-        "track (replaces_track_id): finishing this upload deletes that track and its timings as the new track is "
-        "saved, and an abandoned upload deletes nothing. Confirm with the user before replacing." + _DRAFT,
+        "track (replaces_track_id): finishing this upload deletes that track, its timings and its generated "
+        "lower-bitrate copies as the new track is saved, and an abandoned upload deletes nothing. The new track gets "
+        "new copies only if lower-quality generation is on for it. Confirm with the user before replacing." + _DRAFT,
         StartTrackUploadIn,
         start_recitation_track_upload,
         idempotent=False,
@@ -323,12 +324,12 @@ UPLOAD_TOOLS: tuple[Tool, ...] = (
     write_tool(
         "finish_recitation_track_upload",
         "Finish an upload from start_recitation_track_upload with each part's ETag; creates the surah's track. "
-        "An upload started with replace=true deletes the track start named (replaces_track_id) in the same step, "
-        "if it is still the surah's draft." + _DRAFT,
+        "An upload started with replace=true deletes the track start named (replaces_track_id), with its timings "
+        "and generated lower-bitrate copies, in the same step, if it is still the surah's draft." + _DRAFT,
         FinishTrackUploadIn,
         finish_recitation_track_upload,
         idempotent=False,
-        destructive=False,
+        destructive=True,
     ),
     write_tool(
         "abort_recitation_track_upload",
