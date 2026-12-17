@@ -309,7 +309,12 @@ async function playWithWords(recitationId, surahNumber, ayahTexts, container) {
 
   // Render the ayahs from the text, in written order, keyed by ayah + position. The timings
   // only highlight and seek, so a word without one still shows.
-  for (const [ayahKey, text] of Object.entries(ayahTexts)) {
+  const order = key => key.split(":").map(Number);
+  const ayahs = Object.entries(ayahTexts).sort(([a], [b]) => {
+    const [sa, aa] = order(a), [sb, ab] = order(b);
+    return sa - sb || aa - ab;
+  });
+  for (const [ayahKey, text] of ayahs) {
     let position = 0;
     for (const token of text.split(/\s+/)) {
       const span = document.createElement("span");
