@@ -2,9 +2,11 @@ from pathlib import Path
 import sys
 from typing import Any
 
-from decouple import config
+from decouple import Csv, config
 
 from apps.core.permissions import PermissionChoice
+from apps.mcp.constants import MCP_SCOPE_READ, MCP_SCOPE_WRITE
+from apps.mcp.oauth import oauth_issuer_settings, token_expires_in
 from config.helpers.env import renamed_bool
 from config.helpers.sentry import enable_sentry
 
@@ -72,6 +74,7 @@ LOCAL_APPS = [
     "apps.quran",
     "apps.package_manager",
     "apps.dependabot",
+    "apps.mcp",
 ]
 
 
@@ -337,7 +340,7 @@ AUTH_USER_MODEL = "users.User"
 AUTHENTICATION_BACKENDS = [
     "allauth.account.auth_backends.AuthenticationBackend",
     "django.contrib.auth.backends.ModelBackend",
-    "oauth2_provider.backends.OAuth2Backend",
+    "apps.core.auth_backends.FanarOAuth2Backend",
 ]
 
 
@@ -457,10 +460,84 @@ SOCIALACCOUNT_PROVIDERS = {
     },
 }
 
+# ========================
+# Fanar admin MCP server (C8)
+# ========================
+MCP_ENABLED = config("MCP_ENABLED", cast=bool, default=False)
+# RFC 8707 resource identifier of the MCP endpoint, exactly as clients send it (no trailing slash).
+# When set it also pins the OAuth issuer (see oauth_issuer_settings); it is required while MCP_ENABLED is on
+# (system check mcp.E001). Unset, the localhost default only serves local MCP development.
+_MCP_RESOURCE_URI_ENV = config("MCP_RESOURCE_URI", default=None)
+MCP_RESOURCE_URI_CONFIGURED = bool(_MCP_RESOURCE_URI_ENV)
+MCP_RESOURCE_URI = _MCP_RESOURCE_URI_ENV or "http://localhost:8000/mcp"
+# Browser origins allowed to call /mcp/. Claude's servers send no Origin header, so empty is the default.
+MCP_ALLOWED_ORIGINS = config("MCP_ALLOWED_ORIGINS", cast=Csv(), default="")
+MCP_CONSENT_URL = config("MCP_CONSENT_URL", default=f"{FRONTEND_BASE_URL}/oauth/authorize")
+# Hosts whose Client ID Metadata Document URLs may register as OAuth clients (ALLOWED_HOSTS syntax).
+# claude.ai serves the documents for both claude.ai and Claude Code.
+CIMD_ALLOWED_HOSTS = config("CIMD_ALLOWED_HOSTS", cast=Csv(), default="claude.ai")
+# The exact Client ID Metadata Document URLs that may register (comma-separated); checked as well as the host.
+# claude.ai's covers claude.ai, Claude Desktop and mobile; Claude Code has its own.
+CIMD_ALLOWED_CLIENT_IDS = config(
+    "CIMD_ALLOWED_CLIENT_IDS",
+    cast=Csv(),
+    default="https://claude.ai/oauth/mcp-oauth-client-metadata,https://claude.ai/oauth/claude-code-client-metadata",
+)
+
 # Django Oauth2 Toolkit: OAuth2 Provider Configuration
+# Swappable model names (DOT's defaults); migrations name them when they write FKs to these models.
+OAUTH2_PROVIDER_APPLICATION_MODEL = "oauth2_provider.Application"
+OAUTH2_PROVIDER_ACCESS_TOKEN_MODEL = "oauth2_provider.AccessToken"
+OAUTH2_PROVIDER_GRANT_MODEL = "oauth2_provider.Grant"
 OAUTH2_PROVIDER: dict[str, Any] = {
-    "ACCESS_TOKEN_EXPIRE_SECONDS": 86400,  # 24 hours
+    # oauthlib calls this per token: 1 h for MCP tokens (resource = MCP_RESOURCE_URI), 24 h otherwise.
+    "ACCESS_TOKEN_EXPIRE_SECONDS": token_expires_in,
+    # DOT's validator, plus binding consent's code and each MCP token to their McpConnection.
+    "OAUTH2_VALIDATOR_CLASS": "apps.mcp.oauth_validator.McpOAuth2Validator",
     "OIDC_ENABLED": True,
+    "SCOPES": {
+        "read": "Reading scope",
+        "write": "Writing scope",
+        MCP_SCOPE_READ: "Read your publisher's content through Claude (Fanar MCP)",
+        MCP_SCOPE_WRITE: "Change your publisher's content through Claude (Fanar MCP)",
+    },
+    # Tokens requested without a scope get "read" only, never the MCP scopes.
+    "DEFAULT_SCOPES": ["read"],
+    # RFC 9700: PKCE with S256 only, and `iss` in the authorization response (RFC 9207).
+    "PKCE_REQUIRED": True,
+    "COMPLIANT_BCP_RFC9700_PKCE_METHOD": True,
+    "COMPLIANT_BCP_RFC9700_AUTHZ_RESPONSE_ISS": True,
+    # RFC 9700: no implicit grant and no password grant, even for an application registered for them.
+    "COMPLIANT_BCP_RFC9700_IMPLICIT_GRANT": True,
+    "COMPLIANT_BCP_RFC9700_PASSWORD_GRANT": True,
+    # Claude Code registers http://localhost/callback and calls back on a random port. RFC 8252 lets
+    # loopback redirects use any port; DOT applies that to "localhost" only with this switch.
+    "ALLOW_LOCALHOST_LOOPBACK": True,
+    # Refresh tokens rotate; replaying a used one revokes its whole family.
+    "ROTATE_REFRESH_TOKEN": True,
+    "REFRESH_TOKEN_REUSE_PROTECTION": True,
+    # No open client registration. Claude clients register through their Client ID Metadata
+    # Document, from allowlisted hosts and client_id URLs only; other clients are created by staff.
+    "DCR_ENABLED": False,
+    "CIMD_ENABLED": True,
+    "CIMD_REGISTRATION_PERMISSION_CLASSES": (
+        "oauth2_provider.cimd.HostAllowlistCIMDPermission",
+        "apps.mcp.cimd.ClientIdAllowlistCIMDPermission",
+    ),
+    "CIMD_ALLOWED_HOSTS": CIMD_ALLOWED_HOSTS,
+    "CIMD_METADATA_FETCHER": "apps.mcp.cimd.IssuedGrantsMetadataFetcher",
+    # CIMD clients are public: no secret at the token endpoint. Without "none" in the metadata,
+    # claude.ai assumes it cannot use CIMD and falls back to dynamic registration, which is off.
+    # (Fanar's metadata view leaves "none" out for introspection, which always needs client credentials.)
+    "OAUTH2_TOKEN_ENDPOINT_AUTH_METHODS_SUPPORTED": ["client_secret_post", "client_secret_basic", "none"],
+    # The same for the OIDC discovery document (/o/.well-known/openid-configuration).
+    "OIDC_TOKEN_ENDPOINT_AUTH_METHODS_SUPPORTED": ["client_secret_post", "client_secret_basic", "none"],
+    # RFC 9728 protected-resource metadata for /mcp.
+    "OAUTH2_PROTECTED_RESOURCE_IDENTIFIER": MCP_RESOURCE_URI,
+    "OAUTH2_PROTECTED_RESOURCE_NAME": "Fanar",
+    # OIDC_ISS_ENDPOINT and the protected resource's authorization_servers: pinned to MCP_RESOURCE_URI's API
+    # host when it is set, else derived from the request host as before.
+    **oauth_issuer_settings(_MCP_RESOURCE_URI_ENV),
 }
 OAUTH2_PROVIDER["OIDC_RSA_PRIVATE_KEY"] = HEADLESS_JWT_PRIVATE_KEY
 

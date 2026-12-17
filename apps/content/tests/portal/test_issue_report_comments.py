@@ -1,6 +1,6 @@
 from unittest.mock import patch
 
-from django.contrib.auth.models import Group
+from django.contrib.auth.models import Group, Permission
 from django.core import mail
 from django.db import connection
 from django.test import override_settings
@@ -17,10 +17,22 @@ from apps.content.models import (
 )
 from apps.content.services.issue_report_notifications import IssueReportNotificationService
 from apps.content.tasks import send_issue_comment_email
+from apps.core.permissions import PermissionChoice
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher, PublisherMember
 from apps.usage_tracking.models import UsageApp
 from apps.users.models import User
+
+
+def _issue_reader_role(name: str) -> Group:
+    """A role that may read and answer the publisher's issue reports."""
+    group = Group.objects.create(name=name)
+    group.permissions.set(
+        Permission.objects.filter(
+            codename__in=[PermissionChoice.PORTAL_VIEW_ISSUE_REPORTS, PermissionChoice.PORTAL_REPLY_ISSUE_REPORTS]
+        )
+    )
+    return group
 
 
 class IssueReportCommentPortalApiTests(BaseTestCase):
@@ -32,7 +44,7 @@ class IssueReportCommentPortalApiTests(BaseTestCase):
         PublisherMember.objects.create(
             user=self.member,
             publisher=self.publisher,
-            group=Group.objects.create(name="Own Publisher role"),
+            group=_issue_reader_role("Own Publisher role"),
             status=PublisherMember.StatusChoice.ACTIVE,
         )
         self.reporter = User.objects.create_user(email="reporter@example.com", password="password123", name="Reporter")

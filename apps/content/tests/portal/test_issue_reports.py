@@ -1,16 +1,28 @@
 from unittest.mock import patch
 
-from django.contrib.auth.models import Group
+from django.contrib.auth.models import Group, Permission
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from apps.content.models import Asset, CategoryChoice, ContentIssueReport, Qiraah, Reciter, StatusChoice
+from apps.core.permissions import PermissionChoice
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher, PublisherMember
 from apps.usage_tracking.models import UsageApp
 from apps.users.models import User
 
 _NOTIFY = "apps.content.services.issue_report_notifications.IssueReportNotificationService.notify_status_changed"
+
+
+def _issue_reader_role(name: str) -> Group:
+    """A role that may read and answer the publisher's issue reports."""
+    group = Group.objects.create(name=name)
+    group.permissions.set(
+        Permission.objects.filter(
+            codename__in=[PermissionChoice.PORTAL_VIEW_ISSUE_REPORTS, PermissionChoice.PORTAL_REPLY_ISSUE_REPORTS]
+        )
+    )
+    return group
 
 
 class IssueReportPortalApiTests(BaseTestCase):
@@ -503,7 +515,7 @@ class IssueReportPortalAppSourceTests(BaseTestCase):
         PublisherMember.objects.create(
             user=self.member,
             publisher=self.publisher,
-            group=Group.objects.create(name="Own Publisher role"),
+            group=_issue_reader_role("Own Publisher role"),
             status=PublisherMember.StatusChoice.ACTIVE,
         )
         self.staff_user = User.objects.create_user(email="staff@example.com", password="password123", is_staff=True)

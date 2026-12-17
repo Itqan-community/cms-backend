@@ -15,6 +15,8 @@ from apps.content.tests.quran_data import QuranDataMixin
 from apps.content.unit_keys import encode_group_key
 from apps.core.permissions import PermissionChoice
 from apps.core.tests.base import BaseTestCase
+from apps.publishers.models import PublisherMember
+from apps.publishers.tests.group_helpers import publisher_role
 from apps.quran.models import Word
 from apps.users.models import User
 
@@ -103,6 +105,51 @@ class EntriesWithOpenIssuesTests(QuranDataMixin, BaseTestCase):
         # Assert
         self.assertEqual(200, response.status_code, response.content)
         self.assertEqual({"results": [], "count": 0}, response.json())
+
+    def _member(self, asset: Asset, *permissions: PermissionChoice) -> User:
+        member = User.objects.create_user(email=f"filter-member-{len(permissions)}@example.com", name="Member")
+        group = publisher_role(
+            asset.publisher,
+            member.email,
+            PermissionChoice.PORTAL_ACCESS,
+            PermissionChoice.PORTAL_READ_TEXT_ASSET,
+            PermissionChoice.PORTAL_ACCESS_ALL_LANGUAGES,
+            *permissions,
+        )
+        PublisherMember.objects.create(
+            user=member, publisher=asset.publisher, group=group, status=PublisherMember.StatusChoice.ACTIVE
+        )
+        return member
+
+    def test_list_entries_where_with_open_issues_and_member_lacks_view_issue_reports_should_return_no_rows(self):
+        # Arrange
+        asset = self._asset(AssetTemplateChoice.AYAH)
+        self._report(asset, {"surah": 1, "ayah": 2})
+        version_id = self._draft(asset)
+        self.authenticate_user(self._member(asset), HTTP_X_TENANT=str(asset.publisher_id))
+
+        # Act
+        response = self._entries(asset, version_id)
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual({"results": [], "count": 0}, response.json())
+
+    def test_list_entries_where_with_open_issues_and_member_can_view_issue_reports_should_keep_reported_rows(self):
+        # Arrange
+        asset = self._asset(AssetTemplateChoice.AYAH)
+        self._report(asset, {"surah": 1, "ayah": 2})
+        version_id = self._draft(asset)
+        member = self._member(asset, PermissionChoice.PORTAL_VIEW_ISSUE_REPORTS)
+        self.authenticate_user(member, HTTP_X_TENANT=str(asset.publisher_id))
+
+        # Act
+        response = self._entries(asset, version_id)
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        body = response.json()
+        self.assertEqual((1, [self.ayah2.id]), (body["count"], [row["unit_id"] for row in body["results"]]))
 
     def test_list_entries_where_with_open_issues_on_word_asset_ayah_report_should_keep_every_word_of_it(self):
         # Arrange: a report naming only the ayah lands on all of its words, and on no other ayah's

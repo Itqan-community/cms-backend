@@ -26,18 +26,33 @@ class AssetAccessRequestRepository:
             qs = qs.filter(q_filter)
         return qs
 
-    def get_by_id(self, request_id: int, *, for_update: bool = False) -> AssetAccessRequest | None:
-        qs = self.list_qs()
+    def get_by_id(
+        self, request_id: int, *, q_filter: Q | None = None, for_update: bool = False
+    ) -> AssetAccessRequest | None:
+        qs = self.list_qs(q_filter=q_filter)
         if for_update:
             # Nullable reviewer joins cannot be locked by PostgreSQL.
             qs = qs.select_for_update(of=("self",))
         return qs.filter(id=request_id).first()
+
+    def belongs_to_publisher(self, request_id: int, publisher_id: int) -> bool:
+        """Whether the request exists and is for an asset of ``publisher_id`` (one indexed lookup)."""
+        return AssetAccessRequest.objects.filter(id=request_id, asset__publisher_id=publisher_id).exists()
 
     def get_asset_for_update(self, asset_id: int) -> Asset:
         # A stable parent row serializes submissions even before a request exists.
         # NO KEY UPDATE permits FK inserts by a reviewer holding a request lock,
         # avoiding an asset/request lock inversion during concurrent approval.
         return Asset.objects.select_related("publisher").select_for_update(of=("self",), no_key=True).get(pk=asset_id)
+
+    def get_request_asset_for_update(self, request_id: int) -> Asset | None:
+        """Lock the asset an access request is for (same lock as ``get_asset_for_update``); None if no such request."""
+        return (
+            Asset.objects.select_related("publisher")
+            .select_for_update(of=("self",), no_key=True)
+            .filter(access_requests__id=request_id)
+            .first()
+        )
 
     def list_pending_for_publisher_notification(self) -> QuerySet[AssetAccessRequest]:
         return (

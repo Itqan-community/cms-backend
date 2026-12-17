@@ -84,6 +84,10 @@ class PermissionChoice(TextChoices):
         _("Portal - Manage Access Requests Settings"),
     )
 
+    # Issue reports. A reporter always reads and answers their own report; these cover everyone else's.
+    PORTAL_VIEW_ISSUE_REPORTS = "portal_view_issue_reports", _("Portal - View Issue Reports")
+    PORTAL_REPLY_ISSUE_REPORTS = "portal_reply_issue_reports", _("Portal - Reply to Issue Reports")
+
     # Usage statistics
     PORTAL_READ_USAGE = "portal_read_usage", _("Portal - View Usage Statistics")
 
@@ -256,6 +260,8 @@ PERMISSION_IMPLICATIONS: dict[PermissionChoice, frozenset[PermissionChoice]] = {
     # Access Requests
     PermissionChoice.PORTAL_ACCEPT_OR_REJECT_ACCESS_REQUESTS: frozenset({PermissionChoice.PORTAL_VIEW_ACCESS_REQUESTS}),
     PermissionChoice.PORTAL_MANAGE_ACCESS_REQUESTS_SETTINGS: frozenset({PermissionChoice.PORTAL_VIEW_ACCESS_REQUESTS}),
+    # Issue reports
+    PermissionChoice.PORTAL_REPLY_ISSUE_REPORTS: frozenset({PermissionChoice.PORTAL_VIEW_ISSUE_REPORTS}),
 }
 
 
@@ -339,6 +345,7 @@ PERMISSION_GROUPS: list[tuple[str, str, list[PermissionChoice]]] = [
             P.PORTAL_MANAGE_ACCESS_REQUESTS_SETTINGS,
         ],
     ),
+    ("issue_reports", _("Issue reports"), [P.PORTAL_VIEW_ISSUE_REPORTS, P.PORTAL_REPLY_ISSUE_REPORTS]),
     ("usage", _("Usage statistics"), [P.PORTAL_READ_USAGE]),
     ("packages", _("Packages"), [P.PORTAL_REMOVE_PACKAGE_VERSION, P.PORTAL_MANAGE_SHELVES]),
 ]

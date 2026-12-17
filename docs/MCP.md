@@ -1,0 +1,118 @@
+# Connecting Claude to Fanar (MCP)
+
+Fanar has an MCP server. MCP is the way Claude talks to other apps. Once connected, Claude can read your publisher's content in Fanar, and with your permission make a few changes. It acts as you, on one publisher, and can do only what you can do in the Fanar portal.
+
+This page is for publishers who want to connect Claude, and for the people who run Fanar. The technical details of the sign-in (OAuth) are in [AUTHENTICATION.md](AUTHENTICATION.md#oauth-for-mcp-clients).
+
+## Server URL
+
+| Environment | URL |
+|---|---|
+| Production | `https://api.cms.itqan.dev/mcp` |
+| Staging | `https://staging.api.cms.itqan.dev/mcp` |
+
+## Connecting
+
+When you connect, Claude opens a Fanar page. Sign in if you are not signed in yet. The page shows the app asking for access (for example `claude.ai`). Pick the publisher Claude may work on. Choose read only, or read and write. Then allow.
+
+### claude.ai
+
+1. Open **Settings → Connectors**.
+2. Choose **Add custom connector**.
+3. Paste the server URL and add it.
+4. Choose **Connect** and finish the Fanar page.
+
+### Claude Desktop and mobile
+
+These apps use the connectors of your Claude account. Add Fanar once on claude.ai (or in Claude Desktop under **Settings → Connectors**) and it is there too.
+
+### Claude Code
+
+Run:
+
+```bash
+claude mcp add --transport http fanar https://api.cms.itqan.dev/mcp
+```
+
+Then run `/mcp` in Claude Code, pick `fanar` and finish the Fanar page in your browser.
+
+## Tools
+
+Read tools need `mcp:read`:
+
+- `get_publisher_overview`: the publisher and how many assets it has of each type.
+- `list_text_assets`: the publisher's text assets (tafsir, translation and so on).
+- `get_text_asset`: one text asset, with its descriptions and published versions.
+- `list_text_asset_versions`: a text asset's published versions, newest first.
+- `list_recitations`: the publisher's recitations.
+- `get_recitation`: one recitation, with its descriptions and audio qualities.
+- `list_issue_reports`: issue reports users filed on the publisher's assets. As in the portal, this needs the "View Issue Reports" permission; without it you see only reports you filed yourself.
+- `get_issue_report`: one issue report with its comments (same rule).
+- `list_access_requests`: developers' requests for access to restricted assets.
+- `get_usage_summary`: headline usage numbers for a date range.
+- `get_usage_timeseries`: one usage number over time.
+
+Write tools need `mcp:write`:
+
+- **Write:** `update_issue_report`: reply on an issue report, or change its status. As in the portal, Itqan staff and publisher members who may edit the report's asset can change the status; replying needs the "Reply to Issue Reports" permission, except on a report you filed yourself.
+- **Write:** `decide_access_request`: accept or reject a developer's access request. **The decision is final.** It cannot be undone in Fanar, and the developer gets an email. Claude is told to ask you first.
+
+There are no tools to delete, publish, upload or change many things at once.
+
+## Scopes
+
+- `mcp:read`: Claude can read. Every connection has it.
+- `mcp:write`: Claude can also use the two write tools. It is off unless you turn it on when you connect.
+
+## Connections
+
+- Every sign-in is its own connection, with its own publisher and scopes. claude.ai, Claude Desktop and mobile share one connection, because they use the connectors of your Claude account. Claude Code has its own, one per machine you sign in on.
+- You can have up to 10 active connections. To add another, revoke one first.
+- A connection that is not used for 90 days is revoked automatically. Connect again to use it.
+- To revoke a connection yourself, open your profile in Fanar. It stops working at once. Your other connections keep working.
+- To work on another publisher, connect again and pick that publisher.
+
+## Audit
+
+Fanar keeps a row for every tool call that reaches a tool, including an unknown tool or invalid arguments: which tool, who, which publisher, which app, when, and whether it worked. Calls refused before that are not recorded: a sign-in that fails, a rate-limited call, or a write tool called on a read-only connection (refused with 403). Recording is best effort: if the row cannot be written, the error is logged and the call still returns its result. Fanar does not keep what you asked or what the tool was given, only a fingerprint of it. These rows are kept forever. When the connection, the user, the publisher or the app is deleted, the row stays and only its link to that record is cleared; the app's `client_id` is kept as text.
+
+## For operators
+
+### Settings
+
+| Setting | What it does |
+|---|---|
+| `MCP_ENABLED` | Turns the server on. While it is off, `/mcp/`, the consent and connected-apps endpoints (`/portal/mcp/...`), MCP sign-ins at `/o/authorize/` and the MCP discovery documents answer 404, and the web app hides connected apps. |
+| `MCP_RESOURCE_URI` | The server URL above, with no trailing slash. It also fixes the OAuth issuer to that API host. |
+| `CIMD_ALLOWED_HOSTS` | Hosts whose apps may sign in on their own (Client ID Metadata Documents). The default `claude.ai` covers claude.ai, Claude Desktop, mobile and Claude Code. Other apps need a client that staff create: an OAuth application owned by an active staff account. Apps other users register are refused on the consent page. |
+| `CIMD_ALLOWED_CLIENT_IDS` | The exact Client ID Metadata Document URLs that may sign in on their own, comma-separated. Both this and `CIMD_ALLOWED_HOSTS` must allow an app. The default is claude.ai's (`https://claude.ai/oauth/mcp-oauth-client-metadata`, also used by Claude Desktop and mobile) and Claude Code's (`https://claude.ai/oauth/claude-code-client-metadata`). |
+| `MCP_ALLOWED_ORIGINS` | Browser origins allowed to call `/mcp/`. Claude sends no `Origin`, so leave it empty. |
+| `MCP_CONSENT_URL` | The Fanar page that asks for consent. It defaults to `FRONTEND_BASE_URL` + `/oauth/authorize`. |
+
+Set `MCP_RESOURCE_URI` before, or in, the deploy that turns `MCP_ENABLED` on. Its checks run in `migrate` and `manage.py check`, so a deploy with a bad value stops before it serves:
+
+- `mcp.E001`: `MCP_ENABLED` is on but `MCP_RESOURCE_URI` is not set.
+- `mcp.E002`: `MCP_RESOURCE_URI` is not an absolute `http` or `https` URL.
+- `mcp.E003`: `MCP_RESOURCE_URI` points at a loopback host (such as `localhost`) while `DEBUG` is off.
+
+A daily task at 04:20 (Riyadh time) revokes connections unused for 90 days.
+
+Tokens Claude holds stay MCP-only for their whole life: the rest of the API refuses any token with an `mcp:` scope, whatever `MCP_RESOURCE_URI` says now. Removing an app from `CIMD_ALLOWED_CLIENT_IDS` stops new connections at once; revoke its existing ones with the command below, filtered by `application__client_id`.
+
+Before you roll the backend back to a release without MCP, revoke every MCP connection first. Older code does not know MCP tokens and would accept them on the rest of the API until they expire:
+
+```bash
+python manage.py shell -c "from apps.mcp.models import McpConnection
+for c in McpConnection.objects.filter(revoked_at__isnull=True): c.revoke()"
+```
+
+### Cloudflare
+
+These paths on the API host must not be cached and must not be challenged (no bot check, no managed challenge):
+
+- `POST /mcp/` (and `/mcp`) and `/o/token/`: called by Claude's servers and by Claude Code, not by a browser, so they cannot pass a challenge. `/mcp/` answers with `Cache-Control: no-store`.
+- `/.well-known/oauth-protected-resource*` and `/.well-known/oauth-authorization-server/o`: claude.ai fetches these from its servers.
+- `/o/authorize/`: it redirects to the consent page with the client's query.
+- `/portal/mcp/*`: the consent page and connected apps call it.
+
+Check them on staging before announcing the server. The live test went through ngrok, never through Cloudflare.

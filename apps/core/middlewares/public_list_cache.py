@@ -17,6 +17,7 @@ import re
 from django.http import HttpRequest, HttpResponse
 from django.utils.cache import get_conditional_response, patch_vary_headers, set_response_etag
 
+from apps.mcp.constants import INPROCESS_USER_ENVIRON_KEY
 from apps.usage_tracking.middlewares.app_tagging import APP_HEADER, APP_HEADERS
 
 PUBLIC_LIST_MAX_AGE = 60
@@ -37,6 +38,9 @@ class PublicListCacheMiddleware:
         self.get_response = get_response
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
+        # The MCP dispatcher's in-process portal calls are not public traffic (apps.mcp.dispatch).
+        if INPROCESS_USER_ENVIRON_KEY in request.META:
+            return self.get_response(request)
         response = self.get_response(request)
         if (
             request.method not in ("GET", "HEAD")

@@ -4,10 +4,13 @@ from allauth.headless.contrib.ninja.security import XSessionTokenAuth
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
 from django.utils.translation import gettext_lazy as _
+from ninja.errors import AuthenticationError
 from ninja_keys.auth import ApiKeyAuth as BaseApiKeyAuth
 from oauth2_provider.contrib.rest_framework import OAuth2Authentication
 
 from apps.core.ninja_utils.errors import ItqanError
+from apps.mcp.constants import INPROCESS_USER_ENVIRON_KEY
+from apps.mcp.oauth import is_mcp_token
 from apps.users.models import User
 
 EXTERNAL_USER_ID_HEADER = "X-External-User-Id"
@@ -57,6 +60,9 @@ class OAuth2Auth(OAuth2Authentication):
         res = self.authenticate(request)
         if res is None:
             return None
+        # MCP-bound tokens are only valid at the MCP endpoint, which authenticates them itself.
+        if is_mcp_token(res[1]):
+            return None
         request.user = res[0]
         return res
 
@@ -70,7 +76,26 @@ class SessionToken(XSessionTokenAuth):
         return res
 
 
-internal_auth = [SessionToken()]
+class InProcessAuth:
+    """Authenticates the MCP dispatcher's in-process portal calls (``apps.mcp.dispatch``; spec S11).
+
+    The user travels only in the WSGI environ key ``INPROCESS_USER_ENVIRON_KEY``. HTTP headers reach environ only
+    as ``HTTP_*``, so no client can set it. Without the key this returns None and the next method runs. With it,
+    only an active ``User`` instance is accepted; anything else is a 401, never a fall back to other credentials.
+    Not part of the OpenAPI schema (no ``openapi_security_schema``): it is not a way in for clients.
+    """
+
+    def __call__(self, request):
+        if INPROCESS_USER_ENVIRON_KEY not in request.META:
+            return None
+        user = request.META[INPROCESS_USER_ENVIRON_KEY]
+        if not isinstance(user, User) or not user.is_active:
+            raise AuthenticationError()
+        request.user = user
+        return user
+
+
+internal_auth = [InProcessAuth(), SessionToken()]
 
 
 class ApiKeyAuth(BaseApiKeyAuth):

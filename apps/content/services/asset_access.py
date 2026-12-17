@@ -10,16 +10,20 @@ from django.conf import settings
 from django.db import transaction
 from django.db.models import Count, Q
 from django.utils.translation import gettext_lazy as _
+from rest_framework.exceptions import PermissionDenied
 
 from apps.content.models import ASSET_CHANNEL_FIELDS, Asset, AssetAccess, AssetAccessRequest
 from apps.content.repositories.access_request import AssetAccessRequestRepository
 from apps.core.ninja_utils.errors import ItqanError
+from apps.core.permission_utils import check_permission
+from apps.core.permissions import PermissionChoice
 from apps.publishers.repositories.publisher import PublisherRepository
 from apps.publishers.services.membership import get_user_member_publisher_ids
 
 if TYPE_CHECKING:
     from django.db.models import Count, QuerySet
 
+    from apps.publishers.models import Publisher
     from apps.users.models import User
 
 logger = logging.getLogger(__name__)
@@ -31,14 +35,50 @@ class AssetAccessRequestService:
         self.publisher_repo = publisher_repo or PublisherRepository()
 
     # --- scoping ---
-    def list_requests(self, user: User) -> QuerySet[AssetAccessRequest]:
-        q_filter = None if user.is_staff else Q(asset__publisher_id__in=get_user_member_publisher_ids(user))
-        return self.repo.list_qs(q_filter=q_filter)
+    @staticmethod
+    def _default_scope(user: User) -> Q | None:
+        """The user's own publishers (staff: every publisher), for callers without a selected one."""
+        return None if user.is_staff else Q(asset__publisher_id__in=get_user_member_publisher_ids(user))
 
-    def get_for_user(self, user: User, request_id: int, *, for_update: bool = False) -> AssetAccessRequest:
-        req = self.repo.get_by_id(request_id, for_update=for_update)
-        if req is None or (not user.is_staff and req.asset.publisher_id not in get_user_member_publisher_ids(user)):
+    def list_requests(self, user: User, publisher_q: Q | None = None) -> QuerySet[AssetAccessRequest]:
+        """Requests on assets matching ``publisher_q`` (the portal's selected publisher), else the user's own."""
+        return self.repo.list_qs(q_filter=publisher_q if publisher_q is not None else self._default_scope(user))
+
+    def _get_in_scope(
+        self, user: User, request_id: int, publisher_q: Q | None, *, for_update: bool = False
+    ) -> AssetAccessRequest:
+        q_filter = publisher_q if publisher_q is not None else self._default_scope(user)
+        req = self.repo.get_by_id(request_id, q_filter=q_filter, for_update=for_update)
+        if req is None:
             raise ItqanError("not_found", _("Not found."), status_code=404)
+        return req
+
+    @staticmethod
+    def _require_permission(user: User, permission: PermissionChoice, publisher_id: int) -> None:
+        """Staff, or a user holding ``permission`` at the asset's own publisher (not the selected one)."""
+        if user.is_staff or check_permission(user, permission, publisher=publisher_id):
+            return
+        raise PermissionDenied(_("You do not have permission to handle this publisher's access requests."))
+
+    def get_for_user(self, user: User, request_id: int, publisher_q: Q | None = None) -> AssetAccessRequest:
+        req = self._get_in_scope(user, request_id, publisher_q)
+        self._require_permission(user, PermissionChoice.PORTAL_VIEW_ACCESS_REQUESTS, req.asset.publisher_id)
+        return req
+
+    def _lock_for_decision(self, user: User, request_id: int, publisher_q: Q | None) -> AssetAccessRequest:
+        """Lock the request's asset, then the request, and check the reviewer's rights at the asset's publisher.
+
+        The asset row is locked first, as ``request_access`` does, so the two never deadlock. Holding it
+        also keeps the asset from moving to another publisher between the check and the decision.
+        """
+        asset = self.repo.get_request_asset_for_update(request_id)
+        if asset is None:
+            raise ItqanError("not_found", _("Not found."), status_code=404)
+        req = self._get_in_scope(user, request_id, publisher_q, for_update=True)
+        if req.asset_id != asset.pk:
+            # Moved to another asset (an admin edit) between the two locks: the asset lock no longer covers it.
+            raise ItqanError("not_found", _("Not found."), status_code=404)
+        self._require_permission(user, PermissionChoice.PORTAL_ACCEPT_OR_REJECT_ACCESS_REQUESTS, asset.publisher_id)
         return req
 
     @staticmethod
@@ -52,8 +92,8 @@ class AssetAccessRequestService:
 
     # --- publisher actions ---
     @transaction.atomic
-    def accept(self, user: User, request_id: int) -> AssetAccessRequest:
-        req = self.get_for_user(user, request_id, for_update=True)
+    def accept(self, user: User, request_id: int, publisher_q: Q | None = None) -> AssetAccessRequest:
+        req = self._lock_for_decision(user, request_id, publisher_q)
         self._guard_pending(req)
         self.repo.mark_approved(req, approved_by=user)
         self._enqueue_outcome_email(req.id)
@@ -61,10 +101,10 @@ class AssetAccessRequestService:
         return req
 
     @transaction.atomic
-    def reject(self, user: User, request_id: int, reason: str) -> AssetAccessRequest:
+    def reject(self, user: User, request_id: int, reason: str, publisher_q: Q | None = None) -> AssetAccessRequest:
         if not (reason or "").strip():
             raise ItqanError("validation_error", _("Rejection reason is required."), status_code=400)
-        req = self.get_for_user(user, request_id, for_update=True)
+        req = self._lock_for_decision(user, request_id, publisher_q)
         self._guard_pending(req)
         self.repo.mark_rejected(req, rejected_by=user, reason=reason.strip())
         self._enqueue_outcome_email(req.id)
@@ -118,7 +158,14 @@ class AssetAccessRequestService:
         return request, access
 
     # --- settings ---
-    def _resolve_publisher_for_user(self, user: User, publisher_id: int):
+    def _resolve_publisher_for_user(
+        self, user: User, publisher_id: int, permission: PermissionChoice, selected_publisher_id: int | None = None
+    ) -> Publisher:
+        """The path's publisher, if the user is its member and holds ``permission`` there (not at X-Tenant).
+
+        Staff follow the same rule as for accept and reject: holding ``permission`` at the selected publisher
+        (X-Tenant) is enough for any publisher. Staff without it anywhere are refused.
+        """
         from django.shortcuts import get_object_or_404
 
         from apps.publishers.models import Publisher
@@ -126,14 +173,23 @@ class AssetAccessRequestService:
 
         publisher = get_object_or_404(Publisher, id=publisher_id)
         enforce_publisher_membership(user, publisher_id)
+        staff_may = user.is_staff and check_permission(user, permission, publisher=selected_publisher_id)
+        if not staff_may and not check_permission(user, permission, publisher=publisher_id):
+            raise PermissionDenied(_("You do not have permission to handle this publisher's access requests."))
         return publisher
 
-    def get_settings(self, user: User, publisher_id: int) -> dict:
-        publisher = self._resolve_publisher_for_user(user, publisher_id)
+    def get_settings(self, user: User, publisher_id: int, selected_publisher_id: int | None = None) -> dict:
+        publisher = self._resolve_publisher_for_user(
+            user, publisher_id, PermissionChoice.PORTAL_VIEW_ACCESS_REQUESTS, selected_publisher_id
+        )
         return {"publisher_id": publisher.id, "auto_accept_access_requests": publisher.auto_accept_access_requests}
 
-    def set_auto_accept(self, user: User, publisher_id: int, value: bool) -> dict:
-        publisher = self._resolve_publisher_for_user(user, publisher_id)
+    def set_auto_accept(
+        self, user: User, publisher_id: int, value: bool, selected_publisher_id: int | None = None
+    ) -> dict:
+        publisher = self._resolve_publisher_for_user(
+            user, publisher_id, PermissionChoice.PORTAL_MANAGE_ACCESS_REQUESTS_SETTINGS, selected_publisher_id
+        )
         self.publisher_repo.set_auto_accept(publisher, value)
         return {"publisher_id": publisher.id, "auto_accept_access_requests": value}
 

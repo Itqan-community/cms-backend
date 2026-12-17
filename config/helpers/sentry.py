@@ -1,7 +1,10 @@
 import re
 from typing import Any
+from urllib.parse import urlsplit
 
 from decouple import config
+
+from apps.mcp.constants import MCP_ENDPOINT_PATH, MCP_SENTRY_TAG
 
 # Reciter endpoints are high-volume public reads that add nothing to performance
 # monitoring, so their transactions are dropped before they consume the tracing
@@ -43,12 +46,53 @@ def _is_tornado_client_error(exc: BaseException | None) -> bool:
     return cls.__module__ == "tornado.web" and cls.__name__ == "HTTPError" and getattr(exc, "status_code", 500) < 500
 
 
+def _is_mcp_event(event: dict[str, Any], request: dict[str, Any]) -> bool:
+    """From ``/mcp/`` itself, or tagged by it (its in-process portal calls carry the portal's URL)."""
+    if urlsplit(request.get("url") or "").path.rstrip("/") == MCP_ENDPOINT_PATH:
+        return True
+    tags = event.get("tags") or {}
+    pairs = tags.items() if isinstance(tags, dict) else tags
+    return any(pair[0] == MCP_SENTRY_TAG for pair in pairs if len(pair) == 2)
+
+
 def before_send(event: dict[str, Any], hint: dict[str, Any]) -> dict[str, Any] | None:
-    """Drop error events that are not ours to fix."""
+    """Drop error events that are not ours to fix, and the tool arguments MCP events carry."""
     exc_info = hint.get("exc_info")
     if exc_info and _is_tornado_client_error(exc_info[1]):
         return None
+    _drop_mcp_arguments(event)
     return event
+
+
+def before_send_transaction(event: dict[str, Any], hint: dict[str, Any]) -> dict[str, Any] | None:
+    """Drop MCP tool arguments from performance events too; ``before_send`` never sees these."""
+    _drop_mcp_arguments(event)
+    return event
+
+
+def _drop_mcp_arguments(event: dict[str, Any]) -> None:
+    """MCP tool arguments (replies, rejection reasons) never reach Sentry (spec S13): an MCP event loses its
+    request body and the local variables of every stack frame, which hold the raw and validated arguments."""
+    request = event.get("request")
+    if not isinstance(request, dict):
+        request = {}
+    if not _is_mcp_event(event, request):
+        return
+    request.pop("data", None)
+    for key in ("exception", "threads"):
+        for frame in _frames(event.get(key)):
+            frame.pop("vars", None)
+
+
+def _frames(interface: Any) -> list[dict[str, Any]]:
+    """The stack frames of an event's ``exception`` or ``threads`` interface."""
+    values = interface.get("values") if isinstance(interface, dict) else interface
+    frames: list[dict[str, Any]] = []
+    for value in values if isinstance(values, list) else []:
+        stacktrace = value.get("stacktrace") if isinstance(value, dict) else None
+        found = stacktrace.get("frames") if isinstance(stacktrace, dict) else None
+        frames.extend(frame for frame in found or [] if isinstance(frame, dict))
+    return frames
 
 
 def enable_sentry() -> None:
@@ -82,4 +126,5 @@ def enable_sentry() -> None:
         max_breadcrumbs=config("SENTRY_MAX_BREADCRUMBS", cast=int, default=50),
         attach_stacktrace=True,
         before_send=before_send,
+        before_send_transaction=before_send_transaction,
     )

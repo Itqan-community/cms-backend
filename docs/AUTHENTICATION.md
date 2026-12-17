@@ -177,7 +177,7 @@ sequenceDiagram
     alt Valid Credentials
         OAuth->>OAuth: Generate access_token
         OAuth->>API: Return access_token
-        API->>App: {<br/>  "access_token": "abc123...",<br/>  "token_type": "Bearer",<br/>  "expires_in": 3600<br/>}
+        API->>App: {<br/>  "access_token": "abc123...",<br/>  "token_type": "Bearer",<br/>  "expires_in": 86400<br/>}
     else Invalid Credentials
         OAuth->>API: Authentication failed
         API->>App: 401 Unauthorized
@@ -200,8 +200,8 @@ curl -X POST https://api.itqan.com/o/token/ \
 {
   "access_token": "AbCdEf123456...",
   "token_type": "Bearer",
-  "expires_in": 3600,
-  "scope": "read write"
+  "expires_in": 86400,
+  "scope": "read"
 }
 ```
 
@@ -351,9 +351,20 @@ We reserve the right to:
 
 ---
 
-## OAuth2 Scopes (Future)
+## OAuth2 Scopes
 
-Currently, all authenticated applications have full read/write access. Future versions will support granular scopes:
+| Scope | Description |
+|-------|-------------|
+| `read` | Default scope: a token requested without `scope` gets only this |
+| `write` | Writing scope |
+| `mcp:read` | Read a publisher's content through the Fanar MCP server (Claude) |
+| `mcp:write` | Change a publisher's content through the Fanar MCP server |
+
+The public API does not check `read`/`write` today, so every developer token has the same access. The MCP scopes are only granted through the MCP consent flow (see [OAuth for MCP clients](#oauth-for-mcp-clients)).
+
+### Granular scopes (future)
+
+Future versions will support granular scopes:
 
 | Scope | Description |
 |-------|-------------|
@@ -361,6 +372,102 @@ Currently, all authenticated applications have full read/write access. Future ve
 | `read:resources` | Read resource metadata |
 | `write:assets` | Upload and modify assets |
 | `admin` | Full administrative access |
+
+---
+
+## OAuth for MCP clients
+
+The admin MCP server (C8) lets Claude (claude.ai, Claude Desktop and mobile, Claude Code) act for a publisher admin. How publishers connect Claude, the tool list and the operator settings are in [MCP.md](MCP.md). These clients use the authorization-code flow on the same django-oauth-toolkit server at `/o/`. The settings below apply to every OAuth client, not only MCP ones:
+
+- **PKCE is required and must use `S256`.** A request without `code_challenge`, or with `code_challenge_method=plain`, is redirected back with `error=invalid_request`.
+- **`iss` in the authorization response** (RFC 9207): the redirect carries `iss=<api host>/o` next to `code` and `state`. When `MCP_RESOURCE_URI` is set, the issuer is pinned to its API host (`OIDC_ISS_ENDPOINT` = `<api host>/o`, which the protected-resource metadata also names), so it is the same whichever host a request arrives on; it then also sets the OIDC issuer and the endpoint URLs in the discovery documents. When it is not set, the issuer follows the request host, as before. `MCP_RESOURCE_URI` is required while `MCP_ENABLED` is on, and outside `DEBUG` it must not be a loopback host: the system checks `mcp.E001`–`mcp.E003` (run by `migrate` and `manage.py check`) fail otherwise.
+- **Loopback redirects on any port** (RFC 8252): a client registered with `http://127.0.0.1/…` or `http://localhost/…` may be called back on any port (Claude Code listens on a random one). Host, scheme and path must still match.
+- **Only the authorization-code (with PKCE), client-credentials and refresh-token grants work.** The implicit grant (`response_type=token`) and the password grant are refused (RFC 9700), even for an application registered for them: the authorize request is redirected back with `unauthorized_client`, and the token request gets `unauthorized_client`.
+- **Refresh tokens rotate**, and replaying a used one revokes the whole token family (`invalid_grant`).
+- **No open client registration.** Dynamic Client Registration is off. A client may instead use the URL of its Client ID Metadata Document (CIMD) as its `client_id`, but only from a host in `CIMD_ALLOWED_HOSTS` (default `claude.ai`, which serves the documents for both claude.ai and Claude Code) and only when the URL is one of `CIMD_ALLOWED_CLIENT_IDS` exactly (default `https://claude.ai/oauth/mcp-oauth-client-metadata` and `https://claude.ai/oauth/claude-code-client-metadata`), so no other document served on an allowed host can register. Django-oauth-toolkit fetches the document and stores it as a public `Application`. A `client_id` URL is always sent to the consent page (see below); any other one gets `invalid_client` there, and no `Application` is created. Fanar narrows a document's `grant_types` to `authorization_code` and `refresh_token`, because claude.ai's document also lists `jwt-bearer`, which Fanar never issues. Other MCP clients must be pre-registered: an `Application` owned by an active staff user (`is_staff`). Apps anyone can create (DOT's `/o/applications/`, the developer API) or that no active staff user owns get `invalid_client` on the consent page, whatever they are named.
+- **MCP tokens last 1 hour.** A token whose RFC 8707 `resource` is `MCP_RESOURCE_URI` (sent on the token request, or inherited from the authorization grant or the refresh token) expires after 3600 seconds. All other tokens keep 24 hours.
+
+### Consent for MCP clients
+
+DOT's own approval page never handles an MCP request. `/o/authorize/` treats a request as MCP when any requested scope starts with `mcp:`, its `resource` is accepted for `MCP_RESOURCE_URI`, or its `client_id` is an `https://` URL (a CIMD client, which is only for MCP: consent refuses its non-`mcp:` scopes), and redirects it (GET or POST, signed in or not) to `MCP_CONSENT_URL` with the query unchanged; while `MCP_ENABLED` is off it answers 404 instead. Every other request, including the developer flow above, runs through DOT as before.
+
+The web app's consent page calls the portal API with the session token. While `MCP_ENABLED` is off every endpoint below answers 404 `mcp_not_enabled`; the web app then hides connected apps and the consent page says connecting apps is not available.
+
+| Endpoint | What it does |
+|----------|--------------|
+| `GET /portal/mcp/authorize/?<authorize query>` | Validates the request through DOT (which fetches the CIMD document, bounded by its 5 s timeout) and returns `client_host` (the verified host of the CIMD `client_id` URL, e.g. `claude.ai`; `null` with `preregistered: true` for an app an active staff user owns), `client_name` (secondary), the requested `scopes`, the `publishers` the user may connect (active memberships; every publisher for staff) and `redirect_host`. |
+| `POST /portal/mcp/authorize/` | Body `{query, publisher_id, scopes, allow}`. Returns `{redirect_to}`: the client's callback with `code`, `state` and `iss`, or with `error=access_denied` when `allow` is false. On allow DOT mints a code bound to `MCP_RESOURCE_URI` with only the granted scopes, and a new `McpConnection` for the chosen publisher is bound to that code. Each approval is its own connection: earlier ones, to the same client or not, are kept (two devices on one client each have their own publisher, scopes and revocation). |
+| `GET /portal/mcp/connections/` | The user's active connections, one row per sign-in, newest first; an approval whose code expired before the app exchanged it is left out (`client_host`, `client_name`, `publisher_name`, `scopes`, `created_at`, `last_used_at`). |
+| `DELETE /portal/mcp/connections/{id}/` | Revokes one of the user's own connections: deletes its access tokens, revokes their refresh tokens and voids its code if it was not exchanged yet. Other connections keep working (204; `connection_not_found` for anyone else's or one already revoked). |
+
+Rules: only `mcp:` scopes (no `scope` means `mcp:read`, and `mcp:write` alone, a client's step-up after `insufficient_scope`, means `mcp:read mcp:write`; DOT's default `read` never reaches an MCP token), `resource` exactly `MCP_RESOURCE_URI`, `response_type=code`. The user grants a subset of the requested scopes that includes `mcp:read`, so `mcp:read` alone can be granted when `mcp:read mcp:write` was requested. Errors (400 unless noted):
+
+| `error_name` | When |
+|--------------|------|
+| `invalid_client` | Unknown or non-allowlisted client, a hand-registered app that no active staff user owns, CIMD document not fetched or invalid, or a redirect URI the client did not register. No `redirect_to`: the user is not sent anywhere. |
+| `invalid_request`, `invalid_scope`, `invalid_target`, `unauthorized_client`, `unsupported_response_type` | The OAuth error of that name (e.g. PKCE missing, a non-`mcp:` scope, a missing or other `resource`). `extra.redirect_to` returns the user to the client with the error and `iss`. |
+| `scope_not_requested` / `read_scope_required` | The decision grants a scope that was not requested, or leaves out `mcp:read`. |
+| `permission_denied` (403) / `publisher_not_found` (404) | The user may not connect that publisher / it does not exist (staff). |
+| `connection_limit_reached` (409) | The user already has 10 active connections (`MCP_MAX_ACTIVE_CONNECTIONS`); they revoke one in their profile first. A connection holds a slot once a token is linked to it, or while its code can still be exchanged (DOT's `AUTHORIZATION_CODE_EXPIRE_SECONDS`). An approval whose code expired unexchanged never gets a token: it does not count, and the next approval revokes it. |
+
+**Tokens and connections.** Every MCP access token is tied to the connection it was issued for (`McpTokenLink`), written by Fanar's OAuth validator (`apps.mcp.oauth_validator.McpOAuth2Validator`, set as DOT's `OAUTH2_VALIDATOR_CLASS`) in the same transaction as the token: on the code exchange from the connection consent bound to the code, and on each refresh from the refreshed token's connection. If that write fails, no token is issued and the code or refresh token can be used again. A refresh needs its connection to be active: the refresh locks the connection row in the token's transaction, so a refresh for a revoked connection (even one racing the revoke) gets `invalid_grant` and mints nothing. A daily task (`apps.mcp.tasks.revoke_idle_connections`, 04:20) revokes, the same way as `DELETE /portal/mcp/connections/{id}/`, every connection last used (or, never used, created) more than 90 days ago (`MCP_CONNECTION_IDLE_DAYS`). A token issued any other way (DOT's own authorize page, password or client-credentials grants) has no link and is refused at `/mcp/`. Developer tokens are not touched.
+
+### Discovery
+
+The protected-resource metadata (RFC 9728) is served at `/.well-known/oauth-protected-resource/mcp`, the URL the 401 challenge names. It names `MCP_RESOURCE_URI` as the resource, `<api host>/o` as its authorization server and only the `mcp:` scopes. There is none at the root `/.well-known/oauth-protected-resource` (a document there would have to describe the API host itself, RFC 9728 §3.3), and DOT's copies under `/o/.well-known/oauth-protected-resource` answer 404. The authorization-server metadata (RFC 8414) is served at `/.well-known/oauth-authorization-server/o` (the path-insertion form both Claude clients fetch) as well as DOT's `/o/.well-known/oauth-authorization-server`; its `issuer` is the same `<api host>/o`. Both, and the OIDC discovery document, list `none` among the token endpoint auth methods, because CIMD clients are public and send no secret (claude.ai falls back to dynamic registration without it); revocation lists it too. Introspection does not: it always needs client credentials or a token with the `introspection` scope. While `MCP_ENABLED` is off, the protected-resource document and `/.well-known/oauth-authorization-server/o` answer 404; DOT's own `/o/.well-known/...` documents stay, for the developer flow. Locally, CIMD fetches with the python.org Python on macOS fail with `CERTIFICATE_VERIFY_FAILED` unless `SSL_CERT_FILE=$(python -m certifi)` is set; never turn TLS verification off.
+
+### Calling `/mcp/`
+
+`POST /mcp/` (also `/mcp`) is a stateless, JSON-only MCP endpoint; it returns 404 while `MCP_ENABLED` is off. The global OAuth middleware skips it, and it checks the bearer token itself. A token is accepted only when it has not expired, its `resource` is `MCP_RESOURCE_URI` (an unrestricted token is refused), it carries `mcp:read`, it has a user (client-credentials tokens are refused), it is linked to an active `McpConnection` of that user and client (see "Tokens and connections" above), and the user is staff or still an active member of the connection's publisher (checked in the same query as the link, so a removed member gets 401, not an empty answer from an endpoint without a permission check). The scopes in effect are the token's scopes that the connection also granted. Responses:
+
+| Status | When |
+|---|---|
+| 401 + `WWW-Authenticate: Bearer [error="invalid_token", ]scope="mcp:read mcp:write", resource_metadata="<api host>/.well-known/oauth-protected-resource/mcp"` | No token, or any check above fails (expired, revoked connection, public-API token...). The client signs in again. |
+| 403 + `WWW-Authenticate: Bearer error="insufficient_scope", scope="mcp:read mcp:write", resource_metadata=...` | A write tool called on a read-only connection. The client can sign in again and ask for write; the challenge names read too, so the new connection keeps it. |
+| 403 | An `Origin` header that is not in `MCP_ALLOWED_ORIGINS` (a missing `Origin` is fine). |
+| 405 | Any method but `POST`. |
+| 413 (`-32600`) | A body over 1 MiB (`MCP_MAX_BODY_BYTES`), refused from `Content-Length` before it is read. |
+| 400 | Malformed JSON (`-32700`), a batch or non-object body (`-32600`), an unsupported `MCP-Protocol-Version` (`-32022`). |
+| 429 + `Retry-After` | Per connection and minute: over 120 tool calls (`tools/call`), over 20 write-tool calls (also counted as tool calls), or over 600 other requests (`initialize`, `ping`, `tools/list`, notifications...). |
+
+Every response carries `Cache-Control: no-store`. Methods: `initialize` (negotiates `2025-11-25` or `2025-06-18`; a request for `2026-07-28`, which has no handshake, or any other version gets `2025-11-25`), `ping`, `tools/list`, `tools/call`; notifications get 202. `server/discover` and any other method get `-32601`, which makes the Claude clients fall back to `initialize` at `2025-11-25`. A connection's `last_used_at` is updated at most once a minute.
+
+### How tools reach the portal
+
+Tools do not re-implement portal logic. Each one calls a `/portal/` endpoint in-process (`apps.mcp.dispatch.call_portal`), through Django's full middleware stack, as the connection's user on the connection's publisher. The portal's own permission checks, `PublisherMiddleware`, history attribution and error messages therefore apply unchanged, and removing a user from the publisher takes effect on their next call.
+
+- **Identity.** The user is passed in the WSGI environ key `fanar.mcp.user`. HTTP headers only reach environ as `HTTP_*`, so no client can set it. `InProcessAuth`, first in the portal's `internal_auth`, reads only that key and accepts only an active `User`; any other value is a 401, never a fall back to other credentials. It is not in the OpenAPI schema.
+- **Publisher.** `X-Tenant` is always the connection's publisher id. Tool arguments cannot choose it.
+- **Nothing is carried over** from the `/mcp/` request: no cookies, session, `Authorization` or other headers. The inner request has only `Host` (the API host of `MCP_RESOURCE_URI`), the proxy HTTPS header when that host is HTTPS, `X-Tenant`, `Accept-Language` (the active language) and, with a body, `Content-Type: application/json`.
+- **Paths.** Only paths under `/portal/` are allowed, checked after percent-decoding and dot-segment normalisation; encoded `?`, `#`, `%` and backslashes are refused.
+- **Usage.** `PublicListCacheMiddleware` and `AppTaggingMiddleware` skip in-process requests, so they never count as public traffic.
+
+### Tools
+
+`tools/list` shows the tools the connection's scopes allow (`apps/mcp/tools/`). The read tools (`mcp:read`, annotated `readOnlyHint: true`, `openWorldHint: false`) each wrap portal GET endpoints:
+
+| Tool | Portal endpoint |
+|---|---|
+| `get_publisher_overview` | `GET /portal/asset-counts/` |
+| `list_text_assets` / `get_text_asset` | `GET /portal/text-assets/`, `GET /portal/text-assets/{slug}/` |
+| `list_text_asset_versions` | `GET /portal/text-assets/{slug}/versions/` |
+| `list_recitations` / `get_recitation` | `GET /portal/recitations/`, `GET /portal/recitations/{slug}/` (its `qualities` list) |
+| `list_issue_reports` / `get_issue_report` | `GET /portal/issue-reports/`, `GET /portal/issue-reports/{id}/` + `.../comments/` (newest 50) |
+| `list_access_requests` | `GET /portal/access-requests/`, always filtered to the connection's publisher (that list ignores `X-Tenant`) |
+| `get_usage_summary` / `get_usage_timeseries` | `GET /portal/usage/summary/`, `GET /portal/usage/timeseries/` |
+
+The write tools (`mcp:write`, annotated `readOnlyHint: false`, `openWorldHint: false`) each change one object; a read-only connection calling one gets 403 `insufficient_scope`. There are no delete, publish, upload or bulk tools. The change is attributed to the connection's user: a report's status change and an access decision in the model's history (and the decision's `approved_by` / `rejected_by`), a reply as the comment's `author`. The result is the changed object, shaped like the read tools' output:
+
+| Tool | Portal endpoint |
+|---|---|
+| `update_issue_report` (`status`, `reply`; `destructiveHint: false`, `idempotentHint: false`) | `PATCH /portal/issue-reports/{id}/` for the status (the portal lets staff and members who may edit the report's asset change it, `can_change_report_status`; the tool reports an error when the portal keeps the old one), then `POST /portal/issue-reports/{id}/comments/` for the reply. Whoever may change the status can set it again; the portal cannot edit or delete a comment |
+| `decide_access_request` (`accept`, or `reject` with a reason; `destructiveHint: true`, `idempotentHint: true`) | `POST /portal/access-requests/{id}/accept/` or `.../reject/`. These ignore `X-Tenant`, so the tool first checks that the request is for an asset of the connection's publisher and otherwise answers as for an id that does not exist. The decision is final (it cannot be undone in Fanar, and the developer is emailed), so the description asks the client to confirm with the user first |
+
+- **Arguments** are the endpoint's own filters plus `page` / `page_size` (default 20; above 50 is capped at 50), never a publisher. Unknown arguments are refused. Slugs must be Django slugs, so a slug cannot route the call to another endpoint.
+- **Results** come as `structuredContent` and the same JSON in a text block. They keep ids, slugs, names, status, dates and counts; file and thumbnail URLs, e-mail addresses and the publisher block are dropped. Text written by others (report descriptions, locations and comments, reporter, developer and app names, access-request reasons, asset descriptions, version summaries) is wrapped as `{"untrusted_text": ..., "truncated": bool}` and cut at 2,000 characters.
+- **Errors** never become JSON-RPC errors: an unknown tool, invalid arguments (with each field's message), a portal answer outside 2xx (its own message, status and `error_name`, plus field errors for a validation error) or a crash come back as a result with `isError: true`.
+- **Audit.** Each tool call that reaches tool dispatch (an unknown tool and invalid arguments included) writes one `McpToolCall` row after it runs; calls refused before dispatch (authentication, 429 rate limit, a write tool on a read-only connection's 403 `insufficient_scope`) leave none: tool, `ok`, status (the portal's; 404 for an unknown tool, 422 for invalid arguments, 500 for a crash), duration and the SHA-256 of the validated arguments' canonical JSON, plus the connection, user, publisher and the client's `client_id`. Rows are kept forever: deleting the connection, user, publisher or client sets that reference to null and keeps the row (and the `client_id` text). The arguments themselves are never stored or logged. A failed audit write is logged and does not fail the call. In Sentry the `/mcp/` transaction is named `mcp:<method>`, or `mcp:tools/call:<tool>`. Its scope is tagged `fanar.mcp`, and `before_send` and `before_send_transaction` drop the request body and every stack frame's local variables (`vars`, in `exception` and `threads`) from events of `/mcp/` and of anything so tagged (the in-process portal calls), so tool arguments never reach Sentry.
+- **Cost.** A tool call runs its portal endpoint's queries plus 3: the token lookup, the link lookup (with connection and publisher) and the audit insert. `decide_access_request` adds one more for its publisher check.
 
 ---
 
@@ -457,7 +564,7 @@ acceptable specifically because the key does not grant privileged access.
 
 ### Access Token Expiration
 
-- **Lifetime**: 3600 seconds (1 hour)
+- **Lifetime**: 86400 seconds (24 hours). MCP tokens are the exception: 3600 seconds (see below).
 - **Refresh**: Request a new token when expired
 - **No Refresh Tokens**: Client credentials flow doesn't use refresh tokens
 

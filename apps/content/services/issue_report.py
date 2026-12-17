@@ -16,6 +16,7 @@ from apps.content.models import CategoryChoice, ContentIssueReport, ContentIssue
 from apps.content.repositories.issue_report import IssueReportRepository
 from apps.content.services.issue_context import validate_issue_context
 from apps.core.ninja_utils.errors import ItqanError
+from apps.core.permission_utils import check_permission
 from apps.core.permissions import PermissionChoice
 from apps.publishers.services.effective_permissions import effective_permissions
 
@@ -28,6 +29,7 @@ if TYPE_CHECKING:
     from django.db.models import QuerySet
 
     from apps.content.models import Asset
+    from apps.publishers.models import Publisher
     from apps.usage_tracking.models import UsageApp
     from apps.users.models import User
 
@@ -51,6 +53,22 @@ def can_change_report_status(user: User, report: ContentIssueReport) -> bool:
     asset = report.asset
     needed = TRIAGE_PERMISSIONS.get(asset.category) if asset is not None else None
     return bool(needed) and not needed.isdisjoint(effective_permissions(user, asset.publisher_id))
+
+
+def may_handle_issue_reports(user: User, permission: PermissionChoice, publisher: Publisher | None) -> bool:
+    """Staff, or a member holding ``permission`` at ``publisher``: the one picked with ``X-Tenant``.
+
+    Without a selected publisher no publisher role counts.
+    """
+    if user.is_staff:
+        return True
+    return publisher is not None and check_permission(user, permission, publisher=publisher)
+
+
+def can_view_issue_reports(user: User, publisher: Publisher | None) -> bool:
+    """Whether ``user`` may see the issue reports of ``publisher``'s assets: the issues page, and the
+    open issues the timing editor and the text grid show."""
+    return may_handle_issue_reports(user, PermissionChoice.PORTAL_VIEW_ISSUE_REPORTS, publisher)
 
 
 class IssueReportService:
@@ -164,7 +182,9 @@ class IssueReportService:
         self,
         publisher_q: Q | None = None,
         filters: Any = None,
+        reporter: User | None = None,
     ) -> QuerySet[ContentIssueReport]:
+        """Reports on assets in ``publisher_q``; only ``reporter``'s own when given (no right to see others')."""
         filters_dict = filters.model_dump(exclude_none=True) if filters and hasattr(filters, "model_dump") else {}
 
         if "status" in filters_dict:
@@ -173,10 +193,21 @@ class IssueReportService:
             # "app": sent by an app through the public API; "fanar": made on Fanar by a signed-in user.
             filters_dict["source_app__isnull"] = filters_dict.pop("source") != "app"
 
-        return self.repo.list_issue_reports_qs(filters=filters_dict, q_filter=self._asset_scope(publisher_q))
+        return self.repo.list_issue_reports_qs(filters=filters_dict, q_filter=self._scope(publisher_q, reporter))
 
-    def get_issue_report(self, report_id: int, publisher_q: Q | None = None) -> ContentIssueReport | None:
-        return self.repo.get_issue_report_by_id(report_id, q_filter=self._asset_scope(publisher_q))
+    def get_issue_report(
+        self, report_id: int, publisher_q: Q | None = None, reporter: User | None = None
+    ) -> ContentIssueReport | None:
+        return self.repo.get_issue_report_by_id(report_id, q_filter=self._scope(publisher_q, reporter))
+
+    @classmethod
+    def _scope(cls, publisher_q: Q | None, reporter: User | None) -> Q | None:
+        """``_asset_scope``, narrowed to ``reporter``'s own reports when given."""
+        scope = cls._asset_scope(publisher_q)
+        if reporter is None:
+            return scope
+        own = Q(reporter_id=reporter.pk)
+        return own if scope is None else scope & own
 
     @staticmethod
     def _asset_scope(publisher_q: Q | None) -> Q | None:
@@ -196,9 +227,14 @@ class IssueReportService:
         publisher_q: Q | None = None,
         context: dict[str, Any] | None = None,
         update_context: bool = False,
+        reporter: User | None = None,
     ) -> ContentIssueReport:
-        """Update a report; ``context`` is applied only when ``update_context`` (so an explicit null clears it)."""
-        report = self.get_issue_report(report_id, publisher_q=publisher_q)
+        """Update a report; ``context`` is applied only when ``update_context`` (so an explicit null clears it).
+
+        With ``reporter``, only that user's own reports are found, as for reading one: someone who may not view a
+        publisher's reports cannot triage them either, nor learn their contents from the response.
+        """
+        report = self.get_issue_report(report_id, publisher_q=publisher_q, reporter=reporter)
         if not report:
             raise ItqanError(
                 error_name="report_not_found",
@@ -289,15 +325,32 @@ class IssueReportService:
         logger.info(f"Issue report deleted [report_id={report_id}, deleted_by={user.pk}]")
 
     def add_comment(
-        self, report_id: int, author: User, body: str, publisher_q: Q | None = None
+        self,
+        report_id: int,
+        author: User,
+        body: str,
+        publisher_q: Q | None = None,
+        *,
+        may_view: bool = True,
+        may_reply: bool = True,
     ) -> ContentIssueReportComment:
-        """Add a comment to the thread of a report the author can see in the portal."""
-        report = self.get_issue_report(report_id, publisher_q=publisher_q)
+        """Add a comment to the thread of a report the author can see in the portal.
+
+        ``may_view`` / ``may_reply``: whether the author may see / answer other people's reports at the
+        selected publisher. The reporter always sees and answers their own.
+        """
+        report = self.get_issue_report(report_id, publisher_q=publisher_q, reporter=None if may_view else author)
         if not report:
             raise ItqanError(
                 error_name="report_not_found",
                 message=_("Issue report with ID {report_id} not found.").format(report_id=report_id),
                 status_code=404,
+            )
+        if not may_reply and report.reporter_id != author.pk:
+            raise ItqanError(
+                error_name="permission_denied",
+                message=_("You do not have permission to reply to issue reports."),
+                status_code=403,
             )
 
         clean_body = strip_tags(body).strip()

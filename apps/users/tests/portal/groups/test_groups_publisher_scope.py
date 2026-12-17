@@ -416,6 +416,25 @@ class PermissionCatalogueGroupsTest(BaseTestCase):
         )
         self.assertEqual(set(), implies["portal_access"])
 
+    def test_list_permissions_where_issue_reports_group_should_list_view_and_reply_in_arabic(self) -> None:
+        # Arrange & Act
+        response = self._get("ar")
+
+        # Assert
+        group = next(group for group in response.json() if group["key"] == "issue_reports")
+        self.assertEqual("البلاغات", group["name"])
+        self.assertEqual(
+            [
+                {"code_name": "portal_view_issue_reports", "name": "لوحة التحكم - عرض البلاغات", "implies": []},
+                {
+                    "code_name": "portal_reply_issue_reports",
+                    "name": "لوحة التحكم - الرد على البلاغات",
+                    "implies": ["portal_view_issue_reports"],
+                },
+            ],
+            group["permissions"],
+        )
+
     def test_list_permissions_where_arabic_should_say_control_panel_never_portal(self) -> None:
         # Arrange & Act
         response = self._get("ar")
