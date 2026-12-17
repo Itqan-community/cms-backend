@@ -572,6 +572,71 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
         self.assertFalse(RecitationSurahTrack.objects.filter(asset=asset).exists())
         s3.delete_object.assert_called_once_with(Bucket=settings.CLOUDFLARE_R2_BUCKET, Key=f"media/{key}")
 
+    def _finish(self, asset: Asset, quality: RecitationQuality, key: str, s3: Mock, **kwargs) -> dict:
+        service = AssetRecitationAudioTracksDirectUploadService()
+        with patch.object(service, "_get_s3_client", return_value=s3):
+            return service.finish_upload(
+                key=key,
+                upload_id="u",
+                parts=[{"ETag": "e", "PartNumber": 1}],
+                asset_id=asset.id,
+                filename="001.mp3",
+                duration_ms=1000,
+                quality_id=quality.id,
+                **kwargs,
+            )
+
+    def test_finish_upload_where_size_cannot_be_read_should_delete_the_object_and_save_nothing(self):
+        # Arrange
+        asset, quality = self._make_asset_with_default_quality()
+        key = f"uploads/assets/{asset.id}/recitations/{quality.id}/001-cdcdcdcdcdcd.mp3"
+        s3 = Mock()
+        s3.head_object.side_effect = RuntimeError("R2 down")
+
+        # Act
+        with self.assertRaises(ItqanError) as ctx:
+            self._finish(asset, quality, key, s3)
+
+        # Assert
+        self.assertEqual(("upload_size_unknown", 503), (ctx.exception.error_name, ctx.exception.status_code))
+        self.assertFalse(RecitationSurahTrack.objects.filter(asset=asset).exists())
+        s3.delete_object.assert_called_once_with(Bucket=settings.CLOUDFLARE_R2_BUCKET, Key=f"media/{key}")
+
+    def test_finish_upload_where_the_transaction_fails_after_the_row_is_saved_should_delete_the_object(self):
+        # Arrange
+        asset, quality = self._make_asset_with_default_quality()
+        key = f"uploads/assets/{asset.id}/recitations/{quality.id}/001-efefefefefef.mp3"
+        s3 = Mock()
+
+        # Act
+        with (
+            patch.object(
+                asset_recitation_audio_tracks_direct_upload_service.transaction,
+                "on_commit",
+                side_effect=RuntimeError("late failure"),
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            self._finish(asset, quality, key, s3, size_bytes=10)
+
+        # Assert
+        self.assertFalse(RecitationSurahTrack.objects.filter(asset=asset).exists())
+        s3.delete_object.assert_called_once_with(Bucket=settings.CLOUDFLARE_R2_BUCKET, Key=f"media/{key}")
+
+    def test_finish_upload_where_completing_fails_should_not_delete_the_object(self):
+        # Arrange: a repeated finish; the object may belong to a track an earlier finish saved.
+        asset, quality = self._make_asset_with_default_quality()
+        key = f"uploads/assets/{asset.id}/recitations/{quality.id}/001-a1a1a1a1a1a1.mp3"
+        s3 = Mock()
+        s3.complete_multipart_upload.side_effect = RuntimeError("NoSuchUpload")
+
+        # Act
+        with self.assertRaises(RuntimeError):
+            self._finish(asset, quality, key, s3, size_bytes=10)
+
+        # Assert
+        s3.delete_object.assert_not_called()
+
     def test_finish_upload_where_replacing_but_no_draft_track_exists_should_just_create_it(self):
         # Arrange
         asset, quality = self._make_asset_with_default_quality()
