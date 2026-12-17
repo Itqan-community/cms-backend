@@ -1,11 +1,16 @@
 import json
+from unittest import mock
 
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 from model_bakery import baker
 
-from apps.content.cache import DEFAULT_QUALITY_CACHE_TOKEN, recitation_ayah_response_cache_key
+from apps.content.cache import (
+    DEFAULT_QUALITY_CACHE_TOKEN,
+    invalidate_recitation_tracks_cache,
+    recitation_ayah_response_cache_key,
+)
 from apps.content.models import (
     Asset,
     AssetAccess,
@@ -15,6 +20,7 @@ from apps.content.models import (
     RecitationQuality,
     StatusChoice,
 )
+from apps.content.services.recitation import RecitationService
 from apps.content.tests.served_tracks import baker_served_track
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
@@ -244,6 +250,33 @@ class RecitationAyahAudioPublicApiTest(BaseTestCase):
         self.assertEqual("asset_not_found", response.json().get("error_name"))
 
     @override_settings(ENFORCE_ASSET_ACCESS_ON_PUBLIC_API=True)
+    def test_get_ayah_audio_where_a_late_request_stores_the_open_decision_should_still_require_a_grant(self):
+        # Arrange: a request reads the asset while it is open; meanwhile the publisher restricts it
+        # and a granted caller caches the current answer; then the first request stores its own
+        url = f"/recitations/{self.asset.id}/ayah/2:255/"
+        _, key = APIKey.objects.create_key(name="granted", user=self.user)
+        self._grant_access(self.user, self.asset)
+        real = RecitationService.get_ayah_audio_data
+        restricted: list[int] = []
+
+        def read_then_restrict(service, *args, **kwargs):
+            data = real(service, *args, **kwargs)
+            if not restricted:
+                restricted.append(Asset.objects.filter(pk=self.asset.pk).update(is_open_access=False))
+                invalidate_recitation_tracks_cache(self.asset.id)
+                self.assertEqual(200, self.client.get(url, headers={"x-api-key": key}).status_code)
+            return data
+
+        with mock.patch.object(RecitationService, real.__name__, read_then_restrict):
+            self.client.get(url)
+
+        # Act
+        response = self.client.get(url)
+
+        # Assert: the late open-access decision is not trusted
+        self.assertEqual(401, response.status_code, response.content)
+
+    @override_settings(ENFORCE_ASSET_ACCESS_ON_PUBLIC_API=True)
     def test_get_ayah_audio_where_private_asset_without_api_key_should_return_401(self):
         """Verify that private assets requested without an API key return 401."""
         # Arrange
@@ -300,7 +333,7 @@ class RecitationAyahAudioPublicApiTest(BaseTestCase):
         cache_key = recitation_ayah_response_cache_key(self.asset.id, DEFAULT_QUALITY_CACHE_TOKEN, "2:255")
         cached_raw = cache.get(cache_key)
         self.assertIsNotNone(cached_raw)
-        cached_json = json.loads(cached_raw)
+        cached_json = json.loads(cached_raw[1])  # `(generation, body)`
         self.assertEqual("2:255", cached_json["ayah_key"])
 
         # Act - 2nd request (cache hit)
