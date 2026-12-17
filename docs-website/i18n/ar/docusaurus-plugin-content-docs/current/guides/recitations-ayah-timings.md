@@ -259,8 +259,8 @@ curl "{{API_BASE}}/recitations/7/?surah=67&include_words=true&include_sentences=
 ]
 ```
 
-- **لتظليل** الكلمة على الشاشة، ميّزها بـ `ayah_key` و`position`: التكرار (order 9) يظلّل الكلمة نفسها التي ظلّلها order 7.
-- **لعرض النص مرة واحدة**، احتفظ بالعناصر التي قيمة `repetition_type` فيها `null` فقط.
+- **لتظليل** الكلمة على الشاشة، ميّزها بـ `ayah_key` و`position`، وظلّل كل موضع من `position` إلى `end_position`: التكرار (order 9) يظلّل الكلمة نفسها التي ظلّلها order 7.
+- **لعرض النص مرة واحدة**، اعرض كل `ayah_key` و`position` مرة واحدة. فالتكرار، والكلمة الموقّتة على جزأين (بوقف داخلها)، يشاركان كلمتهما `position`؛ والمدخل الذي يشمل عدة كلمات يمثّل كلًّا منها، من `position` إلى `end_position`.
 - **لتشغيل** كلمة، استخدم `start_ms` و`end_ms` الخاصين بها؛ وكلتا التلاوتين صالحة.
 
 ### ما ينبغي معرفته
@@ -302,21 +302,34 @@ async function playWithWords(recitationId, surahNumber, container) {
   const words = track.words_timings;
   const audio = new Audio(track.audio_url);
 
-  // اعرض كل كلمة مكتوبة مرة واحدة (التلاوة الأولى)، مميّزة بالآية والموضع.
-  for (const w of words.filter(w => w.repetition_type === null && w.position !== null)) {
-    const span = document.createElement("span");
-    span.textContent = w.text + " ";
-    span.dataset.word = `${w.ayah_key}#${w.position}`;
-    // اضغط على كلمة لتنتقل إليها.
-    span.addEventListener("click", () => { audio.currentTime = w.start_ms / 1000; audio.play(); });
-    container.append(span);
+  // اعرض كل كلمة مكتوبة مرة واحدة، مميّزة بالآية والموضع. اعتمد على الموضع لا على المدخل:
+  // فالمدخل قد يشمل عدة كلمات، والتكرار والكلمة الموقّتة على جزأين يشاركان كلمتهما موضعها.
+  const shown = new Set();
+  for (const w of words) {
+    if (w.position === null) continue;
+    w.text.split(" ").forEach((text, i) => {
+      const position = w.position + i;
+      const key = `${w.ayah_key}#${position}`;
+      if (shown.has(key)) return;
+      shown.add(key);
+      const span = document.createElement("span");
+      span.textContent = text + " ";
+      span.dataset.word = key;
+      span.dataset.ayah = w.ayah_key;
+      span.dataset.position = position;
+      // اضغط على كلمة لتشغيلها من أول تلاوة لها.
+      span.addEventListener("click", () => { audio.currentTime = w.start_ms / 1000; audio.play(); });
+      container.append(span);
+    });
   }
 
   audio.addEventListener("timeupdate", () => {
     const active = activeEntry(words, audio.currentTime * 1000);
-    const key = active ? `${active.ayah_key}#${active.position}` : null;
     container.querySelectorAll("[data-word]").forEach(el => {
-      el.classList.toggle("active", el.dataset.word === key);
+      const position = Number(el.dataset.position);
+      const lit = active !== null && active.position !== null && el.dataset.ayah === active.ayah_key
+        && position >= active.position && position <= active.end_position;
+      el.classList.toggle("active", lit);
     });
   });
 
