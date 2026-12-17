@@ -38,18 +38,12 @@ class RecitationTrackRepository:
             self.model.objects.filter(quality_id=quality_id, is_published=False).values_list("surah_number", flat=True)
         )
 
-    def get_draft_track_id(self, *, asset_id: int, publisher_id: int, quality_id: int, surah_number: int) -> int | None:
-        """The id of the quality's draft track for ``surah_number``, if ``asset_id`` is ``publisher_id``'s; else None."""
-        return (
+    def get_draft_track_ids(self, *, asset_id: int, quality_id: int, surah_number: int) -> list[int]:
+        """The ids of the quality's draft track for ``surah_number`` (none or one); the caller checked the asset."""
+        return list(
             self.model.objects.filter(
-                asset_id=asset_id,
-                asset__publisher_id=publisher_id,
-                quality_id=quality_id,
-                surah_number=surah_number,
-                is_published=False,
-            )
-            .values_list("id", flat=True)
-            .first()
+                asset_id=asset_id, quality_id=quality_id, surah_number=surah_number, is_published=False
+            ).values_list("id", flat=True)
         )
 
     def get_recitation_tracks_by_ids(

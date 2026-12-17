@@ -5,6 +5,7 @@ from django.utils.translation import gettext_lazy as _
 from ninja import Schema
 from pydantic import Field
 
+from apps.content.cache import invalidate_recitation_quality_cache
 from apps.content.services.admin.asset_recitation_audio_tracks_direct_upload_service import (
     AssetRecitationAudioTracksDirectUploadService,
 )
@@ -18,7 +19,7 @@ from apps.core.ninja_utils.permission_required import permission_required
 from apps.core.ninja_utils.request import Request
 from apps.core.ninja_utils.router import ItqanRouter
 from apps.core.ninja_utils.tags import NinjaTag
-from apps.core.permission_utils import permission_class
+from apps.core.permission_utils import check_permission, permission_class
 from apps.core.permissions import PermissionChoice
 from apps.mixins.recitations_helpers import extract_surah_number_from_mp3_filename
 
@@ -83,6 +84,11 @@ class UploadStartIn(Schema):
     duration_ms: int | None = None
     size_bytes: int | None = None
     quality_id: int | None = None
+    replace: bool = Field(
+        False,
+        description="Replace the surah's draft track in this quality. The old track and its timings stay until the "
+        "upload finishes and are deleted when the new track is saved. Needs the delete-recitation permission.",
+    )
 
 
 class UploadStartOut(Schema):
@@ -91,6 +97,13 @@ class UploadStartOut(Schema):
     content_type: str
     surah_number: int
     quality_id: int
+
+
+def _require_delete_permission(request: Request) -> None:
+    """Replacing a track deletes the old one, which needs the same permission as deleting it in the portal."""
+    check_permission(
+        request.user, PermissionChoice.PORTAL_DELETE_RECITATION, raise_exception=True, publisher=request.publisher
+    )
 
 
 @router.post(
@@ -116,9 +129,14 @@ class UploadStartOut(Schema):
 )
 def start_upload(request: Request, data: UploadStartIn):
     asset = RecitationService().get_recitation_for_upload(data.asset_id, publisher_q=request.publisher_q())
+    if data.replace:
+        # Checked here too, so no bytes are uploaded for a replacement finish would refuse.
+        _require_delete_permission(request)
 
     service = AssetRecitationAudioTracksDirectUploadService()
-    result = service.start_upload(asset_id=asset.id, filename=data.filename, quality_id=data.quality_id)
+    result = service.start_upload(
+        asset_id=asset.id, filename=data.filename, quality_id=data.quality_id, replace=data.replace
+    )
 
     return UploadStartOut(
         key=result["key"],
@@ -188,6 +206,11 @@ class UploadFinishIn(Schema):
         "bitrate are skipped. Omitted: the recitation's default.",
         max_length=6,
     )
+    replace: bool = Field(
+        False,
+        description="Must match start. Replace the surah's draft track in this quality. The old track and its timings stay until the "
+        "upload finishes and are deleted when the new track is saved. Needs the delete-recitation permission.",
+    )
 
 
 class UploadFinishOut(Schema):
@@ -199,6 +222,7 @@ class UploadFinishOut(Schema):
     finished_at: datetime
     key: str
     generation_status: str = Field("", description='"pending" when lower-bitrate copies were queued, else ""')
+    replaced_track_id: int | None = Field(None, description="The draft track this upload replaced, if any.")
 
 
 @router.post(
@@ -226,6 +250,8 @@ class UploadFinishOut(Schema):
 )
 def finish_upload(request: Request, data: UploadFinishIn):
     asset = RecitationService().get_recitation_for_upload(data.asset_id, publisher_q=request.publisher_q())
+    if data.replace:
+        _require_delete_permission(request)
 
     service = AssetRecitationAudioTracksDirectUploadService()
     parts_of_key = service.authorize_upload_key(
@@ -262,7 +288,10 @@ def finish_upload(request: Request, data: UploadFinishIn):
         size_bytes=data.size_bytes,
         quality_id=parts_of_key.quality_id,
         generation_bitrates_kbps=generation_bitrates,
+        replace=data.replace,
     )
+    if result.get("replacedTrackIds"):
+        invalidate_recitation_quality_cache(asset.id, resolve_quality_for_asset(asset.id, result["qualityId"]))
 
     sync_asset_recitations_json_file(asset.id, quality_id=result["qualityId"])
 
@@ -275,6 +304,7 @@ def finish_upload(request: Request, data: UploadFinishIn):
         finished_at=result["finishedAt"],
         key=result["key"],
         generation_status=result.get("generationStatus", ""),
+        replaced_track_id=(result.get("replacedTrackIds") or [None])[0],
     )
 
 
