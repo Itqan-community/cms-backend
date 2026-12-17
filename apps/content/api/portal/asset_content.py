@@ -53,6 +53,7 @@ from apps.content.services.asset_templates import (
     unit_spec_for,
     unit_spec_for_template,
 )
+from apps.content.services.issue_report import can_view_issue_reports
 from apps.core.ninja_utils.errors import ItqanError, NinjaErrorResponse
 from apps.core.ninja_utils.paginations import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE
 from apps.core.ninja_utils.request import Request
@@ -60,6 +61,7 @@ from apps.core.ninja_utils.router import ItqanRouter
 from apps.core.ninja_utils.tags import NinjaTag
 from apps.core.permission_utils import check_permission
 from apps.core.permissions import PermissionChoice
+from apps.publishers.middlewares.publisher_middleware import get_portal_publisher
 from apps.quran.models import Ayah, Surah, Word
 
 router = ItqanRouter(tags=[NinjaTag.TEXT_ASSETS])
@@ -583,7 +585,11 @@ def list_entries(
     surah: int | None = None,
     filters: Json[EntriesFilterModelIn] | None = Query(None),
     with_open_issues: bool = Query(
-        False, description="Only the rows open (pending / under review) issue reports land on, as on the grid"
+        False,
+        description=(
+            "Only the rows open (pending / under review) issue reports land on, as on the grid. "
+            "No rows for a user who may not view the publisher's issue reports"
+        ),
     ),
 ):
     _, version = _resolve_version(category, request, slug, version_id, access="read")
@@ -591,7 +597,13 @@ def list_entries(
     page_size = min(page_size, MAX_PAGE_SIZE)
     entry_filters = filters.to_filters() if filters is not None else None
     if with_open_issues:
-        entry_filters = replace(entry_filters or EntryFilters(), unit_ids=open_issue_unit_ids(version.asset))
+        # Without the view permission there are no issues to show, so no row has one.
+        unit_ids = (
+            open_issue_unit_ids(version.asset)
+            if can_view_issue_reports(request.user, get_portal_publisher(request))
+            else frozenset()
+        )
+        entry_filters = replace(entry_filters or EntryFilters(), unit_ids=unit_ids)
     rows, count = service.get_entries_page(
         version,
         offset=(page - 1) * page_size,
@@ -713,9 +725,12 @@ def list_grid_issues(request: Request, category: str, slug: str):
     templates), or the asset's page (page template). Issues apply to the asset, not to one language.
     Reports without such a location (filed before locations were required, or an ayah-only report on a
     page asset, which no page of the asset can be told from) are left out: they have no row.
+    A user who may not view the selected publisher's issue reports gets none, so the editor still opens.
     """
     resolved = _resolve(category, request, access="read")
     asset = AssetContentService()._get_asset_or_404(slug, resolved, publisher_q=request.publisher_q())
+    if not can_view_issue_reports(request.user, get_portal_publisher(request)):
+        return []
     reports = ContentIssueReport.objects.filter(asset=asset, status__in=OPEN_ISSUE_STATUSES)
     if asset.template == AssetTemplateChoice.PAGE:
         reports = reports.filter(context__page__isnull=False).annotate(page=Cast(KT("context__page"), IntegerField()))
