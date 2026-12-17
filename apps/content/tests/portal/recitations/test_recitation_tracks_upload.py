@@ -633,6 +633,45 @@ class RecitationTracksUploadAPITest(BaseTestCase):
             {self.upload_quality.id, generated_quality.id}, {call.args[1].id for call in invalidate.call_args_list}
         )
 
+    def test_finish_upload_where_the_json_rebuild_fails_should_still_return_the_saved_track(self):
+        # Arrange: the track is committed by then; a failed rebuild is queued again, not reported as failure.
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPDATE_RECITATION)
+        module = "apps.content.api.portal.recitation_tracks_upload"
+        with (
+            patch(
+                f"{module}.AssetRecitationAudioTracksDirectUploadService.finish_upload",
+                return_value={
+                    "trackId": 56,
+                    "qualityId": self.upload_quality.id,
+                    "assetId": self.recitation_asset.id,
+                    "surahNumber": 2,
+                    "sizeBytes": 777,
+                    "finishedAt": "2026-04-08T12:00:00+03:00",
+                    "key": self.upload_key,
+                },
+            ),
+            patch(f"{module}.{sync_asset_recitations_json_file.__name__}", side_effect=RuntimeError("storage down")),
+            patch(f"{module}.sync_recitations_json_task") as task,
+        ):
+            # Act
+            response = self.client.post(
+                "/portal/recitation-tracks/uploads/finish/",
+                {
+                    "asset_id": self.recitation_asset.id,
+                    "filename": "002.mp3",
+                    "key": self.upload_key,
+                    "upload_id": "upload-123",
+                    "parts": [{"ETag": '"etag-1"', "PartNumber": 1}],
+                },
+                format="json",
+            )
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(56, response.json()["track_id"])
+        task.delay.assert_called_once_with(asset_id=self.recitation_asset.id, quality_id=self.upload_quality.id)
+
     def test_finish_upload_where_upload_succeeds_should_sync_recitations_json_file(self):
         # Arrange
         self.authenticate_user(self.staff_user)
