@@ -18,6 +18,9 @@ RECITATION_TRACKS_CACHE_TTL = 60 * 5  # 5 minutes
 RECITATION_ASSET_META_CACHE_TTL = 60 * 60  # 1 hour - asset name/publisher rarely changes
 RECITATION_RESPONSE_CACHE_TTL = 60 * 5  # 5 minutes
 RECITATION_AYAH_RESPONSE_CACHE_TTL = 60 * 5  # 5 minutes
+# Outlives every response it guards; when it expires, a new one is drawn and the older
+# responses stop counting, which is safe.
+RECITATION_GENERATION_CACHE_TTL = 60 * 60 * 24  # 1 day
 
 
 def public_recitation_cache_control(is_open_access: bool) -> str:
@@ -36,6 +39,10 @@ def recitation_tracks_cache_key(asset_id: int) -> str:
 
 def recitation_asset_meta_cache_key(asset_id: int) -> str:
     return f"public_recitation_asset_meta:{asset_id}"
+
+
+def recitation_generation_cache_key(asset_id: int) -> str:
+    return f"public_recitation_generation:{asset_id}"
 
 
 def quality_cache_token(quality: str | None) -> str:
@@ -61,6 +68,14 @@ def quality_cache_token(quality: str | None) -> str:
     if _SAFE_CACHE_TOKEN_RE.match(normalized):
         return f"s~{normalized}"
     return "h~" + hashlib.blake2b(normalized.encode("utf-8"), digest_size=8).hexdigest()
+
+
+def _legacy_quality_cache_token(quality: str) -> str:
+    """The token workers before the v4 response format used: case-folded, unprefixed."""
+    normalized = quality.strip().casefold()
+    if _SAFE_CACHE_TOKEN_RE.match(normalized):
+        return normalized
+    return hashlib.blake2b(normalized.encode("utf-8"), digest_size=8).hexdigest()
 
 
 def recitation_response_cache_key(
@@ -129,32 +144,42 @@ def invalidate_ayah_text_responses() -> None:
     cache.set(_AYAH_TEXT_GENERATION_KEY, time.time_ns(), None)
 
 
-def recitation_response_generation(cached_meta: dict | None) -> int:
-    """The generation a track-list response is built under.
+def recitation_response_generation(asset_id: int, cached_generation: int | None) -> int:
+    """The generation a track-list response is built and served under.
 
     Responses vary by page, quality, surah filter and includes, so invalidation can't
-    delete them all; it deletes the asset meta instead. The meta carries a generation and
-    each cached response the generation it was built under: a response counts only while
-    they match. Rebuilding one variant after an invalidation writes a new meta with a new
-    generation, so it can't make the other, older variants valid again. A rebuild while
-    the meta is still current keeps its generation, so variants don't evict each other.
+    delete them all. Each cached response carries the generation it was built under and
+    counts only while that is the asset's current one; invalidation *replaces* the
+    generation (see ``invalidate_recitation_tracks_cache``). A request that read the old
+    generation before an invalidation can still finish, but it can only store a response
+    under that retired generation, so it never revives an older variant or one built
+    from state read before the change. Only invalidation changes it, so other writers of
+    the asset meta can't evict warm responses.
+
+    ``cached_generation`` is the value read alongside the response; when there is none
+    (first request, or it expired), a new one is drawn, and a concurrent request that
+    drew first wins.
     """
-    if cached_meta and "generation" in cached_meta:
-        return cached_meta["generation"]
-    return time.time_ns()
+    if cached_generation is not None:
+        return cached_generation
+    key = recitation_generation_cache_key(asset_id)
+    fresh = time.time_ns()
+    if cache.add(key, fresh, RECITATION_GENERATION_CACHE_TTL):
+        return fresh
+    return cache.get(key, fresh)
 
 
 def invalidate_recitation_tracks_cache(asset_id: int) -> None:
-    # Deleting meta is sufficient: the view requires both resp AND meta for a cache hit,
-    # and a track-list resp only counts under the meta's generation, so clearing meta
-    # retires every (page, quality, surah, includes) variant at once; see
-    # recitation_response_generation. Untouched variants expire within
-    # RECITATION_RESPONSE_CACHE_TTL (5 min).
+    # A track-list resp only counts under the asset's current generation, so replacing it
+    # retires every (page, quality, surah, includes) variant at once, including ones an
+    # in-flight request stores later; see recitation_response_generation. Untouched
+    # variants expire within RECITATION_RESPONSE_CACHE_TTL (5 min).
     # The same holds for ayah-range clips: the range view also requires its range
     # resp key AND this meta key, so clearing meta busts range responses too while
     # per-range bytes expire naturally. The persisted R2 range objects are
     # deterministic (asset/quality/surah/from/to) and safe to keep: rebuilt timings
     # produce the same key only when the underlying audio offsets are unchanged.
+    cache.set(recitation_generation_cache_key(asset_id), time.time_ns(), RECITATION_GENERATION_CACHE_TTL)
     cache.delete_many(
         [
             recitation_tracks_cache_key(asset_id),
@@ -167,21 +192,24 @@ def invalidate_recitation_quality_cache(asset_id: int, quality) -> None:
     """
     Bust public recitation caches after a quality's visibility or default status changes.
 
-    Per-quality response keys for every page size cannot be enumerated cheaply, so the
-    asset meta key is cleared to force rebuilds; known quality tokens are deleted when
-    present so the common first-page case is immediate.
+    The generation retires every current response. Workers still running the format
+    before v4 (during a deploy, or after a rollback) don't check it, so their common
+    first-page entries for this quality are deleted by key, as they were then.
     """
     invalidate_recitation_tracks_cache(asset_id)
 
-    tokens = {quality.slug, quality_cache_token(quality.slug)}
+    tokens = {quality.slug, _legacy_quality_cache_token(quality.slug)}
     for name in (quality.name, quality.name_ar, quality.name_en):
         if name:
-            tokens.add(quality_cache_token(name))
+            tokens.add(_legacy_quality_cache_token(name))
 
-    for token in tokens:
-        for page in (1,):
-            for page_size in (DEFAULT_PAGE_SIZE, PUBLIC_RECITATION_MAX_PAGE_SIZE):
-                cache.delete(recitation_response_cache_key(asset_id, page, page_size, token))
+    cache.delete_many(
+        [
+            f"public_recitation_resp:v2:{asset_id}:{token}:1:{page_size}"
+            for token in tokens
+            for page_size in (DEFAULT_PAGE_SIZE, PUBLIC_RECITATION_MAX_PAGE_SIZE)
+        ]
+    )
 
 
 # Portal home asset counts. Every asset write bumps the version, so a new or deleted asset

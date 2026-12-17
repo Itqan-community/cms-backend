@@ -1,3 +1,5 @@
+from unittest import mock
+
 from django.core.cache import cache
 
 from apps.content.cache import invalidate_recitation_tracks_cache
@@ -8,6 +10,7 @@ from apps.content.models import (
     RecitationTimingSnapshot,
     RecitationWordTiming,
 )
+from apps.content.services.recitation import RecitationService
 from apps.content.tests.quran_data import QuranDataMixin
 from apps.content.tests.services.test_recitation_version_service import RecitationVersionTestMixin
 from apps.core.tests.base import BaseTestCase
@@ -231,7 +234,9 @@ class PublicRecitationTrackTimingsTest(QuranDataMixin, RecitationVersionTestMixi
         # Assert: the word variant is rebuilt too, not served from before the change
         self.assertEqual(response.json()["results"][0]["words_timings"][0]["start_ms"], 7000)
 
-    def test_list_recitation_tracks_where_variant_rebuilt_while_meta_current_should_keep_the_others_cached(self):
+    def test_list_recitation_tracks_where_variant_rebuilt_while_generation_current_should_keep_the_others_cached(
+        self,
+    ):
         # Arrange
         self._get("surah=1&include_words=true")
 
@@ -239,6 +244,37 @@ class PublicRecitationTrackTimingsTest(QuranDataMixin, RecitationVersionTestMixi
         self._get("surah=1")
         with self.assertNumQueries(0):
             self._get("surah=1&include_words=true")
+
+    def test_list_recitation_tracks_where_ayah_request_rewrites_the_meta_should_keep_the_track_list_cached(self):
+        # Arrange
+        self._get("surah=1&include_words=true")
+
+        # Act: a single-ayah cache miss writes the shared asset meta
+        ayah = self.client.get(f"/recitations/{self.asset.id}/ayah/1:1/")
+
+        # Assert
+        self.assertEqual(ayah.status_code, 200, ayah.content)
+        with self.assertNumQueries(0):
+            self._get("surah=1&include_words=true")
+
+    def test_list_recitation_tracks_where_invalidated_while_building_should_not_serve_the_stored_response(self):
+        # Arrange: a publication commits while this request reads the tracks
+        real = RecitationService.get_asset_tracks
+
+        def tracks_then_publish(service, *args, **kwargs):
+            result = real(service, *args, **kwargs)
+            invalidate_recitation_tracks_cache(self.asset.id)
+            return result
+
+        with mock.patch.object(RecitationService, real.__name__, tracks_then_publish):
+            self._get("surah=1&include_words=true")
+        RecitationWordTiming.objects.filter(track=self.published).update(start_ms=7000, end_ms=7500)
+
+        # Act
+        response = self._get("surah=1&include_words=true")
+
+        # Assert: the late response belongs to the retired generation and is rebuilt
+        self.assertEqual(response.json()["results"][0]["words_timings"][0]["start_ms"], 7000)
 
     def test_list_recitation_tracks_where_version_snapshot_keeps_key_order_should_serve_ayahs_in_play_order(self):
         # Arrange: a frozen snapshot holding ayahs in key order, recited out of that order
