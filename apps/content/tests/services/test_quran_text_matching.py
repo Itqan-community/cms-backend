@@ -79,6 +79,17 @@ class QuranTextMatchingTests(BaseTestCase):
         # Assert
         self.assertEqual(_places(entries), [(3, 3, "ٱلرَّحۡمَٰنِ"), (None, None, ""), (None, None, "")])
 
+    def test_place_words_where_placed_by_the_files_position_should_look_for_the_next_word_after_it(self):
+        # Arrange: An-Nisa 136 repeats a word; the first is placed by its number only
+        ayahs = {136: "يَٰٓأَيُّهَا ٱلَّذِينَ ءَامَنُوٓاْ ءَامِنُواْ بِٱللَّهِ"}
+        entries = _words(("4:136", "يا أيها"), ("4:136", "الذين"), ("4:136", "", 3), ("4:136", "ءَامِنُواْ"))
+
+        # Act
+        place_words(entries, ayahs)
+
+        # Assert
+        self.assertEqual([e["position"] for e in entries], [1, 2, 3, 4])
+
     def test_quran_words_where_ayah_has_a_lone_mark_should_not_count_it(self):
         # Arrange
         text = "۞ إِنَّ ٱللَّهَ"
