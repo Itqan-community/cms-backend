@@ -17,6 +17,7 @@ from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
+from apps.content.repositories.recitation_quality import RecitationQualityRepository
 from apps.content.repositories.recitation_track import RecitationTrackRepository
 from apps.content.repositories.storage_key_locks import lock_storage_keys
 from apps.content.services.recitation import RecitationService
@@ -368,6 +369,8 @@ class AssetRecitationAudioTracksDirectUploadService:
                         if track_id == replaces_track_id
                     ]
                     if replaced_track_ids:
+                        # The quality before the track, the order lower-bitrate generation locks them in.
+                        RecitationQualityRepository().lock_quality(resolved_quality_id)
                         try:
                             # The draft's generated copies live in other qualities: their caches go stale too.
                             replaced_quality_ids = [q.id for q in RecitationService().delete_tracks(replaced_track_ids)]

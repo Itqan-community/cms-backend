@@ -566,6 +566,31 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
         self.assertTrue(RecitationSurahTrack.objects.filter(pk=old.pk).exists())
         s3.complete_multipart_upload.assert_not_called()
 
+    def test_finish_upload_where_replacing_should_lock_the_quality_before_the_track(self):
+        # Arrange: lower-bitrate generation locks the quality, then the track; the swap must do the same.
+        asset, quality = self._make_asset_with_default_quality()
+        old = baker.make(RecitationSurahTrack, asset=asset, quality=quality, surah_number=1, audio_file="old/001.mp3")
+        key = self._replacing_key(asset, quality, "a3a3a3a3a3a3", old.pk)
+        calls = Mock()
+        module = "apps.content.services.admin.asset_recitation_audio_tracks_direct_upload_service"
+
+        def delete_tracks(_service, track_ids):
+            RecitationSurahTrack.objects.filter(pk__in=track_ids).delete()
+            return [quality]
+
+        # Act
+        with (
+            patch(f"{module}.RecitationQualityRepository.lock_quality", autospec=True) as lock_quality,
+            patch(f"{module}.RecitationService.delete_tracks", autospec=True, side_effect=delete_tracks) as delete,
+        ):
+            calls.attach_mock(lock_quality, "lock_quality")
+            calls.attach_mock(delete, "delete_tracks")
+            self._finish_replacing(asset, quality, key)
+
+        # Assert
+        self.assertEqual(["lock_quality", "delete_tracks"], [c[0] for c in calls.mock_calls])
+        self.assertEqual(quality.id, lock_quality.call_args.args[1])
+
     def test_finish_upload_where_key_names_the_draft_track_should_swap_it_and_drop_its_timings(self):
         # Arrange
         asset, quality = self._make_asset_with_default_quality()
