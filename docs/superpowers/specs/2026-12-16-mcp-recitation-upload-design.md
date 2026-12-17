@@ -47,7 +47,7 @@ Part size: 8 MiB (the web app's chunk), raised so that a file has at most 20 par
 
 `finish` takes the quality from the storage key (not from an argument) and refuses a file name whose surah differs from the key's, so the track row always matches its file.
 
-**Replace.** The portal refuses a second draft track for the same surah and quality (`duplicate_track`, 409). With `replace=true` the tool first runs the portal's upload check (`POST /portal/recitation-tracks/validate-upload/`: recitation in the publisher, quality not a generated one, file name). Only when it answers `skip` (the surah has a draft track) does the tool look up that track (`RecitationTrackRepository.get_draft_track_id`, on the connection's publisher) and delete it, with its timings and generated copies, through the portal's delete endpoint. Then it starts the upload. So nothing is deleted for an upload the portal would refuse anyway. Published versions keep their own files (B40). The tool is annotated `destructiveHint` for that reason, and its description asks the client to confirm with the user.
+**Replace** (revised 2026-12-17, user: swap at finish). The portal refuses a second draft track for the same surah and quality (`duplicate_track`, 409). `replace=true` is passed to the portal's upload `start` and `finish`. Start then lets the upload begin although the surah has a draft track, and deletes nothing. Finish deletes that draft track, with its timings and generated copies (`RecitationService.delete_tracks`), in the transaction that creates the new track: if the new track can't be saved the old one stays, and an upload that fails or is aborted never touches it. Both steps need the delete-recitation permission, checked at start so no bytes are sent for a replacement finish would refuse. Published versions keep their own files (B40). `start_recitation_track_upload` keeps `destructiveHint` (it is where the client declares a replacement), and its description asks the client to confirm with the user.
 
 ## 5. Timings
 
@@ -59,7 +59,7 @@ Shaped like the read tools: ids, slugs, names, status and counts. No file URLs e
 
 ## 7. Performance
 
-Each tool costs its portal endpoints' queries plus 3 (MCP auth: token, connection; the audit insert). `replace` adds the upload check's and the delete endpoint's own queries, and one lookup of the draft track. Signing parts costs no query. Pinned with query-count tests (`test_each_upload_tool_query_budget`).
+Each tool costs its portal endpoints' queries plus 3 (MCP auth: token, connection; the audit insert). `replace` adds, at finish, one lookup of the draft track and the track delete's own queries. Signing parts costs no query. Pinned with query-count tests (`test_each_upload_tool_query_budget`).
 
 Measured locally (tool total, of which the portal's own): `create_recitation` 31 (28), `start_recitation_track_upload` 8 (5), with `replace` 22 (18 + 1 lookup), `finish_recitation_track_upload` 11 (8), `abort_recitation_track_upload` 9 (6), `upload_recitation_timings` with one surah 33 (30).
 

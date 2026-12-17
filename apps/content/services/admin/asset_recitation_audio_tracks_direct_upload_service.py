@@ -146,14 +146,17 @@ class AssetRecitationAudioTracksDirectUploadService:
         """Resolve the quality an upload targets, falling back to the asset's default."""
         return resolve_quality_for_asset(asset_id, quality_id).id
 
-    def start_upload(self, asset_id: int, filename: str, quality_id: int | None = None) -> dict[str, Any]:
+    def start_upload(
+        self, asset_id: int, filename: str, quality_id: int | None = None, replace: bool = False
+    ) -> dict[str, Any]:
         s3 = self._get_s3_client()
         surah_number = extract_surah_number_from_mp3_filename(filename)
         resolved_quality_id = self._resolve_quality_id(asset_id, quality_id)
 
         # One draft track per surah: refuse before any bytes are written (the draft track has
         # to be deleted first, as before).
-        if RecitationTrackRepository().track_exists(
+        # With ``replace`` the draft track stays until finish_upload swaps it, so a failed upload loses nothing.
+        if not replace and RecitationTrackRepository().track_exists(
             asset_id=asset_id, quality_id=resolved_quality_id, surah_number=surah_number
         ):
             raise _duplicate_track_error(surah_number, resolved_quality_id)
@@ -216,8 +219,12 @@ class AssetRecitationAudioTracksDirectUploadService:
         size_bytes: int | None = None,
         quality_id: int | None = None,
         generation_bitrates_kbps: list[int] | None = None,
+        replace: bool = False,
     ) -> dict[str, Any]:
         """Complete the multipart upload and create the track.
+
+        ``replace`` deletes the surah's draft track in this quality (with its timings and generated copies) in
+        the transaction that creates the new one: if the new track cannot be saved, the old one stays.
 
         ``generation_bitrates_kbps`` (already resolved and validated by the caller) queues the
         job that makes lower-bitrate copies of the track; empty means none, and None (a
@@ -246,6 +253,7 @@ class AssetRecitationAudioTracksDirectUploadService:
                 size_bytes,
                 quality_id,
                 list(generation_bitrates_kbps or []),
+                replace,
             )
 
     def _finish_upload_locked(
@@ -259,6 +267,7 @@ class AssetRecitationAudioTracksDirectUploadService:
         size_bytes: int | None,
         quality_id: int | None,
         generation_bitrates_kbps: list[int],
+        replace: bool = False,
     ) -> dict[str, Any]:
         s3 = self._get_s3_client()
         r2_key = self._to_r2_key(key)
@@ -299,8 +308,18 @@ class AssetRecitationAudioTracksDirectUploadService:
         surah_number = extract_surah_number_from_mp3_filename(filename)
 
         repo = RecitationTrackRepository()
+        replaced_track_ids: list[int] = []
         try:
             with transaction.atomic():
+                if replace:
+                    replaced_track_ids = repo.get_draft_track_ids(
+                        asset_id=asset_id, quality_id=resolved_quality_id, surah_number=surah_number
+                    )
+                    if replaced_track_ids:
+                        # Imported here: the recitation service's imports lead back to this module.
+                        from apps.content.services.recitation import RecitationService
+
+                        RecitationService().delete_tracks(replaced_track_ids)
                 track = repo.create_recitation_track(
                     asset_id=asset_id,
                     quality_id=resolved_quality_id,
@@ -345,6 +364,7 @@ class AssetRecitationAudioTracksDirectUploadService:
             "finishedAt": track.upload_finished_at.isoformat(),
             "key": key,
             "generationStatus": track.generation_status,
+            "replacedTrackIds": replaced_track_ids,
         }
 
     def abort_upload(self, key: str, upload_id: str) -> dict[str, Any]:
