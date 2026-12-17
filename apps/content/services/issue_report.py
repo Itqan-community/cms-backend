@@ -164,7 +164,9 @@ class IssueReportService:
         self,
         publisher_q: Q | None = None,
         filters: Any = None,
+        reporter: User | None = None,
     ) -> QuerySet[ContentIssueReport]:
+        """Reports on assets in ``publisher_q``; only ``reporter``'s own when given (no right to see others')."""
         filters_dict = filters.model_dump(exclude_none=True) if filters and hasattr(filters, "model_dump") else {}
 
         if "status" in filters_dict:
@@ -173,10 +175,21 @@ class IssueReportService:
             # "app": sent by an app through the public API; "fanar": made on Fanar by a signed-in user.
             filters_dict["source_app__isnull"] = filters_dict.pop("source") != "app"
 
-        return self.repo.list_issue_reports_qs(filters=filters_dict, q_filter=self._asset_scope(publisher_q))
+        return self.repo.list_issue_reports_qs(filters=filters_dict, q_filter=self._scope(publisher_q, reporter))
 
-    def get_issue_report(self, report_id: int, publisher_q: Q | None = None) -> ContentIssueReport | None:
-        return self.repo.get_issue_report_by_id(report_id, q_filter=self._asset_scope(publisher_q))
+    def get_issue_report(
+        self, report_id: int, publisher_q: Q | None = None, reporter: User | None = None
+    ) -> ContentIssueReport | None:
+        return self.repo.get_issue_report_by_id(report_id, q_filter=self._scope(publisher_q, reporter))
+
+    @classmethod
+    def _scope(cls, publisher_q: Q | None, reporter: User | None) -> Q | None:
+        """``_asset_scope``, narrowed to ``reporter``'s own reports when given."""
+        scope = cls._asset_scope(publisher_q)
+        if reporter is None:
+            return scope
+        own = Q(reporter_id=reporter.pk)
+        return own if scope is None else scope & own
 
     @staticmethod
     def _asset_scope(publisher_q: Q | None) -> Q | None:
@@ -289,15 +302,32 @@ class IssueReportService:
         logger.info(f"Issue report deleted [report_id={report_id}, deleted_by={user.pk}]")
 
     def add_comment(
-        self, report_id: int, author: User, body: str, publisher_q: Q | None = None
+        self,
+        report_id: int,
+        author: User,
+        body: str,
+        publisher_q: Q | None = None,
+        *,
+        may_view: bool = True,
+        may_reply: bool = True,
     ) -> ContentIssueReportComment:
-        """Add a comment to the thread of a report the author can see in the portal."""
-        report = self.get_issue_report(report_id, publisher_q=publisher_q)
+        """Add a comment to the thread of a report the author can see in the portal.
+
+        ``may_view`` / ``may_reply``: whether the author may see / answer other people's reports at the
+        selected publisher. The reporter always sees and answers their own.
+        """
+        report = self.get_issue_report(report_id, publisher_q=publisher_q, reporter=None if may_view else author)
         if not report:
             raise ItqanError(
                 error_name="report_not_found",
                 message=_("Issue report with ID {report_id} not found.").format(report_id=report_id),
                 status_code=404,
+            )
+        if not may_reply and report.reporter_id != author.pk:
+            raise ItqanError(
+                error_name="permission_denied",
+                message=_("You do not have permission to reply to issue reports."),
+                status_code=403,
             )
 
         clean_body = strip_tags(body).strip()
