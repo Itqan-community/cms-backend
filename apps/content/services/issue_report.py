@@ -227,9 +227,14 @@ class IssueReportService:
         publisher_q: Q | None = None,
         context: dict[str, Any] | None = None,
         update_context: bool = False,
+        reporter: User | None = None,
     ) -> ContentIssueReport:
-        """Update a report; ``context`` is applied only when ``update_context`` (so an explicit null clears it)."""
-        report = self.get_issue_report(report_id, publisher_q=publisher_q)
+        """Update a report; ``context`` is applied only when ``update_context`` (so an explicit null clears it).
+
+        With ``reporter``, only that user's own reports are found, as for reading one: someone who may not view a
+        publisher's reports cannot triage them either, nor learn their contents from the response.
+        """
+        report = self.get_issue_report(report_id, publisher_q=publisher_q, reporter=reporter)
         if not report:
             raise ItqanError(
                 error_name="report_not_found",

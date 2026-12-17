@@ -45,9 +45,11 @@ class IssueReportTriageTests(BaseTestCase):
             reporter=self.reporter, asset=asset, description="The ayah starts too late.", status="pending"
         )
 
-    def _member(self, email: str, publisher: Publisher, *permissions: PermissionChoice) -> User:
+    def _member(self, email: str, publisher: Publisher, *permissions: PermissionChoice, can_view: bool = True) -> User:
+        """A member of ``publisher`` with ``permissions``; triaging needs to see the reports, so they may view them."""
         user = User.objects.create_user(email=email, name="Member")
-        join(user, publisher, role(publisher, PermissionChoice.PORTAL_ACCESS, *permissions))
+        view = (PermissionChoice.PORTAL_VIEW_ISSUE_REPORTS,) if can_view else ()
+        join(user, publisher, role(publisher, PermissionChoice.PORTAL_ACCESS, *view, *permissions))
         return user
 
     def _patch(self, report: ContentIssueReport, body: dict, tenant: Publisher):
@@ -88,6 +90,26 @@ class IssueReportTriageTests(BaseTestCase):
         self.assertEqual(200, response.status_code, response.content)
         self.assertEqual("under_review", response.json()["status"])
 
+    def test_update_issue_report_where_editor_cannot_view_issue_reports_should_404_and_show_nothing(self):
+        # Arrange: may edit the recitation but not view its reports. Neither a status change nor an empty PATCH
+        # may change the report or return its contents (GET answers 404 for this user too).
+        editor = self._member(
+            "triage-blind@example.com", self.publisher, PermissionChoice.PORTAL_UPDATE_RECITATION, can_view=False
+        )
+        self.authenticate_user(editor)
+
+        for body in ({"status": "resolved"}, {}):
+            with self.subTest(body=body):
+                # Act
+                response, email = self._patch(self.report, body, self.publisher)
+
+                # Assert
+                self.assertEqual(404, response.status_code, response.content)
+                self.assertNotIn(self.report.description, response.content.decode())
+                email.assert_not_called()
+        self.report.refresh_from_db()
+        self.assertEqual("pending", self.report.status)
+
     def test_update_issue_report_where_member_lacks_edit_permission_should_403(self):
         # Arrange
         reader = self._member("triage-reader@example.com", self.publisher, PermissionChoice.PORTAL_READ_RECITATION)
@@ -104,11 +126,15 @@ class IssueReportTriageTests(BaseTestCase):
         email.assert_not_called()
 
     def test_update_issue_report_where_edit_permission_is_at_another_publisher_should_403(self):
-        # Arrange (an editor at the other publisher, and only a reader at the report's own)
+        # Arrange (an editor at the other publisher; at the report's own they may only view the reports)
         user = self._member(
             "triage-elsewhere@example.com", self.other_publisher, PermissionChoice.PORTAL_UPDATE_RECITATION
         )
-        join(user, self.publisher, role(self.publisher, PermissionChoice.PORTAL_ACCESS))
+        join(
+            user,
+            self.publisher,
+            role(self.publisher, PermissionChoice.PORTAL_ACCESS, PermissionChoice.PORTAL_VIEW_ISSUE_REPORTS),
+        )
         self.authenticate_user(user)
 
         # Act
