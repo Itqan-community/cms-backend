@@ -1,6 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
+from django.utils.translation import gettext_lazy as _
 from ninja import Schema
 from pydantic import Field
 
@@ -12,13 +13,14 @@ from apps.content.services.admin.recitation_quality_generation_service import re
 from apps.content.services.recitation import RecitationService
 from apps.content.services.recitation_quality_resolution import resolve_quality_for_asset
 from apps.content.services.validate_recitation_tracks_upload_service import ValidateRecitationTracksUploadService
-from apps.core.ninja_utils.errors import NinjaErrorResponse
+from apps.core.ninja_utils.errors import ItqanError, NinjaErrorResponse
 from apps.core.ninja_utils.permission_required import permission_required
 from apps.core.ninja_utils.request import Request
 from apps.core.ninja_utils.router import ItqanRouter
 from apps.core.ninja_utils.tags import NinjaTag
 from apps.core.permission_utils import permission_class
 from apps.core.permissions import PermissionChoice
+from apps.mixins.recitations_helpers import extract_surah_number_from_mp3_filename
 
 router = ItqanRouter(tags=[NinjaTag.RECITATIONS])
 
@@ -207,7 +209,8 @@ class UploadFinishOut(Schema):
         | NinjaErrorResponse[Literal["invalid_filename"]]
         | NinjaErrorResponse[Literal["invalid_surah_number"]]
         | NinjaErrorResponse[Literal["generated_quality_read_only"]]
-        | NinjaErrorResponse[Literal["invalid_bitrate"]],
+        | NinjaErrorResponse[Literal["invalid_bitrate"]]
+        | NinjaErrorResponse[Literal["upload_key_mismatch"]],
         401: NinjaErrorResponse[Literal["authentication_error"]],
         403: NinjaErrorResponse[Literal["permission_denied"]],
         404: NinjaErrorResponse[Literal["asset_not_found"]] | NinjaErrorResponse[Literal["quality_not_found"]],
@@ -230,6 +233,17 @@ def finish_upload(request: Request, data: UploadFinishIn):
         publisher_q=request.publisher_q(),
         expected_asset_id=asset.id,
     )
+    # The track goes where its storage key was opened for: the key was checked just above, the body was not.
+    if (data.quality_id is not None and data.quality_id != parts_of_key.quality_id) or (
+        extract_surah_number_from_mp3_filename(data.filename) != parts_of_key.surah_number
+    ):
+        raise ItqanError(
+            "upload_key_mismatch",
+            _(
+                "This upload was started for another surah or quality: finish it with the file name and quality it was started with."
+            ),
+            status_code=400,
+        )
     # Resolved before the multipart upload is completed, so an invalid bitrate leaves nothing behind.
     generation_bitrates = resolve_generation_bitrates(
         asset,
@@ -246,7 +260,7 @@ def finish_upload(request: Request, data: UploadFinishIn):
         filename=data.filename,
         duration_ms=data.duration_ms,
         size_bytes=data.size_bytes,
-        quality_id=data.quality_id,
+        quality_id=parts_of_key.quality_id,
         generation_bitrates_kbps=generation_bitrates,
     )
 

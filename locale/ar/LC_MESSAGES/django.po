@@ -101,6 +101,9 @@ msgstr "المورد ذو المعرف {slug} غير موجود."
 msgid "Quality {quality} not found."
 msgstr "لم يتم العثور على الجودة {quality}."
 
+msgid "This upload was started for another surah or quality: finish it with the file name and quality it was started with."
+msgstr "بدأ هذا الرفع لسورة أو جودة أخرى: أكمله باسم الملف والجودة اللذين بدأ بهما."
+
 #, python-brace-format
 msgid "Quality {slug} not found for this recitation."
 msgstr "لم يُعثر على الجودة {slug} في هذه التلاوة."
