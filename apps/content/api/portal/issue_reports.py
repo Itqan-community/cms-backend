@@ -15,7 +15,10 @@ from apps.core.ninja_utils.request import Request
 from apps.core.ninja_utils.router import ItqanRouter
 from apps.core.ninja_utils.searching_base import searching
 from apps.core.ninja_utils.tags import NinjaTag
+from apps.core.permission_utils import check_permission
+from apps.core.permissions import PermissionChoice
 from apps.publishers.middlewares.publisher_middleware import get_portal_publisher
+from apps.users.models import User
 
 router = ItqanRouter(tags=[NinjaTag.ISSUE_REPORTS])
 logger = logging.getLogger(__name__)
@@ -160,6 +163,22 @@ def _get_service() -> IssueReportService:
     return IssueReportService(IssueReportRepository())
 
 
+def _may(request: Request, permission: PermissionChoice) -> bool:
+    """Staff, or a member holding ``permission`` at the selected publisher (``X-Tenant``).
+
+    Without ``X-Tenant`` no publisher role counts, so a member sees only their own reports there.
+    """
+    if request.user.is_staff:
+        return True
+    publisher = get_portal_publisher(request)
+    return publisher is not None and check_permission(request.user, permission, publisher=publisher)
+
+
+def _own_reports_unless_viewer(request: Request) -> User | None:
+    """``None`` for a user who may view the selected publisher's reports, else the user (own reports only)."""
+    return None if _may(request, PermissionChoice.PORTAL_VIEW_ISSUE_REPORTS) else request.user
+
+
 @router.get("issue-report-assets/", response=list[IssueReportAssetOut])
 @paginate
 @ordering(ordering_fields=["name"])
@@ -202,7 +221,10 @@ def create_issue_report(request: Request, data: IssueReportCreateIn):
 @paginate
 @ordering(ordering_fields=["created_at", "status"])
 def list_issue_reports(request: Request, filters: IssueReportFilter = Query()):
-    return _get_service().get_issue_reports(publisher_q=request.publisher_q(), filters=filters)
+    """The selected publisher's reports with `portal_view_issue_reports` there (staff: all); else your own."""
+    return _get_service().get_issue_reports(
+        publisher_q=request.publisher_q(), filters=filters, reporter=_own_reports_unless_viewer(request)
+    )
 
 
 @router.get(
@@ -210,7 +232,10 @@ def list_issue_reports(request: Request, filters: IssueReportFilter = Query()):
     response={200: IssueReportOut, 404: NinjaErrorResponse[Literal["report_not_found"]]},
 )
 def get_issue_report(request: Request, report_id: int):
-    report = _get_service().get_issue_report(report_id, publisher_q=request.publisher_q())
+    """Needs `portal_view_issue_reports` at the selected publisher, unless it is your own report."""
+    report = _get_service().get_issue_report(
+        report_id, publisher_q=request.publisher_q(), reporter=_own_reports_unless_viewer(request)
+    )
     if not report:
         raise ItqanError(error_name="report_not_found", message=_("Issue report not found."), status_code=404)
     return report
@@ -255,8 +280,10 @@ def delete_issue_report(request: Request, report_id: int):
     response={200: list[IssueReportCommentOut], 404: NinjaErrorResponse[Literal["report_not_found"]]},
 )
 def list_issue_report_comments(request: Request, report_id: int):
-    """The report's comment thread, oldest first."""
-    report = _get_service().get_issue_report(report_id, publisher_q=request.publisher_q())
+    """The report's comment thread, oldest first. Needs `portal_view_issue_reports`, unless it is your own report."""
+    report = _get_service().get_issue_report(
+        report_id, publisher_q=request.publisher_q(), reporter=_own_reports_unless_viewer(request)
+    )
     if not report:
         raise ItqanError(error_name="report_not_found", message=_("Issue report not found."), status_code=404)
     comments = list(ContentIssueReportComment.objects.filter(report=report).select_related("author"))
@@ -270,12 +297,19 @@ def list_issue_report_comments(request: Request, report_id: int):
     response={
         201: IssueReportCommentOut,
         400: NinjaErrorResponse[Literal["comment_empty"]] | NinjaErrorResponse[Literal["comment_too_long"]],
+        403: NinjaErrorResponse[Literal["permission_denied"]],
         404: NinjaErrorResponse[Literal["report_not_found"]],
     },
 )
 def create_issue_report_comment(request: Request, report_id: int, data: IssueReportCommentIn):
+    """Needs `portal_reply_issue_reports` at the selected publisher, unless it is your own report."""
     logger.info(f"Adding issue report comment [report_id={report_id}, user_id={request.user.id}]")
     comment = _get_service().add_comment(
-        report_id=report_id, author=request.user, body=data.body, publisher_q=request.publisher_q()
+        report_id=report_id,
+        author=request.user,
+        body=data.body,
+        publisher_q=request.publisher_q(),
+        may_view=_may(request, PermissionChoice.PORTAL_VIEW_ISSUE_REPORTS),
+        may_reply=_may(request, PermissionChoice.PORTAL_REPLY_ISSUE_REPORTS),
     )
     return 201, comment

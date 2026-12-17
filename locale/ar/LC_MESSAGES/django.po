@@ -885,6 +885,9 @@ msgstr "يمكنك فقط حذف تقارير المشكلات الخاصة بك
 msgid "You can only delete pending issue reports."
 msgstr "يمكنك فقط حذف تقارير المشكلات المعلقة."
 
+msgid "You do not have permission to reply to issue reports."
+msgstr "ليست لديك صلاحية الرد على البلاغات."
+
 msgid "Write a comment before sending it."
 msgstr "اكتب تعليقًا قبل إرساله."
 

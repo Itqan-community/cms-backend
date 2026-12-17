@@ -55,6 +55,7 @@ READ_PERMISSIONS = (
     PermissionChoice.PORTAL_READ_TEXT_ASSET,
     PermissionChoice.PORTAL_READ_RECITATION,
     PermissionChoice.PORTAL_VIEW_ACCESS_REQUESTS,
+    PermissionChoice.PORTAL_VIEW_ISSUE_REPORTS,
     PermissionChoice.PORTAL_READ_USAGE,
     PermissionChoice.PORTAL_ACCESS_ALL_LANGUAGES,
 )
