@@ -27,8 +27,8 @@ From Claude, a publisher admin can create a recitation, upload its surah audio (
 | Tool | Arguments | Portal endpoint(s) | Permission |
 |---|---|---|---|
 | `create_recitation` | names and descriptions (ar/en), `reciter_id`, `qiraah_id`, `riwayah_id`, `madd_level`, `meem_behaviour`, `year`, `license`, `is_open_access`, `slug` | `POST /portal/recitations/` | `portal_create_recitation` |
-| `start_recitation_track_upload` | `recitation_id`, `filename` (`002.mp3`), `size_bytes`, `quality_id`?, `replace`? | `POST /portal/recitation-tracks/uploads/start/`; with `replace`: `POST .../validate-upload/`, and for a surah that has a draft track `DELETE /portal/recitation-tracks/`, first | update or create recitation; `replace` also needs delete recitation |
-| `finish_recitation_track_upload` | `recitation_id`, `filename`, `key`, `upload_id`, `size_bytes`, `parts` [{`part_number`, `etag`}], `duration_ms`?, `generate_lower_qualities`? | `POST /portal/recitation-tracks/uploads/finish/` (completes the R2 upload, creates the track, rebuilds the JSON) | update or create recitation |
+| `start_recitation_track_upload` | `recitation_id`, `filename` (`002.mp3`), `size_bytes`, `quality_id`?, `replace`? | `POST /portal/recitation-tracks/uploads/start/` (with `replace`, it deletes nothing; see Replace below) | update or create recitation; `replace` also needs delete recitation |
+| `finish_recitation_track_upload` | `recitation_id`, `filename`, `key`, `upload_id`, `parts` [{`part_number`, `etag`}], `duration_ms`?, `generate_lower_qualities`?, `replace`? | `POST /portal/recitation-tracks/uploads/finish/` (completes the R2 upload, swaps out the old draft track with `replace`, creates the track, rebuilds the JSON). No size: the portal reads the stored object's | update or create recitation; `replace` also needs delete recitation |
 | `abort_recitation_track_upload` | `key`, `upload_id` | `POST /portal/recitation-tracks/uploads/abort/` | update or create recitation |
 | `upload_recitation_timings` | `recitation_id`, `quality_id`?, `surahs` (timing objects) | `POST /portal/timing/upload/` (multipart, one file per object) | `portal_upload_timing` |
 
@@ -43,7 +43,7 @@ Audio can't go in tool arguments (the MCP body limit is 1 MiB, and the model wou
 
 Parts are signed in the tool rather than with one in-process call to `sign-part/` per part. Signing is local (no network, no query). The key was issued a moment earlier by the portal's start call, which already checked the user, the publisher and the recitation. A file of N parts would otherwise cost N extra portal calls (about 5 queries each).
 
-Part size: 8 MiB (the web app's chunk), raised so that a file has at most 20 parts (all parts but the last the same size, as R2 requires). Files up to 1 GiB. URLs last 1 hour.
+Part size: 8 MiB (the web app's chunk), raised so that a file has at most 20 parts (all parts but the last the same size, as R2 requires; the last can be smaller, down to 1 byte). Files up to 1 GiB. URLs last 1 hour.
 
 `finish` takes the quality from the storage key (not from an argument) and refuses a file name whose surah differs from the key's, so the track row always matches its file.
 
@@ -51,7 +51,7 @@ Part size: 8 MiB (the web app's chunk), raised so that a file has at most 20 par
 
 ## 5. Timings
 
-Timings are small JSON, so they travel in the arguments: `surahs` is a list of timing objects in the portal's upload format (one per surah: `surah_number`, `ayahs` with `start`/`end` in seconds and optional `words`, optional `breath_groups`; Munajjam v1/v2). The tool sends each object as one JSON file to the portal's upload endpoint, so it is parsed and checked exactly like a portal upload: riwayah check, `audio_sha256` manifest check, end before start, missing tracks. One bad file rolls back the whole upload, and the tool returns the portal's per-file errors. Word timings come in the ayahs' `words` arrays, as in the portal file. Limits: 114 objects per call, and the whole request must stay under the endpoint's 1 MiB.
+Timings are small JSON, so they travel in the arguments: `surahs` is a list of timing objects in the portal's upload format (one per surah: `surah_number`, `ayahs` with `start`/`end` in seconds and optional `words`, optional `breath_groups`; Munajjam v1/v2). The tool sends each object as one JSON file to the portal's upload endpoint, so it is parsed and checked exactly like a portal upload: riwayah check, `audio_sha256` manifest check, end before start, missing tracks. One bad file (or two files for one surah) rolls back the whole upload, and the tool returns the portal's per-file errors. A surah with no draft track is not an error: the portal skips it, lists it in `missing_tracks` and still saves the other surahs' timings. Word timings come in the ayahs' `words` arrays, as in the portal file. Limits: 114 objects per call, and the whole request must stay under the endpoint's 1 MiB.
 
 ## 6. Results
 

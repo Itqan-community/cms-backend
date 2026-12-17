@@ -63,7 +63,7 @@ Write tools need `mcp:write`:
 - **Write:** `start_recitation_track_upload`: start uploading one surah's MP3 (named like `002.mp3`). It answers with a signed upload URL for each part of the file. With `replace`, it starts a replacement of that surah's draft track. Claude is told to ask you first.
 - **Write:** `finish_recitation_track_upload`: finish the upload with each part's `ETag`. This creates the surah's track. When replacing, this is the moment the old draft track and its timings are deleted, in the same step that saves the new one: an upload that fails or is cancelled deletes nothing.
 - **Write:** `abort_recitation_track_upload`: cancel an unfinished upload.
-- **Write:** `upload_recitation_timings`: upload ayah timings, with word timings, for surahs that have their audio. One timing object per surah, in the same format as a timing file in the portal. It replaces the timings of those ayahs.
+- **Write:** `upload_recitation_timings`: upload ayah timings, with word timings, for surahs that have their audio. One timing object per surah, in the same format as a timing file in the portal. It replaces the timings of those ayahs. **If an ayah's times change and the object has no word or breath-group timings, the surah's stored word and breath-group timings are deleted**, because they no longer line up. If no ayah's times change, the levels the object leaves out are kept.
 
 These tools need the same permission in the portal as doing it there yourself (create recitation, update recitation, delete recitation to replace a track, upload timings). Everything they do goes into the recitation's draft. Apps get it only when someone publishes a version in the portal.
 
@@ -73,15 +73,17 @@ There are no tools to delete (other than replacing a surah's draft track), publi
 
 Audio does not go through the MCP connection. Claude uploads the file straight to Fanar's file storage, the same way the portal does:
 
-1. `start_recitation_track_upload` with the file name and its exact size in bytes. The answer lists the parts: each has a byte range and a URL that works for one hour. Parts are 8 MiB or larger, and a file has at most 20 of them. Files can be up to 1 GiB.
+1. `start_recitation_track_upload` with the file name and its exact size in bytes. The answer lists the parts: each has a byte range and a URL that works for one hour. Every part but the last is 8 MiB or larger; the last one can be smaller (even 1 byte). A file has at most 20 parts. Files can be up to 1 GiB.
 2. Claude sends each part's bytes to its URL with an HTTP `PUT`, for example `curl -sS -D - -o /dev/null --upload-file part1 '<url>'`, and keeps the `ETag` header of each answer.
-3. `finish_recitation_track_upload` with the key, upload id, size and the parts' numbers and ETags.
+3. `finish_recitation_track_upload` with the recitation id, file name, key and upload id that start returned, and the parts' numbers and ETags. Fanar measures the stored file's size itself.
+
+To replace a surah's draft track, pass `replace=true` to both start and finish. Without it at finish, the upload is refused as a duplicate and the new file is deleted.
 
 This needs a Claude that can run commands and reach the storage host (`*.r2.cloudflarestorage.com`), such as Claude Code. On claude.ai it works only if code execution may reach that host.
 
 ### Uploading timings
 
-Timings are small, so they go in the tool call itself. Send a few surahs per call: a call must stay under 1 MB. Each timing object is checked exactly like a timing file uploaded in the portal. If one is wrong, nothing is saved, and the answer says which file and why.
+Timings are small, so they go in the tool call itself. Send a few surahs per call: a call must stay under 1 MB. Each timing object is checked exactly like a timing file uploaded in the portal. If one is wrong, or two objects are for the same surah, nothing is saved, and the answer says which file and why. A surah with no draft audio track is different: it is skipped and listed in `missing_tracks`, and the other surahs' timings are saved.
 
 ## Scopes
 
