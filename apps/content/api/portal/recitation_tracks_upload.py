@@ -187,13 +187,18 @@ class UploadPartIn(Schema):
     part_number: int = Field(alias="PartNumber")
 
 
+# The duration column's range (PostgreSQL integer): a larger value would fail only after the upload completes.
+MAX_DB_INTEGER = 2_147_483_647
+
+
 class UploadFinishIn(Schema):
     asset_id: int
     filename: str
     key: str
     upload_id: str
     parts: list[UploadPartIn]
-    duration_ms: int | None = None
+    # The column's range; 0 or omitted means "measure it on the server".
+    duration_ms: int | None = Field(None, ge=0, le=MAX_DB_INTEGER)
     size_bytes: int | None = None
     quality_id: int | None = None
     generate_lower_qualities: bool | None = Field(
