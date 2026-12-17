@@ -74,28 +74,36 @@ class TextMatcher:
         self.strict = [_letters(word) for word in self.words]
         self.loose = [_loose(key) for key in self.strict]
         self.cursor = 0
-        self.split_word: int | None = None  # a word whose first part was the last match
+        self.split_word: int | None = None  # a word whose start was matched, not yet its end
+        self.split_done = ("", "")  # the letters of it matched so far, in either spelling
 
-    def match(self, text: str, low: int = 0, high: int | None = None) -> tuple[int, int] | None:
-        """0-based ``(first, last)`` word of ``text`` within ``words[low:high]``, or None."""
+    def match(
+        self, text: str, low: int = 0, high: int | None = None, following: str | None = None
+    ) -> tuple[int, int] | None:
+        """0-based ``(first, last)`` word of ``text`` within ``words[low:high]``, or None.
+        ``following`` is the next timed text, if known: it tells a pause inside a word from a
+        skipped word."""
         high = len(self.words) if high is None else high
         target = _letters(text)
         if not target:
             return None
         loose = _loose(target)
+        # 1. The next part of a word split at the last match.
+        span = self._continue_word(target, loose, low, high)
+        if span is not None:
+            self.cursor = span[1] + 1
+            return span
         strict_spans = _spans(self.strict, target, low, high)
         loose_spans = _spans(self.loose, loose, low, high)
         split_word = None
-        # 1. The words where the recitation has reached, in either spelling.
+        # 2. The words where the recitation has reached, in either spelling.
         span = next((sp for sp in strict_spans + loose_spans if sp[0] == self.cursor), None)
-        # 2. The rest of a word split at the last match.
-        if span is None:
-            span = self._rest_of_word(self.strict, target, low, high) or self._rest_of_word(
-                self.loose, loose, low, high
-            )
-        # 3. The same spelling elsewhere (a repetition, or a skipped word).
+        # 3. The same spelling elsewhere (a repetition, or a skipped word); but not further on
+        #    when the word reached starts with it and the next text goes on with that word.
         if span is None:
             span = _pick(strict_spans, self.cursor)
+            if span is not None and span[0] > self.cursor and self._starts_word(target, following, low, high):
+                span = None
         # 4. The start of the next word (the reciter paused inside it).
         if span is None:
             split_word = self._start_of_word(self.strict, target, low, high)
@@ -106,6 +114,7 @@ class TextMatcher:
         if span is None:
             span = _pick(loose_spans, self.cursor)
         self.split_word = split_word
+        self.split_done = (target, loose) if split_word is not None else ("", "")
         if span is not None:
             self.cursor = span[1] + 1
         return span
@@ -115,14 +124,35 @@ class TextMatcher:
         word number), so the following text is looked for after it."""
         self.cursor = span[1] + 1
         self.split_word = None
+        self.split_done = ("", "")
 
-    def _rest_of_word(self, keys: list[str], part: str, low: int, high: int) -> tuple[int, int] | None:
-        """The word whose start was the last match, when ``part`` ends it: a reciter's pause
-        inside one written word (e.g. لَّوۡمَا timed as "لو" + "ما")."""
+    def _continue_word(self, target: str, loose: str, low: int, high: int) -> tuple[int, int] | None:
+        """The word whose start was matched, when ``target`` goes on with it: a reciter's pause
+        inside one written word (e.g. لَّوۡمَا timed as "لو" + "ما", or a word in three parts).
+        The word stays open until its last letters are matched."""
         split = self.split_word
-        if part and split is not None and low <= split < high and keys[split].endswith(part):
-            return (split, split)
+        if split is None or not low <= split < high:
+            return None
+        for keys, done, part in ((self.strict, self.split_done[0], target), (self.loose, self.split_done[1], loose)):
+            joined = done + part
+            if part and keys[split].startswith(joined):
+                if joined == keys[split]:
+                    self.split_word, self.split_done = None, ("", "")
+                else:
+                    self.split_done = (self.split_done[0] + target, self.split_done[1] + loose)
+                return (split, split)
         return None
+
+    def _starts_word(self, target: str, following: str | None, low: int, high: int) -> bool:
+        """Whether the word reached starts with ``target`` and ``following`` goes on with it."""
+        word = self.cursor
+        rest = _letters(following or "")
+        if not rest or not low <= word < high:
+            return False
+        return any(
+            len(keys[word]) > len(part) and keys[word].startswith(part + more)
+            for keys, part, more in ((self.strict, target, rest), (self.loose, _loose(target), _loose(rest)))
+        )
 
     def _start_of_word(self, keys: list[str], part: str, low: int, high: int) -> int | None:
         """The next word, when ``part`` is only its start."""
@@ -140,13 +170,16 @@ def place_words(entries: list[dict], ayah_texts: dict[int, str]) -> None:
     ayah. A word the file numbered itself (format v1) keeps that number when its text does not
     match. ``ayah_texts`` maps ayah number to our text, for the entries' surah."""
     matchers: dict[str, TextMatcher | None] = {}
-    for entry in entries:
+    for index, entry in enumerate(entries):
         key = entry["ayah_key"]
         if key not in matchers:
             ayah_text = ayah_texts.get(int(key.rsplit(":", 1)[-1]))
             matchers[key] = TextMatcher(quran_words(ayah_text)) if ayah_text else None
         matcher = matchers[key]
-        span = matcher.match(entry["text"]) if matcher else None
+        following = (
+            entries[index + 1]["text"] if index + 1 < len(entries) and entries[index + 1]["ayah_key"] == key else None
+        )
+        span = matcher.match(entry["text"], following=following) if matcher else None
         known = entry.get("position")
         if span is None and matcher and known and 1 <= known <= len(matcher.words):
             span = (known - 1, known - 1)
