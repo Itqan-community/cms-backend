@@ -342,12 +342,13 @@ UPLOAD_TOOLS: tuple[Tool, ...] = (
     write_tool(
         "upload_recitation_timings",
         "Upload ayah timings, with word timings in each ayah's words, for surahs whose tracks are uploaded. "
-        "Replaces those ayahs' timings. Word timings, or breath groups, an object includes replace all of the "
-        "surah's stored ones of that level, so send every one to keep. A word or breath group without a usable "
-        "start and end time (or a breath group without ayah_numbers) is skipped, not kept, and counted in "
-        "words_skipped or sentences_skipped. If an ayah is added or its times change, "
-        "the surah's stored word and breath-group timings are deleted unless the object sends new ones; otherwise "
-        "levels it leaves out are kept. A surah with no audio track is skipped and listed in "
+        "Replaces those ayahs' timings. Word timings and breath groups are handled separately: a level with at "
+        "least one usable entry replaces all of the surah's stored ones of that level, so send every one to keep. A "
+        "word or breath group without a usable start and end time (or a breath group without ayah_numbers) is "
+        "skipped, not kept, and counted in words_skipped or sentences_skipped. A level with no usable entries "
+        "counts as left out. If an ayah is added or its times change, each level left out is deleted (word timings "
+        "without breath groups delete the stored breath groups); otherwise levels left out are kept. "
+        "A surah with no audio track is skipped and listed in "
         "missing_tracks. The request must stay under 1 MB." + _DRAFT,
         UploadTimingsIn,
         upload_recitation_timings,
