@@ -428,6 +428,59 @@ class RecitationUploadToolsTests(BaseTestCase):
         )
         self.assertEqual(3600, upload["expires_in_seconds"])
 
+    def test_start_upload_where_signing_fails_should_abort_the_opened_upload(self) -> None:
+        # Arrange: R2 opened the upload, then signing the second part fails.
+        def sign(key: str, upload_id: str, part_number: int, **kwargs: Any) -> dict[str, str]:
+            if part_number == 2:
+                raise RuntimeError("signing failed")
+            return {"url": "https://r2.example.test/part"}
+
+        # Act
+        with (
+            self._patch_start(),
+            patch.object(
+                AssetRecitationAudioTracksDirectUploadService,
+                AssetRecitationAudioTracksDirectUploadService.sign_part.__name__,
+                side_effect=sign,
+            ),
+            patch.object(
+                AssetRecitationAudioTracksDirectUploadService,
+                AssetRecitationAudioTracksDirectUploadService.abort_upload.__name__,
+            ) as abort,
+        ):
+            result = self._call(
+                "start_recitation_track_upload",
+                {"recitation_id": self.recitation.id, "filename": "002.mp3", "size_bytes": 20 * MIB},
+            )
+
+        # Assert: the client got no upload id, so the upload it could never finish or abort is aborted here.
+        self.assertTrue(result["isError"], result)
+        abort.assert_called_once_with(key=self._key(2), upload_id="upload-1")
+
+    def test_start_upload_where_signing_and_abort_fail_should_still_be_error(self) -> None:
+        # Act
+        with (
+            self._patch_start(),
+            patch.object(
+                AssetRecitationAudioTracksDirectUploadService,
+                AssetRecitationAudioTracksDirectUploadService.sign_part.__name__,
+                side_effect=RuntimeError("signing failed"),
+            ),
+            patch.object(
+                AssetRecitationAudioTracksDirectUploadService,
+                AssetRecitationAudioTracksDirectUploadService.abort_upload.__name__,
+                side_effect=RuntimeError("abort failed"),
+            ) as abort,
+        ):
+            result = self._call(
+                "start_recitation_track_upload",
+                {"recitation_id": self.recitation.id, "filename": "002.mp3", "size_bytes": 20 * MIB},
+            )
+
+        # Assert: the stuck-upload cleanup is left to take it.
+        self.assertTrue(result["isError"], result)
+        abort.assert_called_once()
+
     def test_start_upload_where_file_is_large_should_cap_the_part_count(self) -> None:
         # Arrange: 500 MiB would be 63 parts of 8 MiB.
         size = 500 * MIB

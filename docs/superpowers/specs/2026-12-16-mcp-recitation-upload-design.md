@@ -41,7 +41,7 @@ Audio can't go in tool arguments (the MCP body limit is 1 MiB, and the model wou
 3. `finish_recitation_track_upload` sends the ETags to the portal's finish endpoint. That completes the upload, creates the draft track (waveform and lower-bitrate copies are queued as in the portal) and rebuilds the recitations JSON.
 4. `abort_recitation_track_upload` drops an unfinished upload. Uploads left behind are also cleaned up by the existing stuck-upload task.
 
-Parts are signed in the tool rather than with one in-process call to `sign-part/` per part. Signing is local (no network, no query). The key was issued a moment earlier by the portal's start call, which already checked the user, the publisher and the recitation. A file of N parts would otherwise cost N extra portal calls (about 5 queries each).
+Parts are signed in the tool rather than with one in-process call to `sign-part/` per part. Signing is local (no network, no query). The key was issued a moment earlier by the portal's start call, which already checked the user, the publisher and the recitation. A file of N parts would otherwise cost N extra portal calls (about 5 queries each). If signing fails after R2 opened the upload, the tool aborts that upload before returning the error, since the client never got its `upload_id` (if the abort fails too, the stuck-upload cleanup takes it). A request cut off after start but before the answer reaches the client leaves the upload to that cleanup as well.
 
 Part size: 8 MiB (the web app's chunk), raised so that a file has at most 20 parts (all parts but the last the same size, as R2 requires; the last can be smaller, down to 1 byte). Files up to 1 GiB. URLs last 1 hour.
 
