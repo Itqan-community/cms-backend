@@ -95,7 +95,7 @@ Timings are small, so they go in the tool call itself. Send a few surahs per cal
 - Every sign-in is its own connection, with its own publisher and scopes. claude.ai, Claude Desktop and mobile share one connection, because they use the connectors of your Claude account. Claude Code has its own, one per machine you sign in on.
 - You can have up to 10 active connections. To add another, revoke one first.
 - A connection that is not used for 90 days is revoked automatically. Connect again to use it.
-- To revoke a connection yourself, open your profile in Fanar. It stops working at once. Your other connections keep working.
+- To revoke a connection yourself, open your profile in Fanar. It stops working at once. Your other connections keep working. One exception: upload links it was already given go straight to file storage, which doesn't check the connection, so its client can still send those file parts until the links expire (one hour at most). It can't finish the upload, so nothing reaches the recitation, and the unfinished upload is cleaned up later.
 - To work on another publisher, connect again and pick that publisher.
 
 ## Audit
