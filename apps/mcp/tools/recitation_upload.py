@@ -13,6 +13,7 @@ Design: ``docs/superpowers/specs/2026-12-16-mcp-recitation-upload-design.md``. O
 """
 
 import json
+import logging
 import math
 from typing import Any
 
@@ -42,6 +43,8 @@ from apps.mixins.recitations_helpers import extract_surah_number_from_mp3_filena
 
 _MIB = 1024 * 1024
 UPLOADS = "/portal/recitation-tracks/uploads"
+
+logger = logging.getLogger(__name__)
 
 
 def _send(ctx: McpContext, method: str, path: str, body: dict[str, Any]) -> Any:
@@ -112,22 +115,27 @@ def start_recitation_track_upload(ctx: McpContext, args: StartTrackUploadIn) -> 
     part_size = _part_size(args.size_bytes)
     storage = AssetRecitationAudioTracksDirectUploadService()
     parts = []
-    for index in range(math.ceil(args.size_bytes / part_size)):
-        signed = storage.sign_part(
-            key=started["key"],
-            upload_id=started["upload_id"],
-            part_number=index + 1,
-            expires_in=MCP_UPLOAD_URL_SECONDS,
-        )
-        first = index * part_size
-        parts.append(
-            {
-                "part_number": index + 1,
-                "first_byte": first,
-                "last_byte": min(first + part_size, args.size_bytes) - 1,
-                "url": signed["url"],
-            }
-        )
+    try:
+        for index in range(math.ceil(args.size_bytes / part_size)):
+            signed = storage.sign_part(
+                key=started["key"],
+                upload_id=started["upload_id"],
+                part_number=index + 1,
+                expires_in=MCP_UPLOAD_URL_SECONDS,
+            )
+            first = index * part_size
+            parts.append(
+                {
+                    "part_number": index + 1,
+                    "first_byte": first,
+                    "last_byte": min(first + part_size, args.size_bytes) - 1,
+                    "url": signed["url"],
+                }
+            )
+    except Exception:
+        # R2 opened the upload but the client never gets its id, so it could neither finish nor abort it.
+        _abort_unreturned_upload(storage, started)
+        raise
     return {
         "recitation_id": args.recitation_id,
         "filename": args.filename,
@@ -150,6 +158,14 @@ def start_recitation_track_upload(ctx: McpContext, args: StartTrackUploadIn) -> 
             "call abort_recitation_track_upload instead to give up."
         ),
     }
+
+
+def _abort_unreturned_upload(storage: AssetRecitationAudioTracksDirectUploadService, started: dict[str, Any]) -> None:
+    """Best effort: if this abort fails too, the stuck-upload cleanup takes the upload later."""
+    try:
+        storage.abort_upload(key=started["key"], upload_id=started["upload_id"])
+    except Exception:
+        logger.exception(f"Could not abort an MCP upload whose start failed [key={started['key']}]")
 
 
 def _start_error_text(response: PortalResponse) -> str:
