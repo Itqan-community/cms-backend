@@ -315,7 +315,9 @@ def finish_upload(request: Request, data: UploadFinishIn):
         try:
             sync_recitations_json_task.delay(asset_id=asset.id, quality_id=result["qualityId"])
         except Exception:
-            logger.exception(f"Could not queue the recitations JSON rebuild [asset_id={asset.id}]")
+            logger.exception(
+                f"Could not queue the recitations JSON rebuild [asset_id={asset.id}, quality_id={result['qualityId']}]"
+            )
 
     return UploadFinishOut(
         track_id=result["trackId"],
