@@ -19,7 +19,9 @@ from django.utils.translation import gettext_lazy as _
 
 from apps.content.models import Asset, AssetVersion, CategoryChoice, RecitationSurahTrack, StatusChoice
 from apps.content.repositories.asset_preview import AssetPreviewRepository
+from apps.content.services.recitation_timing_levels import RecitationTimingLevelService, TimingLevelName
 from apps.core.ninja_utils.errors import ItqanError
+from apps.core.utils.consistent_reads import consistent_reads
 from apps.core.utils.media_urls import public_media_url
 from apps.quran.models import Ayah
 
@@ -70,6 +72,40 @@ class AssetPreviewService:
                 status_code=404,
             )
         return [(track, self._file_url(asset, track.audio_file, request)) for track in tracks]
+
+    def recitation_timings(
+        self, asset: Asset, surah_number: int, level: TimingLevelName, track_id: int | None = None
+    ) -> dict:
+        """One preview surah's timings at one level, plus its ayahs' text, so the gallery can
+        highlight what is being recited. Only the surahs the preview plays are served.
+        ``track_id`` (from the preview's track) names the recording being played: if the preview
+        no longer offers it (another quality became the default), nothing is served rather than
+        another recording's timings, and the follow-along says it is unavailable. Without it, the
+        current preview's. Read from one snapshot, so the track and its timing rows agree."""
+        with consistent_reads():
+            return self._recitation_timings(asset, surah_number, level, track_id)
+
+    def _recitation_timings(
+        self, asset: Asset, surah_number: int, level: TimingLevelName, track_id: int | None
+    ) -> dict:
+        tracks = []
+        if asset.category == CategoryChoice.RECITATION and asset.status == StatusChoice.READY:
+            tracks = self.repo.first_default_tracks(asset, PREVIEW_TRACKS)
+        track = next((t for t in tracks if t.surah_number == surah_number), None)
+        if track is not None and track_id is not None and track.pk != track_id:
+            track = None
+        if track is None:
+            raise ItqanError(
+                error_name="recitation_preview_unavailable",
+                message=_("This surah is not in the recitation's preview."),
+                status_code=404,
+            )
+        ayah_texts = self.repo.surah_ayah_texts(surah_number)
+        payload = RecitationTimingLevelService().preview(track, level, ayah_texts)
+        payload["ayahs"] = [
+            {"ayah_key": f"{surah_number}:{number}", "text": text} for number, text in sorted(ayah_texts.items())
+        ]
+        return payload
 
     def font(self, asset: Asset, language: str | None, request: HttpRequest) -> FontPreview:
         """The published version's font file (pulled out of a zip upload) and Al-Fatiha

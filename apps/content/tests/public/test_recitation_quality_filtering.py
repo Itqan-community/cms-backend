@@ -1,4 +1,6 @@
+import hashlib
 import json
+from types import SimpleNamespace
 
 from django.core.cache import cache as django_cache
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -7,7 +9,12 @@ from django.test.utils import CaptureQueriesContext
 from model_bakery import baker
 from oauth2_provider.models import Application
 
-from apps.content.cache import DEFAULT_QUALITY_CACHE_TOKEN, quality_cache_token, recitation_response_cache_key
+from apps.content.cache import (
+    DEFAULT_QUALITY_CACHE_TOKEN,
+    invalidate_recitation_quality_cache,
+    quality_cache_token,
+    recitation_response_cache_key,
+)
 from apps.content.models import (
     Asset,
     CategoryChoice,
@@ -17,7 +24,7 @@ from apps.content.models import (
     StatusChoice,
 )
 from apps.content.tests.served_tracks import ServeNewRecitationsMixin, serve_quality, served_track
-from apps.core.ninja_utils.paginations import DEFAULT_PAGE_SIZE
+from apps.core.ninja_utils.paginations import DEFAULT_PAGE_SIZE, PUBLIC_RECITATION_MAX_PAGE_SIZE
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
 from apps.users.models import User
@@ -36,7 +43,7 @@ class QualityCacheTokenTest(BaseTestCase):
 
     def test_quality_cache_token_where_value_is_slug_shaped_should_pass_through(self):
         # Arrange / Act / Assert - keeps Redis keys readable in the common case
-        self.assertEqual("with-echo", quality_cache_token("with-echo"))
+        self.assertEqual("s~with-echo", quality_cache_token("with-echo"))
 
     def test_quality_cache_token_where_value_has_spaces_should_be_key_safe(self):
         # Arrange / Act
@@ -44,7 +51,8 @@ class QualityCacheTokenTest(BaseTestCase):
 
         # Assert
         self.assertNotIn(" ", token)
-        self.assertTrue(token.isalnum())
+        self.assertTrue(token.startswith("h~"))
+        self.assertTrue(token[2:].isalnum())
 
     def test_quality_cache_token_where_value_is_arabic_should_be_key_safe(self):
         # Arrange / Act
@@ -54,14 +62,46 @@ class QualityCacheTokenTest(BaseTestCase):
         self.assertTrue(token.isascii())
         self.assertNotIn(" ", token)
 
-    def test_quality_cache_token_where_case_differs_should_produce_same_token(self):
-        # Arrange / Act / Assert - name matching is case-insensitive, so these resolve
-        # to the same quality and must not occupy two cache entries
-        self.assertEqual(quality_cache_token("With echo"), quality_cache_token("WITH ECHO"))
+    def test_quality_cache_token_where_case_differs_should_keep_the_values_apart(self):
+        # Arrange / Act / Assert - an exact slug wins over a case-insensitive name, so
+        # `with-echo` (a slug) and `With-Echo` (another quality's name) can resolve to
+        # different qualities and must not share a cached response
+        self.assertNotEqual(quality_cache_token("with-echo"), quality_cache_token("With-Echo"))
+
+    def test_quality_cache_token_where_value_spells_the_omitted_token_should_not_share_it(self):
+        # Arrange / Act / Assert
+        for value in (DEFAULT_QUALITY_CACHE_TOKEN, "__default__", "default"):
+            self.assertNotEqual(quality_cache_token(None), quality_cache_token(value), value)
+
+    def test_quality_cache_token_where_slug_equals_a_hashed_token_should_not_share_it(self):
+        # Arrange: a name that is hashed, and a slug spelling that hash out
+        hashed = quality_cache_token("With echo")
+        slug = hashed.removeprefix("h~")
+
+        # Act / Assert
+        self.assertNotEqual(hashed, quality_cache_token(slug))
 
     def test_quality_cache_token_where_values_differ_should_produce_different_tokens(self):
         # Arrange / Act / Assert
         self.assertNotEqual(quality_cache_token("With echo"), quality_cache_token("Without echo"))
+
+    def test_invalidate_recitation_quality_cache_where_old_workers_cached_the_quality_should_delete_their_entries(
+        self,
+    ):
+        # Arrange: first-page entries in the format before v4, keyed by the folded token
+        quality = SimpleNamespace(slug="with-echo", name="With Echo", name_ar="مع صدى", name_en="With Echo")
+        legacy_keys = [
+            f"public_recitation_resp:v2:7:{token}:1:{size}"
+            for token in ("with-echo", hashlib.blake2b(b"with echo", digest_size=8).hexdigest())
+            for size in (DEFAULT_PAGE_SIZE, PUBLIC_RECITATION_MAX_PAGE_SIZE)
+        ]
+        django_cache.set_many(dict.fromkeys(legacy_keys, b"[]"))
+
+        # Act
+        invalidate_recitation_quality_cache(7, quality)
+
+        # Assert
+        self.assertEqual(django_cache.get_many(legacy_keys), {})
 
     def test_quality_cache_token_where_value_is_very_long_should_stay_short(self):
         # Arrange / Act - memcached caps keys at 250 chars
@@ -288,12 +328,13 @@ class PublicRecitationQualityFilteringTest(ServeNewRecitationsMixin, BaseTestCas
             self.asset.id, page=1, page_size=DEFAULT_PAGE_SIZE, quality_slug=DEFAULT_QUALITY_CACHE_TOKEN
         )
         echo_key = recitation_response_cache_key(
-            self.asset.id, page=1, page_size=DEFAULT_PAGE_SIZE, quality_slug="with-echo"
+            self.asset.id, page=1, page_size=DEFAULT_PAGE_SIZE, quality_slug=quality_cache_token("with-echo")
         )
         self.assertNotEqual(default_key, echo_key)
 
-        cached_default = json.loads(django_cache.get(default_key))
-        cached_echo = json.loads(django_cache.get(echo_key))
+        # Each entry is `(generation, body)`
+        cached_default = json.loads(django_cache.get(default_key)[1])
+        cached_echo = json.loads(django_cache.get(echo_key)[1])
         self.assertEqual(2, cached_default["count"])
         self.assertEqual(1, cached_echo["count"])
 

@@ -14,7 +14,11 @@ from django.test import override_settings
 from model_bakery import baker
 from oauth2_provider.models import Application
 
-from apps.content.cache import recitation_asset_meta_cache_key, recitation_range_cache_key
+from apps.content.cache import (
+    DEFAULT_QUALITY_CACHE_TOKEN,
+    recitation_asset_meta_cache_key,
+    recitation_range_cache_key,
+)
 from apps.content.models import Asset, CategoryChoice, RecitationAyahTiming, RecitationSurahTrack, StatusChoice
 from apps.content.services.recitation_range import BUILD_VERSION, RecitationRangeService
 from apps.content.tests.ffmpeg import ffmpeg_failing_with_non_utf8_stderr
@@ -131,7 +135,7 @@ class RecitationRangeTest(BaseTestCase):
         self.authenticate_client(self.app)
         first = self.client.get(self._url())
         self.assertEqual(200, first.status_code, first.content)
-        cache_key = recitation_range_cache_key(self.asset.id, 1, 1, 2, "__default__")
+        cache_key = recitation_range_cache_key(self.asset.id, 1, 1, 2, DEFAULT_QUALITY_CACHE_TOKEN)
         self.assertIsNotNone(django_cache.get(cache_key))
 
         # Act: block the repository - a cache hit must not touch the DB.
