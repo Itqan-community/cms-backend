@@ -21,12 +21,24 @@ class AuthorizationSummaryOut(Schema):
     )
     scopes: list[str] = Field(description="Requested scopes. Offer mcp:write as an opt-in that is off by default.")
     publishers: list[PublisherChoiceOut] = Field(description="Publishers the user may connect, by name.")
+    is_staff: bool = Field(
+        description="True for an Itqan staff user, who reaches every publisher: say so next to the "
+        "all-publishers choice."
+    )
     redirect_host: str = Field(description="Host the browser returns to after the decision.")
 
 
 class AuthorizationDecisionIn(Schema):
     query: str = Field(description="The authorize request's query string, exactly as the consent page got it.")
-    publisher_id: int
+    publisher_ids: list[int] = Field(
+        default_factory=list,
+        description="Publishers this connection covers (at least one unless all_publishers). Ignored on deny "
+        "and when all_publishers is true.",
+    )
+    all_publishers: bool = Field(
+        default=False,
+        description="Cover every publisher the user can reach now or later; no publisher_ids are stored.",
+    )
     scopes: list[str] = Field(description="Granted scopes: a subset of the requested ones that includes mcp:read.")
     allow: bool
 
@@ -39,7 +51,10 @@ class McpConnectionOut(Schema):
     id: int
     client_host: str | None
     client_name: str
-    publisher_name: str
+    publishers: list[PublisherChoiceOut] = Field(
+        description="Publishers the connection was granted, by name. Empty when all_publishers."
+    )
+    all_publishers: bool = Field(description="True when it covers every publisher the user can reach, live.")
     scopes: list[str]
     created_at: AwareDatetime
     last_used_at: AwareDatetime | None
@@ -53,8 +68,9 @@ class McpConnectionOut(Schema):
         return obj.application.name
 
     @staticmethod
-    def resolve_publisher_name(obj: McpConnection) -> str:
-        return obj.publisher.name
+    def resolve_publishers(obj: McpConnection) -> list[PublisherChoiceOut]:
+        # Prefetched by name; empty for an all-publishers connection.
+        return [PublisherChoiceOut(id=p.id, name=p.name) for p in obj.publishers.all()]
 
     @staticmethod
     def resolve_scopes(obj: McpConnection) -> list[str]:

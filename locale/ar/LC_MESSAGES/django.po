@@ -1434,12 +1434,22 @@ msgstr "لا يُسمح لهذا التطبيق باستخدام هذا النو
 msgid "The app asked for a sign-in response Fanar does not support."
 msgstr "طلب التطبيق نوع استجابة دخول لا يدعمه فنار."
 
-msgid "Publisher not found."
-msgstr "الناشر غير موجود."
-
 #, python-format
 msgid "You have %(count)d connected apps. Revoke one in your profile to connect another."
 msgstr "لديك %(count)d تطبيقات مربوطة. ألغِ ربط أحدها من ملفك الشخصي لتربط تطبيقًا آخر."
+
+#, python-format
+msgid "You can connect at most %(count)d publishers by name. Choose all publishers instead."
+msgstr "يمكنك ربط %(count)d ناشر كحد أقصى بالاسم. اختر جميع الناشرين بدلا من ذلك."
+
+msgid "Publisher not found."
+msgstr "الناشر غير موجود."
+
+msgid "You do not have access to this publisher."
+msgstr "ليس لديك صلاحية الوصول لهذا الناشر"
+
+msgid "Pick at least one publisher."
+msgstr "اختر ناشرا واحدا على الأقل."
 
 msgid "Connection not found."
 msgstr "الربط غير موجود."
@@ -1680,9 +1690,6 @@ msgstr "طلب انضمام ناشر"
 
 msgid "publisher inquiries"
 msgstr "طلبات انضمام الناشرين"
-
-msgid "You do not have access to this publisher."
-msgstr "ليس لديك صلاحية الوصول لهذا الناشر"
 
 msgid "You do not have access to this member."
 msgstr "ليس لديك صلاحية الوصول إلى هذا العضو."
