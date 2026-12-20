@@ -23,6 +23,7 @@ from apps.content.models import (
     Riwayah,
 )
 from apps.content.services.admin.asset_recitation_ayah_timestamps_upload_service import (
+    AUDIO_LENGTH_TOLERANCE_MS,
     bulk_upload_recitation_ayah_timestamps,
 )
 from apps.core.tests.base import BaseTestCase
@@ -732,8 +733,8 @@ class TimingFormatV2UploadTest(BaseTestCase):
         self.assertFalse(RecitationAyahTiming.objects.filter(track=self.fatiha).exists())
 
     def test_upload_where_timings_run_past_the_audio_should_warn(self):
-        # Arrange (the track is 1.5s long but the ayah ends at 2s)
-        RecitationSurahTrack.objects.filter(pk=self.fatiha.pk).update(duration_ms=1_500)
+        # Arrange (the ayah ends at 2s: 501ms past a 1.499s track, just over the tolerance)
+        RecitationSurahTrack.objects.filter(pk=self.fatiha.pk).update(duration_ms=2_000 - AUDIO_LENGTH_TOLERANCE_MS - 1)
 
         # Act
         stats = self._upload(payload_file(V2_BASE))
@@ -742,6 +743,16 @@ class TimingFormatV2UploadTest(BaseTestCase):
         self.assertEqual(([], 1), (stats["file_errors"], stats["created_total"]))
         self.assertEqual(1, len(stats["warnings"]))
         self.assertIn("2.000", stats["warnings"][0])
+
+    def test_upload_where_timings_run_past_the_audio_within_the_tolerance_should_not_warn(self):
+        # Arrange (the ayah ends at 2s: exactly the tolerance past a 1.5s track)
+        RecitationSurahTrack.objects.filter(pk=self.fatiha.pk).update(duration_ms=2_000 - AUDIO_LENGTH_TOLERANCE_MS)
+
+        # Act
+        stats = self._upload(payload_file(V2_BASE))
+
+        # Assert: stored, with no warning.
+        self.assertEqual(([], 1, []), (stats["file_errors"], stats["created_total"], stats["warnings"]))
 
     def test_upload_where_timings_fit_the_audio_should_not_warn(self):
         # Arrange
