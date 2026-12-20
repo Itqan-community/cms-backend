@@ -862,7 +862,8 @@ class AuthorizationDecisionTests(_ConsentTestCase):
         # Assert
         self.assertEqual(200, response.status_code, response.content)
         # 3 for the session sign-in, the client, the user's member ids, the reachable publishers, then in one savepoint:
-        # lock the user, count their active connections, insert the code, the connection bound to it and its publisher row.
+        # lock the user, count their active connections, insert the code, the connection bound to it and its
+        # publisher row.
         self.assertEqual(13, len(queries), "\n".join(q["sql"] for q in queries.captured_queries))
 
 
