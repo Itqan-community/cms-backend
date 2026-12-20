@@ -34,8 +34,8 @@ class AuthorizationDecisionIn(Schema):
     publisher_ids: list[StrictInt] = Field(
         default_factory=list,
         max_length=2 * MCP_MAX_PUBLISHERS_PER_CONNECTION,
-        description="Publishers this connection covers (at least one unless all_publishers). Ignored on deny "
-        "and when all_publishers is true.",
+        description="Publishers this connection covers (at least one unless all_publishers). Not used on deny "
+        "or with all_publishers, but must still be integers and at most twice the per-connection cap.",
     )
     all_publishers: bool = Field(
         default=False,

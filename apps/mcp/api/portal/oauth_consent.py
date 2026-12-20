@@ -71,6 +71,7 @@ def describe_mcp_authorization(request: Request):
         | NinjaErrorResponse[Literal["scope_not_requested"]]
         | NinjaErrorResponse[Literal["read_scope_required"]]
         | NinjaErrorResponse[Literal["no_publishers"]]
+        | NinjaErrorResponse[Literal["validation_error"]]
         | NinjaErrorResponse[Literal["too_many_publishers"]],
         403: NinjaErrorResponse[Literal["permission_denied"]],
         404: NinjaErrorResponse[Literal["publisher_not_found"]] | _McpNotEnabled,
