@@ -88,6 +88,9 @@ class ParsedTimingFile:
 
 # A word's text column holds one word; anything longer is cut.
 WORD_TEXT_MAX = 100
+# How far timings may run past the track's audio before the upload warns: a recording's last breath or an
+# encoder's padding can put the last ayah's end a little past the measured length, which plays fine.
+AUDIO_LENGTH_TOLERANCE_MS = 500
 
 
 def _sec_to_ms(time_in_sec: float) -> int:
@@ -534,14 +537,15 @@ def _seconds(ms: int) -> str:
 
 
 def _audio_length_warning(track: RecitationSurahTrack, rows: list[AyahRow]) -> str | None:
-    """A warning when the timings run past the track's audio, the sign of an MP3 without a length header.
+    """A warning when the timings run more than ``AUDIO_LENGTH_TOLERANCE_MS`` past the track's audio, the sign of
+    an MP3 without a length header.
 
     Such a file plays accurately where it is decoded whole (Munajjam aligns against WAV) but its
     length is misread elsewhere, so the timings drift in browsers. Not an error: the times are
     kept as uploaded.
     """
     last_end = max((row.end_ms for row in rows), default=0)
-    if not track.duration_ms or last_end <= track.duration_ms:
+    if not track.duration_ms or last_end <= track.duration_ms + AUDIO_LENGTH_TOLERANCE_MS:
         return None
     return str(
         _(
