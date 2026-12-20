@@ -30,20 +30,16 @@ class McpConnectionQuerySet(models.QuerySet):
 
 
 class McpConnection(BaseModel):
-    """One sign-in of an OAuth client (claude.ai, Claude Code) letting it act on one publisher over MCP.
+    """One sign-in of an OAuth client (claude.ai, Claude Code) letting it act on its granted publishers over MCP.
 
     Every approval on the consent page creates its own connection, so two devices using the same client each
-    have one (own publisher, own scopes, revoked separately). The tokens issued from that approval's code, and
+    have one (own publishers, own scopes, revoked separately). The tokens issued from that approval's code, and
     their refreshes, are tied to it through ``McpTokenLink``.
     """
 
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="mcp_connections")
     application = models.ForeignKey(
         "oauth2_provider.Application", on_delete=models.CASCADE, related_name="mcp_connections"
-    )
-    # Kept (nullable) until the code stops reading it; ``publishers`` / ``all_publishers`` are the grant.
-    publisher = models.ForeignKey(
-        "publishers.Publisher", on_delete=models.CASCADE, null=True, blank=True, related_name="mcp_connections"
     )
     publishers = models.ManyToManyField(
         "publishers.Publisher",
@@ -72,7 +68,7 @@ class McpConnection(BaseModel):
         indexes = [models.Index(fields=["user", "revoked_at"], name="mcp_conn_user_revoked_idx")]
 
     def __str__(self) -> str:
-        return f"McpConnection(user={self.user_id}, application={self.application_id}, publisher={self.publisher_id})"
+        return f"McpConnection(user={self.user_id}, application={self.application_id})"
 
     def revoke(self) -> None:
         """Mark the connection revoked and end this connection's tokens; the row is kept for history.

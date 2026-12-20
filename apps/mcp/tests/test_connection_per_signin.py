@@ -38,6 +38,10 @@ class ConnectionPerSignInTests(_ConsentTestCase):
 
     # --- helpers ---
 
+    @staticmethod
+    def _granted_ids(connection: McpConnection) -> list[int]:
+        return sorted(connection.publishers.values_list("id", flat=True))
+
     def _approve(self, publisher: Publisher, scopes: list[str] | None = None) -> str:
         """Approve a Claude Code sign-in on the consent page; returns the authorization code."""
         scopes = scopes or [MCP_SCOPE_READ]
@@ -101,10 +105,10 @@ class ConnectionPerSignInTests(_ConsentTestCase):
         first_connection = self._connection_of(first["access_token"])
         second_connection = self._connection_of(second["access_token"])
         self.assertEqual(connections[0], first_connection)
-        self.assertEqual(self.publisher.id, first_connection.publisher_id)
+        self.assertEqual([self.publisher.id], self._granted_ids(first_connection))
         self.assertEqual(MCP_SCOPE_READ, first_connection.scope)
         self.assertEqual(connections[1], second_connection)
-        self.assertEqual(self.other_publisher.id, second_connection.publisher_id)
+        self.assertEqual([self.other_publisher.id], self._granted_ids(second_connection))
         self.assertEqual(f"{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}", second_connection.scope)
 
     def test_decide_authorization_where_code_exchanged_should_link_token_and_release_grant(self):
@@ -139,7 +143,7 @@ class ConnectionPerSignInTests(_ConsentTestCase):
         refreshed = self._refresh(second["refresh_token"])
         self.assertEqual(200, refreshed.status_code, refreshed.content)
         self.assertEqual(200, self._mcp(refreshed.json()["access_token"]).status_code)
-        self.assertIsNone(McpConnection.objects.get(publisher=self.other_publisher).revoked_at)
+        self.assertIsNone(McpConnection.objects.get(publishers=self.other_publisher).revoked_at)
 
     def test_refreshed_token_stays_on_its_connection(self):
         # Arrange
@@ -156,8 +160,8 @@ class ConnectionPerSignInTests(_ConsentTestCase):
         self.assertEqual(401, self._mcp(once["access_token"]).status_code)
         self.assertEqual(200, self._mcp(twice["access_token"]).status_code)
         self.assertEqual(first_connection, self._connection_of(twice["access_token"]))
-        self.assertEqual(self.publisher.id, self._connection_of(twice["access_token"]).publisher_id)
-        self.assertEqual(self.other_publisher.id, self._connection_of(second["access_token"]).publisher_id)
+        self.assertEqual([self.publisher.id], self._granted_ids(self._connection_of(twice["access_token"])))
+        self.assertEqual([self.other_publisher.id], self._granted_ids(self._connection_of(second["access_token"])))
 
     def test_token_without_link_rejected(self):
         # Arrange: the user has an active connection for the client, but this token was not issued through it

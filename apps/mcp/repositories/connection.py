@@ -37,7 +37,6 @@ class McpConnectionRepository:
         connection = self.model.objects.create(
             user=user,
             application=application,
-            publisher=publishers[0] if publishers else None,
             all_publishers=all_publishers,
             scope=scope,
             grant=grant,

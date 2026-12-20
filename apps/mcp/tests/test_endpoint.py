@@ -430,10 +430,8 @@ class McpEndpointTests(BaseTestCase):
         self._assert_invalid_token(token)
 
     def test_authenticate_where_staff_and_only_granted_publisher_deleted_should_be_invalid_token(self) -> None:
-        # Arrange: the legacy FK is nulled so deleting the publisher cannot cascade to the connection; only the
-        # grant row goes, and auth must refuse on the reach check, not on a missing link.
+        # Arrange: deleting the publisher removes only the grant row; auth must refuse on the reach check.
         token = self._token()
-        McpConnection.objects.filter(pk=self.connection.pk).update(publisher=None)
         self.membership.delete()
         User.objects.filter(pk=self.user.pk).update(is_staff=True)
         self.publisher.delete()
