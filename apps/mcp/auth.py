@@ -125,6 +125,37 @@ def authenticate_mcp_request(request: HttpRequest) -> McpContext:
     return McpContext(user=token.user, connection=connection, scopes=scopes)
 
 
+def context_for_connection(connection_id: int) -> McpContext:
+    """The context of a call that carries no bearer token but a grant signed for ``connection_id`` (the timing
+    file upload): the token-free half of ``authenticate_mcp_request``, checked now rather than when the grant was
+    signed. The connection must be active, its user active and still Itqan staff or a member of its publisher.
+    The scopes are those granted at consent. Raises ``McpAuthError("invalid_token")`` otherwise.
+
+    Cost: one query (connection, user, application, publisher and the membership check), plus ``_touch``.
+    """
+    connection = (
+        McpConnection.objects.select_related("user", "application", "publisher")
+        .filter(pk=connection_id, revoked_at__isnull=True, user__is_active=True)
+        .annotate(
+            user_is_member=Exists(
+                PublisherMember.objects.filter(
+                    user_id=OuterRef("user_id"),
+                    publisher_id=OuterRef("publisher_id"),
+                    status=PublisherMember.StatusChoice.ACTIVE,
+                )
+            )
+        )
+        .first()
+    )
+    if connection is None or not (connection.user.is_staff or connection.user_is_member):
+        raise McpAuthError("invalid_token")
+    scopes = frozenset(connection.scope.split())
+    if MCP_SCOPE_READ not in scopes:
+        raise McpAuthError("invalid_token")
+    _touch(connection)
+    return McpContext(user=connection.user, connection=connection, scopes=scopes)
+
+
 def require_scope(ctx: McpContext, scope: str) -> None:
     """403 ``insufficient_scope`` when the call needs a scope the connection lacks (e.g. ``mcp:write``).
 

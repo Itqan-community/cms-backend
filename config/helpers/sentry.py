@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 
 from decouple import config
 
-from apps.mcp.constants import MCP_ENDPOINT_PATH, MCP_SENTRY_TAG
+from apps.mcp.constants import MCP_ENDPOINT_PATH, MCP_SENTRY_TAG, MCP_TIMING_UPLOAD_HEADER, MCP_TIMING_UPLOAD_PATH
 
 # Reciter endpoints are high-volume public reads that add nothing to performance
 # monitoring, so their transactions are dropped before they consume the tracing
@@ -47,8 +47,10 @@ def _is_tornado_client_error(exc: BaseException | None) -> bool:
 
 
 def _is_mcp_event(event: dict[str, Any], request: dict[str, Any]) -> bool:
-    """From ``/mcp/`` itself, or tagged by it (its in-process portal calls carry the portal's URL)."""
-    if urlsplit(request.get("url") or "").path.rstrip("/") == MCP_ENDPOINT_PATH:
+    """From ``/mcp/`` or its timing upload, or tagged by them (their in-process portal calls carry the portal's
+    URL)."""
+    path = urlsplit(request.get("url") or "").path
+    if path.rstrip("/") in (MCP_ENDPOINT_PATH, MCP_TIMING_UPLOAD_PATH.rstrip("/")):
         return True
     tags = event.get("tags") or {}
     pairs = tags.items() if isinstance(tags, dict) else tags
@@ -79,6 +81,11 @@ def _drop_mcp_arguments(event: dict[str, Any]) -> None:
     if not _is_mcp_event(event, request):
         return
     request.pop("data", None)
+    # The timing upload's token is a bearer secret, and send_default_pii keeps headers.
+    headers = request.get("headers")
+    if isinstance(headers, dict):
+        for name in [name for name in headers if str(name).lower() == MCP_TIMING_UPLOAD_HEADER.lower()]:
+            headers.pop(name)
     for key in ("exception", "threads"):
         for frame in _frames(event.get(key)):
             frame.pop("vars", None)

@@ -10,6 +10,8 @@ Design: ``docs/superpowers/specs/2026-12-16-mcp-recitation-upload-design.md``. O
 - Audio never travels through MCP. ``start_recitation_track_upload`` opens the portal's multipart upload to R2 and
   returns a signed ``PUT`` URL per part; the client sends the bytes there and confirms with
   ``finish_recitation_track_upload``.
+- Timings go either inline (``upload_recitation_timings``, under the 1 MiB body cap) or as files: the client POSTs
+  them with the token ``start_recitation_timings_upload`` signs (``apps/mcp/timing_files.py``).
 """
 
 import json
@@ -29,12 +31,15 @@ from apps.mcp.auth import McpContext
 from apps.mcp.constants import (
     MCP_TEXT_MAX_CHARS,
     MCP_TIMING_MAX_SURAHS,
+    MCP_TIMING_UPLOAD_HEADER,
+    MCP_TIMING_UPLOAD_MAX_BYTES,
     MCP_UPLOAD_MAX_BYTES,
     MCP_UPLOAD_MAX_PARTS,
     MCP_UPLOAD_PART_BYTES,
     MCP_UPLOAD_URL_SECONDS,
 )
 from apps.mcp.dispatch import PortalResponse, call_portal
+from apps.mcp.timing_files import TimingUploadGrant, sign_grant, timing_file_errors, timing_result, upload_url
 from apps.mcp.tools.base import Tool, ToolError, ToolInput
 from apps.mcp.tools.read import recitation_detail
 from apps.mcp.tools.shaping import portal_error_text
@@ -281,33 +286,48 @@ def upload_recitation_timings(ctx: McpContext, args: UploadTimingsIn) -> dict[st
     response = call_portal(ctx, "POST", "/portal/timing/upload/", body=body, files={"files": files})
     if not 200 <= response.status < 300:
         raise ToolError(_timing_error_text(response), response.status)
-    data = response.data
-    return {
-        key: data[key]
-        for key in (
-            "asset_id",
-            "quality_id",
-            "created_total",
-            "updated_total",
-            "skipped_total",
-            "words_total",
-            "sentences_total",
-            "words_skipped",
-            "sentences_skipped",
-            "missing_tracks",
-            "warnings",
-        )
-    }
+    return timing_result(response.data)
 
 
 def _timing_error_text(response: PortalResponse) -> str:
     """The portal's message, plus its per-file errors (in ``extra.file_errors``, which the generic text drops)."""
     text = portal_error_text(response)
-    extra = response.data.get("extra") if isinstance(response.data, dict) else None
-    file_errors = extra.get("file_errors") if isinstance(extra, dict) else None
-    if isinstance(file_errors, list) and file_errors:
-        text += ": " + "; ".join(str(error)[:300] for error in file_errors[:20])
+    file_errors = timing_file_errors(response.data)
+    if file_errors:
+        text += ": " + "; ".join(file_errors)
     return text
+
+
+class StartTimingsUploadIn(ToolInput):
+    recitation_id: int = Field(..., ge=1)
+    quality_id: int | None = Field(None, ge=1, description="Default quality when omitted.")
+
+
+def start_recitation_timings_upload(ctx: McpContext, args: StartTimingsUploadIn) -> dict[str, Any]:
+    # Signing reads nothing: the upload checks the connection again, and the portal checks the user's permission,
+    # the publisher's recitation and the quality, as for any upload.
+    token = sign_grant(
+        TimingUploadGrant(connection_id=ctx.connection.pk, recitation_id=args.recitation_id, quality_id=args.quality_id)
+    )
+    url = upload_url()
+    return {
+        "recitation_id": args.recitation_id,
+        "quality_id": args.quality_id,
+        "upload_url": url,
+        "header": MCP_TIMING_UPLOAD_HEADER,
+        "upload_token": token,
+        "expires_in_seconds": MCP_UPLOAD_URL_SECONDS,
+        "max_files_per_request": MCP_TIMING_MAX_SURAHS,
+        "max_bytes_per_request": MCP_TIMING_UPLOAD_MAX_BYTES,
+        "next_step": (
+            "POST the timing JSON files (one per surah, the portal's timing file format) as multipart field "
+            f"`files`: `curl -sS -H '{MCP_TIMING_UPLOAD_HEADER}: {token}' -F files=@001.json -F files=@002.json "
+            f"'{url}'`. Up to {MCP_TIMING_MAX_SURAHS} files and {MCP_TIMING_UPLOAD_MAX_BYTES // _MIB} MiB per "
+            "request; send more in several requests with the same token until it expires. The JSON response has "
+            "the same counts as upload_recitation_timings, or error_name, message and file_errors; one bad file "
+            "rolls back its whole request."
+        ),
+    }
 
 
 # ---- registry entries --------------------------------------------------------------------------------------
@@ -365,10 +385,20 @@ UPLOAD_TOOLS: tuple[Tool, ...] = (
         "counts as left out. If an ayah is added or its times change, each level left out is deleted (word timings "
         "without breath groups delete the stored breath groups); otherwise levels left out are kept. "
         "A surah with no audio track is skipped and listed in "
-        "missing_tracks. The request must stay under 1 MB." + _DRAFT,
+        "missing_tracks. Under 1 MB per request; for files on disk use start_recitation_timings_upload." + _DRAFT,
         UploadTimingsIn,
         upload_recitation_timings,
         idempotent=True,
+        destructive=True,
+    ),
+    write_tool(
+        "start_recitation_timings_upload",
+        "Get a token to POST timing JSON files from disk with curl, for one recitation and quality, instead of "
+        "writing them into upload_recitation_timings; stored the same way. Needs a shell." + _DRAFT,
+        StartTimingsUploadIn,
+        start_recitation_timings_upload,
+        idempotent=True,
+        # Signing changes nothing; the upload it allows replaces timings as upload_recitation_timings does.
         destructive=True,
     ),
 )
