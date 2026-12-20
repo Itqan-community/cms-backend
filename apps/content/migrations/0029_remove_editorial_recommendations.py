@@ -16,11 +16,18 @@ class Migration(migrations.Migration):
             name='in_public_api',
             field=models.BooleanField(default=True, help_text='Distribution channel: served by the public developers API.'),
         ),
-        # The through table goes first: dropping it also drops its unique_together and FKs.
-        migrations.DeleteModel(
-            name='EditorialRecommendationAsset',
-        ),
-        migrations.DeleteModel(
-            name='EditorialRecommendation',
+        # State only: the old web container keeps serving while this migration runs on deploy, and
+        # its Asset delete still cascades into the through table. The tables are dropped by a later
+        # migration, once no process has these models.
+        migrations.SeparateDatabaseAndState(
+            state_operations=[
+                migrations.DeleteModel(
+                    name='EditorialRecommendationAsset',
+                ),
+                migrations.DeleteModel(
+                    name='EditorialRecommendation',
+                ),
+            ],
+            database_operations=[],
         ),
     ]
