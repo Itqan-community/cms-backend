@@ -81,11 +81,12 @@ def decide_mcp_authorization(request: Request, data: AuthorizationDecisionIn):
     """Allow or deny the request. On allow, creates a new connection for this sign-in: the client gets the chosen
     `publisher_ids` (duplicates ignored), or every publisher the user can reach, now and later, when
     `all_publishers` is true (it wins over `publisher_ids`), with the granted scopes. `no_publishers`: none chosen
-    (or "all" with no publisher to reach); `too_many_publishers`: over the per-connection cap (`MCP_MAX_PUBLISHERS_PER_CONNECTION`); `permission_denied`: one id is not
-    the user's; `publisher_not_found`: staff named an id that does not exist. Nothing is created on any of these.
+    (or "all" with no publisher to reach); `too_many_publishers`: over the per-connection cap
+    (`MCP_MAX_PUBLISHERS_PER_CONNECTION`); `permission_denied`: one id is not the user's;
+    `publisher_not_found`: staff named an id that does not exist. Nothing is created on any of these.
     On deny the publisher fields are ignored. The user's other connections, including earlier ones to the same client
-    (e.g. another device), are kept. `connection_limit_reached` once the user has `MCP_MAX_ACTIVE_CONNECTIONS` active connections. Either
-    way the response says where to send the browser."""
+    (e.g. another device), are kept. `connection_limit_reached` once the user has `MCP_MAX_ACTIVE_CONNECTIONS` active
+    connections. Either way the response says where to send the browser."""
     _ensure_mcp_enabled()
     redirect_to = decide_authorization(
         request.user,
