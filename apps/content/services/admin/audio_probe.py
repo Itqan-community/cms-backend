@@ -103,7 +103,8 @@ def probe_audio(path: Path) -> AudioProbe:
     except (TypeError, ValueError):
         duration_ms = 0
     return AudioProbe(
-        bitrate_kbps=round(bit_rate / 1000) if bit_rate else None,
+        # Under 0.5 kbps rounds to 0: no usable measurement, so unknown.
+        bitrate_kbps=(round(bit_rate / 1000) or None) if bit_rate else None,
         sample_rate_hz=_int(stream.get("sample_rate")),
         channels=_int(stream.get("channels")),
         duration_ms=duration_ms,
