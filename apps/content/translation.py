@@ -9,7 +9,6 @@ from .models import (
     AssetColumn,
     AssetTag,
     AssetVersion,
-    EditorialRecommendation,
     MushafLayout,
     Qiraah,
     RecitationQuality,
@@ -64,11 +63,6 @@ class RecitationQualityTranslationOptions(TranslationOptions):
     fields = ("name",)
 
 
-@register(EditorialRecommendation)
-class EditorialRecommendationTranslationOptions(TranslationOptions):
-    fields = ("title", "description")
-
-
 @register(MushafLayout)
 class MushafLayoutTranslationOptions(TranslationOptions):
     fields = ("name",)
@@ -85,7 +79,6 @@ for _translated_model in (
     Riwayah,
     Qiraah,
     RecitationQuality,
-    EditorialRecommendation,
     MushafLayout,
 ):
     simple_history.register(_translated_model, records_class=AuditHistoricalRecords)

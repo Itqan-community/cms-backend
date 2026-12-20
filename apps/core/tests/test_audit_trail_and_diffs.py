@@ -366,7 +366,6 @@ class AuditTrailAndDiffsTest(BaseTestCase):
         assert "PublisherMemberInvitation" in output
         assert "MemberLanguage" in output
         # Non-Tier 2 models should NOT be scanned in default run
-        assert "EditorialRecommendation:" not in output
         assert "AssetVersionChange:" not in output
 
     def test_audited_api_key_admin_revert_deleted_revoked_key_raises_permission_denied(self):

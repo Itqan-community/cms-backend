@@ -73,7 +73,7 @@ description: الاتفاقيات وقرارات التصميم خلف واجه�
 
 ## التخزين المؤقت
 
-نقاط القوائم (`/recitations/` و`/reciters/` و`/riwayahs/` و`/packages/` و`/recommendations/trending/` و`/recommendations/editorial/` و`/recommendations/similar/{asset_id}/`) ترسل `Cache-Control: public, max-age=60` ومعها `ETag`:
+نقاط القوائم (`/recitations/` و`/reciters/` و`/riwayahs/` و`/packages/`) ترسل `Cache-Control: public, max-age=60` ومعها `ETag`:
 
 - يجوز للمتصفح أو لشبكة توزيع المحتوى (CDN) إعادة استخدام القائمة حتى 60 ثانية، فقد يتأخر ظهور تعديل الناشر حتى دقيقة.
 - بعد ذلك أرسل قيمة `ETag` في ترويسة `If-None-Match`. إن لم يتغير شيء تصلك `304 Not Modified` بجسم فارغ، فتستمر في استخدام نسختك.
