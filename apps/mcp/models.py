@@ -47,7 +47,8 @@ class McpConnection(BaseModel):
         related_name="mcp_granted_connections",
     )
     # Covers every publisher the user belongs to, including ones joined later. No ``publishers`` rows are stored.
-    all_publishers = models.BooleanField(default=False)
+    # db_default: the previous release's web keeps creating connections while this release migrates.
+    all_publishers = models.BooleanField(default=False, db_default=False)
     scope = models.CharField(max_length=255, help_text="Space-separated scopes the user granted")
     last_used_at = models.DateTimeField(null=True, blank=True)
     revoked_at = models.DateTimeField(null=True, blank=True)
