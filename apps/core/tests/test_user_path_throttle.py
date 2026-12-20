@@ -77,3 +77,18 @@ class NinjaUserPathRateThrottleTest(BaseTestCase):
 
         # Assert
         self.assertEqual([True, True], allowed)
+
+    def test_allow_request_where_page_asks_one_path_with_different_queries_should_allow_without_logging(self):
+        # Arrange (a dashboard asking for several breakdowns of one endpoint at once)
+        by_country = _make_request(HTTP_ORIGIN="https://cms.itqan.dev", QUERY_STRING="dimension=country")
+        by_app = _make_request(HTTP_ORIGIN="https://cms.itqan.dev", QUERY_STRING="dimension=app")
+        throttle = NinjaUserPathRateThrottle()
+        throttle.num_requests = 1
+        throttle.duration = 60
+
+        # Act
+        with self.assertNoLogs(throttle_module.logger, level="ERROR"):
+            allowed = [throttle.allow_request(by_country), throttle.allow_request(by_app)]
+
+        # Assert
+        self.assertEqual([True, True], allowed)
