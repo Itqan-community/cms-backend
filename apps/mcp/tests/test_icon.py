@@ -11,7 +11,8 @@ from oauth2_provider.models import AccessToken, Application
 
 from apps.core.tests.base import BaseTestCase
 from apps.mcp.constants import MCP_SCOPE_READ
-from apps.mcp.models import McpConnection, McpTokenLink
+from apps.mcp.models import McpTokenLink
+from apps.mcp.tests.oauth_helpers import make_connection
 from apps.publishers.models import Publisher, PublisherMember
 from apps.publishers.tests.group_helpers import member_group
 from apps.users.models import User
@@ -45,9 +46,7 @@ class McpIconTests(BaseTestCase):
         PublisherMember.objects.create(
             user=user, publisher=publisher, group=member_group(), status=PublisherMember.StatusChoice.ACTIVE
         )
-        connection = McpConnection.objects.create(
-            user=user, application=application, publisher=publisher, scope=MCP_SCOPE_READ
-        )
+        connection = make_connection(user=user, application=application, publishers=[publisher], scope=MCP_SCOPE_READ)
         access_token = AccessToken.objects.create(
             user=user,
             application=application,

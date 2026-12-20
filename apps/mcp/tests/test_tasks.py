@@ -15,7 +15,7 @@ from apps.mcp.constants import MCP_CONNECTION_IDLE_DAYS, MCP_SCOPE_READ
 from apps.mcp.models import McpConnection, McpTokenLink
 from apps.mcp.services.idle_connections import revoke_idle
 from apps.mcp.tasks import revoke_idle_connections
-from apps.mcp.tests.oauth_helpers import CLAUDE_CODE_CIMD_URL, CLAUDE_CODE_REDIRECT_URI, url_query
+from apps.mcp.tests.oauth_helpers import CLAUDE_CODE_CIMD_URL, CLAUDE_CODE_REDIRECT_URI, make_connection, url_query
 from apps.mcp.tests.test_consent import _ConsentTestCase
 from apps.publishers.models import Publisher
 from apps.users.models import User
@@ -42,8 +42,8 @@ class RevokeIdleConnectionsTests(BaseTestCase):
     def _connection(
         self, *, created_days_ago: int, used_days_ago: int | None = None, with_tokens: bool = False
     ) -> McpConnection:
-        connection = McpConnection.objects.create(
-            user=self.user, application=self.app, publisher=self.publisher, scope=MCP_SCOPE_READ
+        connection = make_connection(
+            user=self.user, application=self.app, publishers=[self.publisher], scope=MCP_SCOPE_READ
         )
         last_used_at = None if used_days_ago is None else _days_ago(used_days_ago)
         # created_at is auto_now_add: backdate it with an update.

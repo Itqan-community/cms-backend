@@ -7,8 +7,12 @@ from urllib.parse import parse_qs, urlsplit
 
 from django.conf import settings
 from django.test import override_settings
+from oauth2_provider.models import Application
 
+from apps.mcp.models import McpConnection, McpConnectionPublisher
 from apps.mcp.oauth import oauth_issuer_settings
+from apps.publishers.models import Publisher
+from apps.users.models import User
 
 CLAUDE_AI_CIMD_URL = "https://claude.ai/oauth/mcp-oauth-client-metadata"
 CLAUDE_AI_REDIRECT_URI = "https://claude.ai/api/mcp/auth_callback"
@@ -68,3 +72,29 @@ def issuer_mode(resource_uri: str | None) -> override_settings:
             **oauth_issuer_settings(resource_uri),
         },
     )
+
+
+def make_connection(
+    *,
+    user: User,
+    application: Application,
+    publishers: list[Publisher],
+    scope: str = "mcp:read",
+    all_publishers: bool = False,
+    **fields: object,
+) -> McpConnection:
+    """A connection covering ``publishers`` (none stored when ``all_publishers``). ``fields`` sets other columns,
+    e.g. ``last_used_at``. Tests build connections through this, never ``McpConnection.objects.create``."""
+    connection = McpConnection.objects.create(
+        user=user,
+        application=application,
+        scope=scope,
+        all_publishers=all_publishers,
+        publisher=publishers[0] if publishers and not all_publishers else None,
+        **fields,
+    )
+    if not all_publishers:
+        McpConnectionPublisher.objects.bulk_create(
+            McpConnectionPublisher(connection=connection, publisher=publisher) for publisher in publishers
+        )
+    return connection
