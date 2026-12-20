@@ -20,13 +20,11 @@ from apps.content.models import (
 )
 from apps.content.repositories.recitation_timing_levels import RecitationTimingLevelRepository
 from apps.content.services.admin.recitation_quality_generation_service import RecitationQualityGenerationService
-from apps.content.services.admin.recitation_track_timings_service import (
-    SENTENCE_FIELDS,
-    WORD_FIELDS,
-    timings_revision,
-)
 from apps.content.services.admin.timing_file_export import (
     LEVEL_DEPTH,
+    REVISION_SENTENCE_FIELDS,
+    REVISION_SOURCE_FIELDS,
+    REVISION_WORD_FIELDS,
     AyahTimingRow,
     ExportLevel,
     SentenceTimingRow,
@@ -34,6 +32,7 @@ from apps.content.services.admin.timing_file_export import (
     TimingSourceMeta,
     WordTimingRow,
     build_export_zip,
+    upload_revision,
 )
 from apps.content.services.admin.timing_file_format import riwayah_code_of
 from apps.content.services.recitation_quality import RecitationQualityService
@@ -348,13 +347,15 @@ def export_quality_timings(request: Request, recitation_slug: str, quality_slug:
             ayah_objects.setdefault(row.track_id, []).append(row)
         # Every level is read whatever the download holds: the revision covers them all.
         word_dicts: dict[int, list[dict]] = {}
-        for row in RecitationWordTiming.objects.filter(track_id__in=track_ids).values("track_id", *WORD_FIELDS):
+        for row in RecitationWordTiming.objects.filter(track_id__in=track_ids).values(
+            "track_id", *REVISION_WORD_FIELDS
+        ):
             word_dicts.setdefault(row.pop("track_id"), []).append(row)
         sentence_dicts: dict[int, list[dict]] = {}
         for row in (
             RecitationSentenceTiming.objects.filter(track_id__in=track_ids)
             .order_by("index")
-            .values("track_id", *SENTENCE_FIELDS)
+            .values("track_id", *REVISION_SENTENCE_FIELDS)
         ):
             sentence_dicts.setdefault(row.pop("track_id"), []).append(row)
         # A track goes in when it has something at the levels asked for: sentences can come alone.
@@ -370,15 +371,16 @@ def export_quality_timings(request: Request, recitation_slug: str, quality_slug:
                 status_code=404,
             )
         timed_ids = [track_id for track_id, _surah, _audio in timed]
-        sources = {
-            row["track_id"]: TimingSourceMeta(**{k: v for k, v in row.items() if k != "track_id"})
+        source_rows = {
+            row.pop("track_id"): row
             for row in RecitationTimingSource.objects.filter(track_id__in=timed_ids).values(
-                "track_id", "audio_sha256", "audio_file", "reciter_code", "made_by", "method", "alignment_engine"
+                "track_id", *REVISION_SOURCE_FIELDS
             )
         }
     texts = RecitationTimingLevelRepository().ayah_texts({surah for _track, surah, _audio in timed})
 
     revisions: dict[int, str] = {}
+    sources: dict[int, TimingSourceMeta] = {}
     ayahs: dict[int, list[AyahTimingRow]] = {}
     words: dict[int, list[WordTimingRow]] = {}
     sentences: dict[int, list[SentenceTimingRow]] = {}
@@ -386,7 +388,16 @@ def export_quality_timings(request: Request, recitation_slug: str, quality_slug:
         track_ayahs = ayah_objects.get(track_id, [])
         track_words = sorted(word_dicts.get(track_id, []), key=lambda w: (_ayah_number(w["ayah_key"]), w["order"]))
         track_sentences = sentence_dicts.get(track_id, [])
-        revisions[track_id] = timings_revision(track_ayahs, track_words, track_sentences)
+        source_row = source_rows.get(track_id)
+        revisions[track_id] = upload_revision(
+            [(a.ayah_key, a.start_ms, a.end_ms, a.confidence) for a in track_ayahs],
+            track_words,
+            track_sentences,
+            source_row,
+        )
+        sources[track_id] = TimingSourceMeta(
+            **{f: source_row[f] for f in TimingSourceMeta.__dataclass_fields__} if source_row else {}
+        )
         ayahs[track_id] = [
             AyahTimingRow(_ayah_number(a.ayah_key), a.start_ms, a.end_ms, a.confidence) for a in track_ayahs
         ]
@@ -413,7 +424,7 @@ def export_quality_timings(request: Request, recitation_slug: str, quality_slug:
             ayah_texts=texts.get(surah, {}),
             words=words[track_id],
             sentences=sentences[track_id],
-            source=sources.get(track_id, TimingSourceMeta()),
+            source=sources[track_id],
             revision=revisions[track_id],
         )
         for track_id, surah, audio in timed
