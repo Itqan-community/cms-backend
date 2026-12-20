@@ -53,8 +53,9 @@ class RecitationQualityRepository:
                 source_bitrate_kbps=Case(
                     When(
                         Exists(
-                            RecitationSurahTrack.objects.filter(
-                                source_tracks_q(), quality=OuterRef("pk"), bitrate_kbps__isnull=True
+                            # 0 kbps (stored by an older probe) is no measurement either.
+                            RecitationSurahTrack.objects.filter(source_tracks_q(), quality=OuterRef("pk")).filter(
+                                Q(bitrate_kbps__isnull=True) | Q(bitrate_kbps=0)
                             )
                         ),
                         then=Value(None),
