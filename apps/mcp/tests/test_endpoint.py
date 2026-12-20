@@ -22,7 +22,7 @@ from apps.mcp.constants import (
     MCP_SCOPE_WRITE,
     SUPPORTED_PROTOCOL_VERSIONS,
 )
-from apps.mcp.models import McpConnection, McpTokenLink
+from apps.mcp.models import McpConnection, McpConnectionPublisher, McpTokenLink
 from apps.mcp.tests.oauth_helpers import make_connection
 from apps.mcp.tools import get_tools
 from apps.publishers.models import Publisher, PublisherMember
@@ -430,11 +430,16 @@ class McpEndpointTests(BaseTestCase):
         self._assert_invalid_token(token)
 
     def test_authenticate_where_staff_and_only_granted_publisher_deleted_should_be_invalid_token(self) -> None:
-        # Arrange
+        # Arrange: the legacy FK is nulled so deleting the publisher cannot cascade to the connection; only the
+        # grant row goes, and auth must refuse on the reach check, not on a missing link.
         token = self._token()
+        McpConnection.objects.filter(pk=self.connection.pk).update(publisher=None)
         self.membership.delete()
         User.objects.filter(pk=self.user.pk).update(is_staff=True)
         self.publisher.delete()
+        self.assertTrue(McpConnection.objects.filter(pk=self.connection.pk).exists())
+        self.assertTrue(McpTokenLink.objects.filter(connection=self.connection).exists())
+        self.assertFalse(McpConnectionPublisher.objects.filter(connection=self.connection).exists())
 
         # Act / Assert
         self._assert_invalid_token(token)
