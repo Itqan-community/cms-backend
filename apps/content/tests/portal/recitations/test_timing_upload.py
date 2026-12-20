@@ -397,3 +397,18 @@ class TimingUploadErrorTest(TimingUploadBaseTest):
         self.assertEqual("upload_failed", body["error_name"])
         self.assertIn("time_unit", body["extra"]["file_errors"][0])
         self.assertFalse(RecitationAyahTiming.objects.filter(track=self.track).exists())
+
+
+class TimingUploadFileCountTest(TimingUploadBaseTest):
+    def test_upload_timing_where_more_files_than_khatmah_and_manifest_should_400_too_many_files(self):
+        # Arrange: 114 surah files plus a manifest is the most one request takes
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPLOAD_TIMING)
+        files = [make_timing_file(surah_number=n % 114 + 1) for n in range(116)]
+
+        # Act
+        response = self.client.post(URL, data={"asset_id": self.asset.id, "files": files})
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("too_many_files", response.json()["error_name"])

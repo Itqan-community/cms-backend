@@ -8,7 +8,7 @@ import logging
 from typing import Any
 
 from django.conf import settings
-from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.exceptions import TooManyFilesSent, ValidationError as DjangoValidationError
 from django.http import Http404
 from django.utils.translation import gettext as _
 from ninja import NinjaAPI
@@ -53,6 +53,20 @@ def register_exception_handlers(api: NinjaAPI) -> None:
                 error_name="validation_error",
                 message=_("Invalid Input"),
                 extra=error["non_field_errors"],
+            ),
+            status=400,
+        )
+
+    @api.exception_handler(TooManyFilesSent)
+    def handle_too_many_files(request, exc: TooManyFilesSent):
+        # Raised while parsing a multipart body with more than DATA_UPLOAD_MAX_NUMBER_FILES files:
+        # the client sent too much, so it is a 400 it can act on, not an internal error.
+        return api.create_response(
+            request,
+            NinjaErrorResponse[str, Any](
+                error_name="too_many_files",
+                message=_("At most %(count)d files can be uploaded at once.")
+                % {"count": settings.DATA_UPLOAD_MAX_NUMBER_FILES},
             ),
             status=400,
         )
