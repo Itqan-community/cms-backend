@@ -50,3 +50,11 @@ MCP_UPLOAD_MAX_BYTES = 1024 * 1024 * 1024
 MCP_UPLOAD_URL_SECONDS = 3600
 # Surah timing objects one upload_recitation_timings call takes (the whole request stays under the body cap).
 MCP_TIMING_MAX_SURAHS = 114
+# Timing files: start_recitation_timings_upload signs a token for MCP_TIMING_UPLOAD_PATH, where the client POSTs
+# the files themselves (e.g. with curl). Neither the /mcp/ body cap nor the model's output then limits them, and
+# the model never writes their bytes. The token goes in a header, never the URL, so access logs never hold it.
+MCP_TIMING_UPLOAD_PATH = "/mcp/uploads/timings/"
+MCP_TIMING_UPLOAD_HEADER = "X-Fanar-Upload-Token"
+MCP_TIMING_UPLOAD_MAX_BYTES = 50 * 1024 * 1024
+# The name the upload's McpToolCall audit row carries.
+MCP_TIMING_UPLOAD_AUDIT_NAME = "timing_files_upload"

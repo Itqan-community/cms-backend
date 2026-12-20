@@ -13,6 +13,7 @@ from apps.mcp.views import (
     mcp_enabled_only,
     mcp_endpoint,
     mcp_icon,
+    mcp_timing_upload,
     not_found,
 )
 from apps.mcp.views_oauth import FanarOAuthServerMetadataView, McpAwareAuthorizationView
@@ -62,6 +63,8 @@ urlpatterns = [
     # identifier <api>/mcp, and APPEND_SLASH cannot redirect a POST. Before the "" developers API mount.
     path("mcp", mcp_endpoint),
     path("mcp/", mcp_endpoint),
+    # Timing files sent with a start_recitation_timings_upload token instead of a bearer (apps/mcp/timing_files.py).
+    path("mcp/uploads/timings/", mcp_timing_upload),
     # The Fanar icon for MCP clients (C16): named in serverInfo.icons, and the host's favicon.
     path("mcp/icon.png", mcp_icon),
     path("favicon.ico", favicon),

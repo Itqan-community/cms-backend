@@ -5,7 +5,7 @@ import json
 from django.test import SimpleTestCase
 from tornado.web import HTTPError
 
-from apps.mcp.constants import MCP_SENTRY_TAG
+from apps.mcp.constants import MCP_SENTRY_TAG, MCP_TIMING_UPLOAD_HEADER
 from config.helpers.sentry import before_send, before_send_transaction, traces_sampler
 
 
@@ -193,6 +193,19 @@ class TestBeforeSendMcpRequestBody(SimpleTestCase):
                 # Assert
                 self.assertNotIn("data", result["request"])
                 self.assertEqual(url, result["request"]["url"])
+
+    def test_before_send_where_event_is_from_timing_upload_should_drop_body_and_upload_token(self):
+        # Arrange: send_default_pii keeps headers, and the upload token is a bearer secret.
+        headers = {MCP_TIMING_UPLOAD_HEADER.lower(): "signed-token", "User-Agent": "curl/8.7.1"}
+        event = request_event("https://api.cms.itqan.dev/mcp/uploads/timings/", headers=dict(headers))
+        event["request"]["headers"] = event.pop("headers")
+
+        # Act
+        result = before_send(event, {})
+
+        # Assert
+        self.assertNotIn("data", result["request"])
+        self.assertEqual({"User-Agent": "curl/8.7.1"}, result["request"]["headers"])
 
     def test_before_send_where_event_is_tagged_mcp_should_drop_request_body(self):
         # Arrange: an inner portal call the MCP dispatcher made carries the portal URL, not /mcp/.
