@@ -38,7 +38,7 @@ Then run `/mcp` in Claude Code, pick `fanar` and finish the Fanar page in your b
 
 ## Tools
 
-Every tool except `list_my_publishers` takes a required `publisher_id`: the publisher that call acts on. Claude is told (in the server's `instructions` and in each tool's description) to call `list_my_publishers` first, to ask you which publisher when you have not said and there is more than one, to keep using the same one for the whole task, and to say which publisher it acted on. Every result names the publisher it came from (`publisher: {id, name}`), and every error starts with the publisher's name.
+Every tool except `list_my_publishers` takes a required `publisher_id`: the publisher that call acts on. Claude is told (in the server's `instructions` and in each tool's description) to call `list_my_publishers` first, to ask you which publisher when you have not said and there is more than one, to keep using the same one for the whole task, and to say which publisher it acted on. Every result names the publisher it came from (`publisher: {id, name}`), and an error raised after the publisher is resolved starts with the publisher's name (refusals and validation errors do not).
 
 If the call names a publisher the connection does not cover, the tool answers 403: "This connection does not include publisher {id}. Call list_my_publishers to see the publishers it covers." If you have since left that publisher: "You are no longer a member of {name}. Ask its admin, or pick another publisher from list_my_publishers." Each call is still checked live against your role in that publisher.
 
@@ -110,7 +110,8 @@ There are two ways, and both check each surah exactly like a timing file uploade
 - A connection that is not used for 90 days is revoked automatically. Connect again to use it.
 - To revoke a connection yourself, open your profile in Fanar. It stops working at once. Your other connections keep working. One exception: upload links it was already given go straight to file storage, which doesn't check the connection, so its client can still send those file parts until the links expire (one hour at most). It can't finish the upload, so nothing reaches the recitation, and the unfinished upload is cleaned up later.
 - A connection covers the publishers you ticked, or **all** of them. "All" is live: it covers every publisher you can reach at the time of each call, including ones you join later (for Itqan staff, every new publisher), and it stores no list. A list connection covers exactly the publishers you ticked, as long as you are still a member of them (staff: while they exist). Up to 1000 can be ticked (`MCP_MAX_PUBLISHERS_PER_CONNECTION`).
-- To add a publisher to a connection that lists publishers, connect again and tick it; to work in another publisher on the same connection, ask Claude to switch. You do not sign in again.
+- A grant is never edited. To add a publisher, connect again with the full set, then revoke the old connection in your profile (the new one takes one of the 10 slots). To work in another publisher already on the connection, ask Claude to switch; you do not sign in again.
+- Rolling the migrations back past `0005` keeps each list connection's first publisher (by name) and deletes "all publishers" connections, which the old model cannot express; their audit rows stay.
 - A connection stops working (Claude signs in again) when you can no longer reach any of its publishers.
 
 ## Audit
