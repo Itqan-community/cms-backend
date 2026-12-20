@@ -2,6 +2,8 @@ import json
 from unittest.mock import MagicMock
 
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connections
+from django.test.utils import CaptureQueriesContext
 
 from apps.content.admin import ContentIssueReportAdmin
 from apps.content.models import (
@@ -365,3 +367,53 @@ class ContentBulkHistoryTest(BaseTestCase):
         assert h2.history_type == "~"
         assert h2.start_ms == 700
         assert timing.history.count() == 2
+
+    def test_bulk_upload_recitation_ayah_timestamps_where_every_ayah_moves_should_not_query_per_ayah(self):
+        # Arrange: two recitations, one with 3 ayah timings and one with 30, each uploaded once.
+        reciter = Reciter.objects.create(name="Reciter Moves", name_en="Reciter Moves", slug="reciter-moves")
+        qiraah = Qiraah.objects.create(name="Qiraah Moves", name_en="Qiraah Moves", slug="qiraah-moves")
+
+        def recitation(slug: str) -> tuple[Asset, RecitationQuality]:
+            asset = Asset.objects.create(
+                publisher=self.publisher,
+                name=slug,
+                category=CategoryChoice.RECITATION,
+                reciter=reciter,
+                qiraah=qiraah,
+                slug=slug,
+            )
+            quality = RecitationQuality.objects.get(asset=asset, is_default=True)
+            RecitationSurahTrack.objects.create(asset=asset, quality=quality, surah_number=2, duration_ms=600_000)
+            return asset, quality
+
+        def timing_file(ayah_count: int, offset: float) -> SimpleUploadedFile:
+            ayahs = [
+                {"ayah_number": number, "start": offset + number, "end": offset + number + 0.9}
+                for number in range(1, ayah_count + 1)
+            ]
+            return SimpleUploadedFile("002.json", json.dumps({"surah_number": 2, "ayahs": ayahs}).encode())
+
+        def moved_upload_queries(ayah_count: int) -> int:
+            asset, quality = recitation(f"rec-moves-{ayah_count}")
+            bulk_upload_recitation_ayah_timestamps(
+                asset_id=asset.id, files=[timing_file(ayah_count, 0.0)], quality_id=quality.id
+            )
+            with (
+                CaptureQueriesContext(connections["default"]) as default,
+                CaptureQueriesContext(connections["audit"]) as audit,
+            ):
+                stats = bulk_upload_recitation_ayah_timestamps(
+                    asset_id=asset.id, files=[timing_file(ayah_count, 0.25)], quality_id=quality.id
+                )
+            assert stats["updated_total"] == ayah_count, stats
+            return len(default) + len(audit)
+
+        # Act
+        few = moved_upload_queries(3)
+        many = moved_upload_queries(30)
+
+        # Assert: the history rows copy whole rows, so no deferred field is fetched one row at a time.
+        assert few == many, (few, many)
+        timing = RecitationAyahTiming.objects.get(track__asset__slug="rec-moves-30", ayah_key="2:30")
+        latest = timing.history.order_by("-history_date").first()
+        assert (latest.history_type, latest.start_ms, latest.track_id) == ("~", 30_250, timing.track_id)
