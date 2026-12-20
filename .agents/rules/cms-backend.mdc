@@ -231,7 +231,6 @@ Each app has its own `api/` directory with subdirectories per API surface (`inte
 Rules that decide what consumers can see or download — asset `status`, `restricted_for_tenant`, `is_open_access`, `AssetLanguage.status`, `AssetVersion.state`, `AssetLanguage.published_version` (reviewed categories), access grants — must hold on **every** consumer surface, not only the one being changed.
 - When you add or change such a rule, find every API and service that serves assets, versions or files and apply it there too. At minimum check:
   - gallery and detail: `apps/content/api/internal/` (`consumer_visible_q`, `assets_detail`, `assets_download`)
-  - recommendations: `apps/content/services/recommendations.py`
   - package registry used by the `quran-pm` CLI (alias `quran`, formerly itqan-cli): `apps/package_manager/` (catalog, resolve, download)
   - tenant and public APIs: `apps/content/api/tenant/`, `apps/content/api/public/`, `apps/quran/api/public/`
   - side effects: new-version emails (`notify_asset_version_created`), Dependabot dispatch (`apps/dependabot/`)
