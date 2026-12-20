@@ -109,6 +109,10 @@ class ToolInput(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra=_compact_schema)
 
 
+class NoInput(ToolInput):
+    """Arguments of a tool that takes none (``list_my_publishers``)."""
+
+
 PUBLISHER_ID_DESCRIPTION = (
     "The publisher this call acts on. Get it from list_my_publishers. Use the same one for the whole task; never "
     "change it unless the user asks."
