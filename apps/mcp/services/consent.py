@@ -9,7 +9,8 @@ that, Fanar requires:
   token; ``mcp:write`` without ``mcp:read``, a client's step-up after 403 ``insufficient_scope``, means both),
   and the user grants a subset of what was requested that includes ``mcp:read``;
 - resource: exactly ``MCP_RESOURCE_URI``, which the code then carries;
-- one publisher the user can access in the portal (staff: any), recorded on an ``McpConnection``;
+- the publishers the user can access in the portal (staff: any): a chosen set (at most
+  ``MCP_MAX_PUBLISHERS_PER_CONNECTION``) or all of them, live (no rows stored), recorded on an ``McpConnection``;
 - a client Fanar trusts: one that registered through an allowlisted metadata document (CIMD), or an app an
   active Itqan staff member owns (pre-registered). Apps anyone can create (DOT's ``/o/applications/``, the
   developer API) are refused, whatever name they give themselves.
@@ -35,15 +36,21 @@ from oauth2_provider.views.mixins import OAuthLibMixin
 from oauthlib.common import add_params_to_uri
 from oauthlib.oauth2 import OAuth2Error
 from oauthlib.oauth2.rfc6749 import errors as oauth_errors
+from rest_framework.exceptions import PermissionDenied
 
 from apps.core.ninja_utils.errors import ItqanError
-from apps.mcp.constants import MCP_MAX_ACTIVE_CONNECTIONS, MCP_SCOPE_PREFIX, MCP_SCOPE_READ, MCP_SCOPE_WRITE
+from apps.mcp.constants import (
+    MCP_MAX_ACTIVE_CONNECTIONS,
+    MCP_MAX_PUBLISHERS_PER_CONNECTION,
+    MCP_SCOPE_PREFIX,
+    MCP_SCOPE_READ,
+    MCP_SCOPE_WRITE,
+)
 from apps.mcp.models import McpConnection, abandoned_approval_cutoff
 from apps.mcp.oauth_validator import MCP_GRANT_CALLBACK
 from apps.mcp.repositories.connection import McpConnectionRepository
 from apps.publishers.middlewares.publisher_middleware import portal_publisher_q
 from apps.publishers.models import Publisher
-from apps.publishers.services.membership import enforce_publisher_membership
 from apps.users.models import User
 
 # Portal request META that decides the host and scheme of a URL DOT builds (plus SECURE_PROXY_SSL_HEADER).
@@ -82,6 +89,8 @@ class AuthorizationSummary:
     # As requested, so the page can offer mcp:write as an opt-in.
     scopes: list[str]
     publishers: list[PublisherChoice]
+    # Staff reach every publisher, so the page offers "all publishers" with a staff-specific note.
+    is_staff: bool
     redirect_host: str
 
 
@@ -118,6 +127,7 @@ def describe_authorization(user: User, query: str, http_request: HttpRequest | N
         preregistered=validated.preregistered,
         scopes=validated.scopes,
         publishers=[PublisherChoice(id=p.id, name=p.name) for p in accessible_publishers(user)],
+        is_staff=bool(user.is_staff),
         redirect_host=urlsplit(validated.credentials["redirect_uri"]).hostname or "",
     )
 
@@ -125,17 +135,23 @@ def describe_authorization(user: User, query: str, http_request: HttpRequest | N
 def decide_authorization(
     user: User,
     query: str,
-    publisher_id: int,
+    publisher_ids: list[int],
+    all_publishers: bool,
     scopes: list[str],
     allow: bool,
     http_request: HttpRequest | None = None,
 ) -> str:
     """Record the user's decision and return the URL to send the browser to (the client's callback).
 
-    On allow, DOT mints a code bound to ``MCP_RESOURCE_URI`` and a new connection for the chosen publisher and
-    scopes is bound to it; the user's other connections, to this client or any other, are left as they are.
+    On allow, DOT mints a code bound to ``MCP_RESOURCE_URI`` and a new connection for the chosen publishers (or
+    all of them, live) and scopes is bound to it; the user's other connections, to this client or any other, are left as they are.
     409 once the user has ``MCP_MAX_ACTIVE_CONNECTIONS`` active ones. ``http_request`` is as in
     :func:`describe_authorization`.
+
+    On deny the publisher arguments are ignored. On allow they are checked before DOT mints anything:
+    ``all_publishers`` wins over ``publisher_ids`` (no rows stored) but needs at least one reachable publisher;
+    otherwise ids are de-duplicated, at least one is required, at most ``MCP_MAX_PUBLISHERS_PER_CONNECTION``, and
+    each must exist and be reachable.
     """
     validated = _validate(user, query, http_request)
     oauthlib = _ConsentOAuthLib()
@@ -150,10 +166,7 @@ def decide_authorization(
         raise AssertionError("DOT granted a denied authorization")  # pragma: no cover
 
     granted = _granted_scopes(validated.scopes, scopes)
-    enforce_publisher_membership(user, publisher_id)
-    publisher = Publisher.objects.filter(pk=publisher_id).first()
-    if publisher is None:
-        raise ItqanError("publisher_not_found", _("Publisher not found."), status_code=404)
+    publishers = _chosen_publishers(user, publisher_ids, all_publishers)
 
     credentials["resource"] = [settings.MCP_RESOURCE_URI]
     repository = McpConnectionRepository()
@@ -165,8 +178,8 @@ def decide_authorization(
             repository.create(
                 user=user,
                 application=validated.application,
-                publishers=[publisher],
-                all_publishers=False,
+                publishers=publishers,
+                all_publishers=all_publishers,
                 scope=" ".join(granted),
                 grant=grant,
             )
@@ -196,6 +209,36 @@ def decide_authorization(
         if not connected:
             raise AssertionError("DOT issued a code without saving it")  # pragma: no cover
     return redirect_to
+
+
+def _chosen_publishers(user: User, publisher_ids: list[int], all_publishers: bool) -> list[Publisher]:
+    """The publishers to store for an approval ([] for "all"), or the error that refuses it."""
+    if all_publishers:
+        if not accessible_publishers(user).exists():
+            raise _no_publishers()
+        return []
+    ids = list(dict.fromkeys(publisher_ids))
+    if not ids:
+        raise _no_publishers()
+    if len(ids) > MCP_MAX_PUBLISHERS_PER_CONNECTION:
+        raise ItqanError(
+            "too_many_publishers",
+            _("You can connect at most %(count)d publishers by name. Choose all publishers instead.")
+            % {"count": MCP_MAX_PUBLISHERS_PER_CONNECTION},
+            status_code=400,
+        )
+    reachable = {p.pk: p for p in accessible_publishers(user).filter(pk__in=ids)}
+    missing = [publisher_id for publisher_id in ids if publisher_id not in reachable]
+    if missing:
+        # Staff reach every publisher that exists, so for them a missing id is an unknown one.
+        if user.is_staff:
+            raise ItqanError("publisher_not_found", _("Publisher not found."), status_code=404)
+        raise PermissionDenied(_("You do not have access to this publisher."))
+    return [reachable[publisher_id] for publisher_id in ids]
+
+
+def _no_publishers() -> ItqanError:
+    return ItqanError("no_publishers", _("Pick at least one publisher."), status_code=400)
 
 
 def _connections_in_use(repository: McpConnectionRepository, user: User) -> int:
