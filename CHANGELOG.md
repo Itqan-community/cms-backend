@@ -1,3 +1,61 @@
+## v3.8.0 (2026-12-20)
+
+### Feat
+
+- **recitations**: serve word and sentence timings in our Quran text
+- **gallery**: serve a preview surah's timings and text for following along
+- **recitations**: word and sentence timings and a surah filter on the public track list
+- **content**: replace a draft track when its new upload finishes
+- **mcp**: upload a recitation, its audio and its timings from Claude
+- **content**: look up a surah's draft track by publisher and quality
+- **mcp**: add list_reciters and list_riwayahs read tools
+- **mcp**: send multipart forms to portal upload endpoints
+- **mcp**: show the Fanar icon to MCP clients
+
+### Fix
+
+- **recitations**: see a word continue into a timed segment of several words
+- **recitations**: decide access and pick a pinned version from one snapshot
+- **gallery**: check gallery membership in the snapshot that picks the recording
+- **recitations**: let a word's last part run on into the words after it
+- **gallery**: serve a preview track's timings only while the preview offers it
+- **recitations**: keep a word timed in parts on it when its first part matches loosely
+- **recitations**: check cached access decisions against the asset's generation
+- **recitations**: store a track list's generation only with a response
+- **gallery**: serve the timings of the recording the preview is playing
+- **recitations**: place a word timed in parts on its word, whatever comes later
+- **recitations**: look for the next word after one placed by its number
+- **recitations**: answer a surah filter int() refuses with a validation error
+- **recitations**: retire track-list responses with a per-asset generation key
+- **recitations**: keep the omitted, slug and hashed quality tokens apart in cache keys
+- **recitations**: read a track and its timings from one snapshot
+- **recitations**: retire every cached track-list variant on invalidation
+- **recitations**: keep quality spellings apart in cache keys
+- **recitations**: serve a pinned version's ayah timings in play order
+- **mcp**: abort the opened upload when signing its parts fails
+- **content**: bind a replacement to its track's timings as well as its audio
+- **content**: keep a finished upload's object while a track names it
+- **content**: bind a replacement to the audio its track had at start
+- **content**: lock the quality before the track when finishing a replacement
+- **content**: refuse a replacement upload at the Django admin finish
+- **content**: don't report a finished upload as failed when the JSON rebuild fails
+- **content**: bind a replacement to the draft track named at start
+- **content**: keep an upload whose size can't be read, and clear every replaced quality's cache
+- **content**: report no writes when a timing upload fails
+- **content**: delete a finished upload's object whenever its transaction rolls back
+- **content**: catch repeated surahs whose timing files share a name
+- **mcp**: measure uploaded size on the server and clarify the upload steps
+- **content**: refuse two timing files for the same surah
+- **content**: bound upload durations and delete the new object on any failed save
+- **content**: give the reciter and riwayah lists a stable order
+- **content**: check the riwayah/qiraah pair only when its values change
+- **content**: finish a track upload in the surah and quality its key was opened for
+- **content**: refuse a riwayah that doesn't belong to the recitation's qiraah
+
+### Refactor
+
+- **mcp**: drop the unused files argument of the upload tools' _send
+
 ## v3.7.0 (2026-12-17)
 
 ### Feat
