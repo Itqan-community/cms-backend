@@ -524,7 +524,15 @@ class McpEndpointTests(BaseTestCase):
         # Assert
         self.assertEqual(413, response.status_code, response.content[:200])
         self.assertEqual(
-            {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Request body too large"}},
+            {
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {
+                    "code": -32600,
+                    "message": "Request body too large (over 1 MiB). Send big data as files instead: for "
+                    "recitation timings, start_recitation_timings_upload.",
+                },
+            },
             response.json(),
         )
         self.assertEqual("no-store", response["Cache-Control"])

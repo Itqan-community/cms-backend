@@ -1462,6 +1462,35 @@ msgstr "لم يتغيّر شيء: لا يحق لك الرد على بلاغات 
 msgid "The status was not changed: only Itqan staff and publisher members who may edit the asset can change an issue report's status."
 msgstr "لم تتغيّر الحالة: لا يغيّر حالة بلاغ المشكلة إلا فريق إتقان وأعضاء الناشر الذين يحق لهم تعديل الأصل."
 
+msgid "Origin not allowed."
+msgstr "المصدر غير مسموح به."
+
+msgid "The upload token is missing, invalid or expired: call start_recitation_timings_upload again."
+msgstr "رمز الرفع مفقود أو غير صالح أو منتهي الصلاحية: استدعِ start_recitation_timings_upload من جديد."
+
+msgid "The connection this upload token was made for is no longer valid: connect to Fanar again."
+msgstr "الربط الذي صدر له رمز الرفع هذا لم يعد صالحًا: اربط التطبيق بفنار من جديد."
+
+msgid "This connection may not change anything in Fanar. Reconnect with write access."
+msgstr "لا يسمح هذا الربط بتغيير أي شيء في فنار. أعد الربط مع صلاحية الكتابة."
+
+#, python-format
+msgid "The upload is over %(size)d MiB. Send the files in several requests."
+msgstr "حجم الرفع يتجاوز %(size)d ميغابايت. أرسل الملفات على عدة طلبات."
+
+msgid "Too many requests; retry later."
+msgstr "طلبات كثيرة جدًا؛ حاول لاحقًا."
+
+#, python-format
+msgid "At most %(count)d files per request. Send the rest in another request."
+msgstr "الحد الأقصى %(count)d ملفًا في الطلب الواحد. أرسل الباقي في طلب آخر."
+
+msgid "The upload is too large."
+msgstr "حجم الرفع كبير جدًا."
+
+msgid "No timing files: send them in the multipart field \"files\"."
+msgstr "لا توجد ملفات توقيت: أرسلها في الحقل \"files\" من نموذج multipart."
+
 #, python-brace-format
 msgid "Filename must end with surah number as 3 digits .mp3: {filename}"
 msgstr "يجب أن ينتهي اسم الملف برقم السورة من 3 أرقام .mp3: {filename}"
