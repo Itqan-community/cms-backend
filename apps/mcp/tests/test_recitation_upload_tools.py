@@ -53,6 +53,7 @@ from apps.mcp.constants import (
 )
 from apps.mcp.dispatch import call_portal
 from apps.mcp.models import McpConnection, McpTokenLink, McpToolCall
+from apps.mcp.tests.oauth_helpers import make_connection
 from apps.mcp.throttle import allow_call
 from apps.mcp.timing_files import TimingUploadGrant, read_grant, sign_grant
 from apps.mcp.tools import recitation_upload
@@ -129,8 +130,12 @@ class RecitationUploadToolsTests(BaseTestCase):
 
     def _connection(self, user: User, publisher: Publisher) -> McpConnection:
         # last_used_at fresh, so auth costs its two lookups and no UPDATE (§3 budget).
-        return McpConnection.objects.create(
-            user=user, application=self.application, publisher=publisher, scope=READ_WRITE, last_used_at=timezone.now()
+        return make_connection(
+            user=user,
+            application=self.application,
+            publishers=[publisher],
+            scope=READ_WRITE,
+            last_used_at=timezone.now(),
         )
 
     def _token(self, connection: McpConnection, scope: str = READ_WRITE) -> str:

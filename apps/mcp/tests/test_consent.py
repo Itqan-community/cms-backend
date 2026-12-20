@@ -25,6 +25,7 @@ from apps.mcp.tests.oauth_helpers import (
     claude_ai_document,
     claude_code_document,
     issuer_mode,
+    make_connection,
     pkce_pair,
     url_query,
 )
@@ -848,8 +849,8 @@ class AuthorizationDecisionTests(_ConsentTestCase):
         # Assert
         self.assertEqual(200, response.status_code, response.content)
         # 3 for the session sign-in, the client, the membership check, the publisher, then in one savepoint:
-        # lock the user, count their active connections, insert the code and the connection bound to it.
-        self.assertEqual(12, len(queries), "\n".join(q["sql"] for q in queries.captured_queries))
+        # lock the user, count their active connections, insert the code, the connection bound to it and its publisher row.
+        self.assertEqual(13, len(queries), "\n".join(q["sql"] for q in queries.captured_queries))
 
 
 class McpConnectionEndpointTests(_ConsentTestCase):
@@ -864,10 +865,10 @@ class McpConnectionEndpointTests(_ConsentTestCase):
                 "registration_source": Application.RegistrationSource.CIMD,
             },
         )
-        return McpConnection.objects.create(
+        return make_connection(
             user=user,
             application=app,
-            publisher=self.publisher,
+            publishers=[self.publisher],
             scope=f"{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}",
             revoked_at=timezone.now() if revoked else None,
         )
@@ -1085,7 +1086,7 @@ class McpDisabledTests(_ConsentTestCase):
 
     def test_consent_endpoints_where_mcp_disabled_should_return_404(self):
         # Arrange
-        connection = McpConnection.objects.create(
+        connection = make_connection(
             user=self.user,
             application=Application.objects.create(
                 name="Disabled client",
@@ -1093,7 +1094,7 @@ class McpDisabledTests(_ConsentTestCase):
                 authorization_grant_type=Application.GRANT_AUTHORIZATION_CODE,
                 redirect_uris=_PREREGISTERED_REDIRECT_URI,
             ),
-            publisher=self.publisher,
+            publishers=[self.publisher],
             scope=MCP_SCOPE_READ,
         )
         self.authenticate_user(self.user)

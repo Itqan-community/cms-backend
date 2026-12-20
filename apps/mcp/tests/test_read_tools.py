@@ -41,7 +41,8 @@ from apps.mcp.constants import (
     MCP_TEXT_MAX_CHARS,
 )
 from apps.mcp.dispatch import PortalResponse, call_portal
-from apps.mcp.models import McpConnection, McpTokenLink, McpToolCall
+from apps.mcp.models import McpTokenLink, McpToolCall
+from apps.mcp.tests.oauth_helpers import make_connection
 from apps.mcp.tools import Tool, args_sha256, get_tools, read
 from apps.mcp.tools.shaping import shape_text
 from apps.publishers.models import Publisher, PublisherMember
@@ -112,10 +113,10 @@ class ReadToolsTests(BaseTestCase):
             redirect_uris="https://claude.ai/api/mcp/auth_callback",
         )
         # last_used_at fresh, so auth costs its two lookups and no UPDATE (§3 budget).
-        self.connection = McpConnection.objects.create(
+        self.connection = make_connection(
             user=self.user,
             application=self.application,
-            publisher=self.publisher,
+            publishers=[self.publisher],
             scope=MCP_SCOPE_READ,
             last_used_at=timezone.now(),
         )
@@ -457,8 +458,8 @@ class ReadToolsTests(BaseTestCase):
             group=admin_group(*READ_PERMISSIONS, publisher=publisher),
             status=PublisherMember.StatusChoice.ACTIVE,
         )
-        connection = McpConnection.objects.create(
-            user=self.user, application=self.application, publisher=publisher, scope=MCP_SCOPE_READ
+        connection = make_connection(
+            user=self.user, application=self.application, publishers=[publisher], scope=MCP_SCOPE_READ
         )
         access_token = AccessToken.objects.create(
             user=self.user,

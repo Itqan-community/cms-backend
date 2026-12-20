@@ -41,7 +41,17 @@ class McpConnection(BaseModel):
     application = models.ForeignKey(
         "oauth2_provider.Application", on_delete=models.CASCADE, related_name="mcp_connections"
     )
-    publisher = models.ForeignKey("publishers.Publisher", on_delete=models.CASCADE, related_name="mcp_connections")
+    # Kept (nullable) until the code stops reading it; ``publishers`` / ``all_publishers`` are the grant.
+    publisher = models.ForeignKey(
+        "publishers.Publisher", on_delete=models.CASCADE, null=True, blank=True, related_name="mcp_connections"
+    )
+    publishers = models.ManyToManyField(
+        "publishers.Publisher",
+        through="McpConnectionPublisher",
+        related_name="mcp_granted_connections",
+    )
+    # Covers every publisher the user belongs to, including ones joined later. No ``publishers`` rows are stored.
+    all_publishers = models.BooleanField(default=False)
     scope = models.CharField(max_length=255, help_text="Space-separated scopes the user granted")
     last_used_at = models.DateTimeField(null=True, blank=True)
     revoked_at = models.DateTimeField(null=True, blank=True)
@@ -95,6 +105,21 @@ class McpConnection(BaseModel):
         self.grant_id = None
 
 
+class McpConnectionPublisher(models.Model):
+    """One publisher a connection was granted."""
+
+    connection = models.ForeignKey(McpConnection, on_delete=models.CASCADE, related_name="publisher_links")
+    publisher = models.ForeignKey("publishers.Publisher", on_delete=models.CASCADE, related_name="mcp_connection_links")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["connection", "publisher"], name="mcp_conn_publisher_unique"),
+        ]
+
+    def __str__(self) -> str:
+        return f"McpConnectionPublisher(connection={self.connection_id}, publisher={self.publisher_id})"
+
+
 class McpTokenLink(models.Model):
     """The connection an MCP access token was issued for. Written by the token endpoint in the same transaction
     as the token (``apps.mcp.oauth_validator``): on the code exchange, from the connection that consent bound to
@@ -128,6 +153,8 @@ class McpToolCall(models.Model):
     publisher = models.ForeignKey(
         "publishers.Publisher", on_delete=models.SET_NULL, null=True, blank=True, related_name="mcp_tool_calls"
     )
+    # The publisher id the caller asked for, kept as a number so it survives the publisher's deletion.
+    requested_publisher_id = models.PositiveIntegerField(null=True, blank=True)
     # The OAuth client's client_id (a CIMD URL for Claude clients), as text so it survives the client's deletion.
     client_id = models.CharField(max_length=255, blank=True, default="")
     tool = models.CharField(max_length=64)
