@@ -92,13 +92,13 @@ def validate_bitrates(bitrates_kbps: list[int]) -> list[int]:
 
 
 def refuse_upscales(bitrates_kbps: list[int], track_bitrates_kbps: list[int | None]) -> None:
-    """Refuse a bitrate at or above every measured track bitrate: no track could be copied at it.
+    """Refuse a bitrate at or above every track's bitrate: no track could be copied at it.
 
-    Unmeasured tracks (null) say nothing, so with none measured every bitrate is allowed (the job
-    probes the file and skips an upscale). A bitrate between two tracks' bitrates stays allowed:
-    the lower track is skipped for it (``skipped_upscale``)."""
+    An unmeasured track (null) might be higher, so while any is unmeasured every bitrate is
+    allowed (the job probes the file and skips an upscale). A bitrate between two tracks'
+    bitrates stays allowed: the lower track is skipped for it (``skipped_upscale``)."""
     measured = [b for b in track_bitrates_kbps if b]
-    if not measured:
+    if not measured or len(measured) < len(track_bitrates_kbps):
         return
     highest = max(measured)
     too_high = [b for b in bitrates_kbps if b >= highest]

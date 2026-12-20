@@ -72,8 +72,8 @@ class QualityOut(TimingCoverageOut):
     source_bitrate_kbps: int | None = Field(
         None,
         description=(
-            "Highest measured bitrate of the quality's uploaded tracks, in kbps: lower-bitrate copies "
-            "are made only below it. Null for a generated quality, or before any file is measured."
+            "Highest bitrate of the quality's uploaded tracks, in kbps: lower-bitrate copies are made "
+            "only below it. Null for a generated quality, or while any uploaded file is unmeasured."
         ),
     )
     timing_levels: list[TimingLevelName] = Field(
@@ -231,7 +231,8 @@ def update_quality(request: Request, recitation_slug: str, quality_slug: str, da
     logger.info(
         f"Recitation quality updated via portal [quality_id={quality.id}, asset_id={asset.id}, user_id={request.user.id}]"
     )
-    return quality
+    # Read back as the list shows it, so the bitrate and timing fields describe it the same way.
+    return service.list_qualities(asset.id, annotate_tracks_count=True).get(pk=quality.id)
 
 
 @router.delete(
@@ -273,8 +274,9 @@ def generate_lower_qualities(request: Request, recitation_slug: str, quality_slu
 
     Only tracks missing a copy at a chosen bitrate are queued, each for its missing bitrates;
     bitrates at or above a track's own are skipped, and tracks whose job is pending or running
-    are left alone, so a second call queues nothing new. A bitrate at or above every uploaded
-    track's (`source_bitrate_kbps`) is refused with `invalid_bitrate`: no copy could be made at it. `dry_run` answers 200 with the counts
+    are left alone, so a second call queues nothing new. Once every uploaded track is measured, a
+    bitrate at or above all of them (`source_bitrate_kbps`) is refused with `invalid_bitrate`: no
+    copy could be made at it. `dry_run` answers 200 with the counts
     only; a real run answers 202.
     """
     asset = _get_recitation_or_404(request, recitation_slug)

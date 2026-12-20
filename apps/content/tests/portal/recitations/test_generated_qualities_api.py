@@ -416,6 +416,7 @@ class GeneratedQualitiesAPITest(GeneratedQualitiesFixtures):
         # Arrange
         self.authenticate_user(self.staff_user)
         self.give_permission(self.staff_user, PermissionChoice.PORTAL_READ_RECITATION)
+        RecitationSurahTrack.objects.filter(pk=self.source.pk).update(bitrate_kbps=64)
         for surah_number, bitrate in ((2, 128), (3, 96)):
             baker.make(
                 RecitationSurahTrack,
@@ -444,6 +445,47 @@ class GeneratedQualitiesAPITest(GeneratedQualitiesFixtures):
         rows = {row["id"]: row for row in response.json()}
         self.assertEqual(128, rows[self.quality.id]["source_bitrate_kbps"])
         self.assertIsNone(rows[self.generated_quality.id]["source_bitrate_kbps"])
+
+    def test_list_qualities_where_an_upload_is_unmeasured_should_return_no_source_bitrate(self):
+        # Arrange: one uploaded track not measured yet might be above the measured ones.
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_READ_RECITATION)
+        baker.make(
+            RecitationSurahTrack,
+            asset=self.asset,
+            quality=self.quality,
+            surah_number=5,
+            audio_file=f"uploads/assets/{self.asset.id}/recitations/{self.quality.id}/005.mp3",
+            bitrate_kbps=None,
+        )
+
+        # Act
+        response = self.client.get(f"/portal/recitations/{self.asset.slug}/qualities/")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        rows = {row["id"]: row for row in response.json()}
+        self.assertIsNone(rows[self.quality.id]["source_bitrate_kbps"])
+
+    def test_patch_quality_should_return_its_source_bitrate_and_timing_levels(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_UPDATE_RECITATION)
+        RecitationSurahTrack.objects.filter(quality=self.quality, is_published=False).exclude(audio_file="").update(
+            bitrate_kbps=128
+        )
+
+        # Act
+        response = self.client.patch(
+            f"/portal/recitations/{self.asset.slug}/qualities/{self.quality.slug}/",
+            {"name_en": "Renamed"},
+            format="json",
+        )
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual("Renamed", response.json()["name_en"])
+        self.assertEqual(128, response.json()["source_bitrate_kbps"])
 
     def test_patch_recitation_where_generation_defaults_given_should_store_them(self):
         # Arrange
@@ -639,7 +681,8 @@ class GenerateForQualityAPITest(GeneratedQualitiesFixtures):
         self.assertEqual("invalid_bitrate", response.json()["error_name"])
 
     def test_generate_for_quality_where_bitrate_not_below_any_track_should_return_invalid_bitrate(self):
-        # Arrange: the highest uploaded track is 128 kbps.
+        # Arrange: every uploaded track is measured, the highest at 128 kbps.
+        RecitationSurahTrack.objects.filter(pk=self.source.pk).update(bitrate_kbps=96)
 
         # Act
         response, generate = self._post({"bitrates_kbps": [64, 128]})
@@ -661,6 +704,16 @@ class GenerateForQualityAPITest(GeneratedQualitiesFixtures):
         # Assert
         self.assertEqual(200, response.status_code, response.content)
         self.assertEqual(3, response.json()["queued"])
+
+    def test_generate_for_quality_where_a_track_is_unmeasured_should_allow_any_bitrate(self):
+        # Arrange: the measured tracks top out at 128 kbps, but one file is not measured yet.
+        RecitationSurahTrack.objects.filter(pk=self.no_copies.pk).update(bitrate_kbps=None)
+
+        # Act
+        response, _ = self._post({"bitrates_kbps": [192], "dry_run": True})
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
 
     def test_generate_for_quality_where_quality_unknown_should_return_quality_not_found(self):
         # Act
