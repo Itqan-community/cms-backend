@@ -94,6 +94,10 @@ msgid "Recitation with slug {slug} not found."
 msgstr "لم يتم العثور على التلاوة بالمعرّف {slug}."
 
 #, python-brace-format
+msgid "Quality with slug {slug} not found."
+msgstr "لم يتم العثور على جودة بالمعرف {slug}."
+
+#, python-brace-format
 msgid "Asset with slug {slug} not found."
 msgstr "المورد ذو المعرف {slug} غير موجود."
 
@@ -444,6 +448,10 @@ msgid "Unsupported bitrate(s): {invalid}. Choose from {choices} kbps."
 msgstr "معدل بت غير مدعوم: {invalid}. اختر من {choices} كيلوبت/ث."
 
 #, python-brace-format
+msgid "Bitrate(s) {invalid} kbps are not lower than the uploaded audio ({source} kbps)."
+msgstr "معدل البت {invalid} كيلوبت/ث ليس أقل من الصوت المرفوع ({source} كيلوبت/ث)."
+
+#, python-brace-format
 msgid "The audio file of {surah} is missing from storage, so no copies were made."
 msgstr "الملف الصوتي لسورة {surah} غير موجود في التخزين، فلم تُنشأ نسخ."
 
@@ -477,10 +485,6 @@ msgstr "تعذّر حفظ نسخة مولّدة من المقطع {track_id}."
 
 msgid "Some track IDs are invalid, generated copies, or do not exist."
 msgstr "بعض معرّفات المقاطع غير صالحة أو نسخ مولّدة أو غير موجودة."
-
-#, python-brace-format
-msgid "Quality with slug {slug} not found."
-msgstr "لم يتم العثور على جودة بالمعرف {slug}."
 
 #, python-brace-format
 msgid "Recitation track with id {id} not found."

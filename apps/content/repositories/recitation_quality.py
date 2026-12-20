@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from django.db.models import Count, OuterRef, Q
+from django.db.models import Count, Max, OuterRef, Q
 
 from apps.content.models import RecitationQuality, RecitationSurahTrack
 from apps.content.repositories.generation_state import generation_in_progress_q, generation_interrupted_q
@@ -16,6 +16,13 @@ if TYPE_CHECKING:
 # kept in sync when the source changes. One list, so a later publish/version state (B40)
 # only needs adding here.
 GENERATED_QUALITY_STATE_FIELDS: tuple[str, ...] = ("is_visible",)
+
+
+def source_tracks_q(prefix: str = "") -> Q:
+    """Draft tracks uploaded to a quality (not copies, with a file): what copies are made from."""
+    return Q(**{f"{prefix}is_published": False, f"{prefix}generated_from__isnull": True}) & ~Q(
+        **{f"{prefix}audio_file": ""}
+    )
 
 
 class RecitationQualityRepository:
@@ -35,6 +42,9 @@ class RecitationQualityRepository:
                     filter=Q(tracks__generation_status=RecitationSurahTrack.GenerationStatus.FAILED)
                     | generation_interrupted_q("tracks__"),
                 ),
+                # The highest measured bitrate of the uploaded (source) tracks: lower-bitrate
+                # copies are only offered below it. Null for a generated quality or unmeasured files.
+                source_bitrate_kbps=Max("tracks__bitrate_kbps", filter=source_tracks_q("tracks__")),
                 **timing_coverage_subqueries(Q(quality=OuterRef("pk"))),
             )
         return qs.order_by("-is_default", "name")
