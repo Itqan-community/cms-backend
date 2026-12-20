@@ -18,7 +18,7 @@ from apps.mcp.auth import McpAuthError, authenticate_mcp_request
 from apps.mcp.constants import MCP_MAX_ACTIVE_CONNECTIONS, MCP_SCOPE_READ, MCP_SCOPE_WRITE
 from apps.mcp.models import McpConnection, McpTokenLink
 from apps.mcp.oauth_validator import McpOAuth2Validator
-from apps.mcp.tests.oauth_helpers import CLAUDE_CODE_CIMD_URL, CLAUDE_CODE_REDIRECT_URI, url_query
+from apps.mcp.tests.oauth_helpers import CLAUDE_CODE_CIMD_URL, CLAUDE_CODE_REDIRECT_URI, make_connection, url_query
 from apps.mcp.tests.test_consent import _ConsentTestCase
 from apps.publishers.models import Publisher, PublisherMember
 from apps.publishers.tests.group_helpers import member_group
@@ -206,9 +206,7 @@ class ConnectionPerSignInTests(_ConsentTestCase):
         self._sign_in(self.publisher)
         application = McpConnection.objects.get(user=self.user).application
         for _ in range(MCP_MAX_ACTIVE_CONNECTIONS - 1):
-            McpConnection.objects.create(
-                user=self.user, application=application, publisher=self.publisher, scope=MCP_SCOPE_READ
-            )
+            make_connection(user=self.user, application=application, publishers=[self.publisher], scope=MCP_SCOPE_READ)
         grants_before = Grant.objects.count()
         self.authenticate_user(self.user)
         query = self._query(client_id=CLAUDE_CODE_CIMD_URL, redirect_uri=CLAUDE_CODE_REDIRECT_URI)
@@ -232,9 +230,7 @@ class ConnectionPerSignInTests(_ConsentTestCase):
         self._sign_in(self.publisher)
         application = McpConnection.objects.get(user=self.user).application
         for _ in range(MCP_MAX_ACTIVE_CONNECTIONS - 1):
-            McpConnection.objects.create(
-                user=self.user, application=application, publisher=self.publisher, scope=MCP_SCOPE_READ
-            )
+            make_connection(user=self.user, application=application, publishers=[self.publisher], scope=MCP_SCOPE_READ)
         McpConnection.objects.filter(user=self.user).first().revoke()
 
         # Act
@@ -251,9 +247,7 @@ class ConnectionPerSignInTests(_ConsentTestCase):
         self._sign_in(self.publisher)
         application = McpConnection.objects.get(user=self.user).application
         for _ in range(MCP_MAX_ACTIVE_CONNECTIONS - 1):
-            McpConnection.objects.create(
-                user=self.user, application=application, publisher=self.publisher, scope=MCP_SCOPE_READ
-            )
+            make_connection(user=self.user, application=application, publishers=[self.publisher], scope=MCP_SCOPE_READ)
         self.authenticate_user(self.user, language="ar")
         query = self._query(client_id=CLAUDE_CODE_CIMD_URL, redirect_uri=CLAUDE_CODE_REDIRECT_URI)
 
@@ -276,9 +270,7 @@ class ConnectionPerSignInTests(_ConsentTestCase):
     def _fill_with_fresh_approvals(self, count: int) -> None:
         application = McpConnection.objects.filter(user=self.user).first().application
         for _ in range(count):
-            McpConnection.objects.create(
-                user=self.user, application=application, publisher=self.publisher, scope=MCP_SCOPE_READ
-            )
+            make_connection(user=self.user, application=application, publishers=[self.publisher], scope=MCP_SCOPE_READ)
 
     def test_decide_authorization_where_approval_abandoned_should_not_count_and_revoke_it(self):
         # Arrange: one device signed in, 8 fresh approvals, and one approval whose code expired unexchanged.

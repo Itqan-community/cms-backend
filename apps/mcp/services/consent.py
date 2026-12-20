@@ -165,7 +165,8 @@ def decide_authorization(
             repository.create(
                 user=user,
                 application=validated.application,
-                publisher=publisher,
+                publishers=[publisher],
+                all_publishers=False,
                 scope=" ".join(granted),
                 grant=grant,
             )
