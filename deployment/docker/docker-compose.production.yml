@@ -82,7 +82,10 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    command: celery -A config worker -l info --concurrency=${CELERY_WORKER_CONCURRENCY:-2}
+    # --prefetch-multiplier=1: a worker holds no queued task it cannot start. With the default (4) a
+    # beat task waited unacked behind long slicing jobs until RabbitMQ's 30-minute delivery
+    # timeout closed the channel (PreconditionFailed, Sentry 169601078) and its cron check-in was missed.
+    command: celery -A config worker -l info --prefetch-multiplier=1 --concurrency=${CELERY_WORKER_CONCURRENCY:-2}
     restart: unless-stopped
 
   # Transcodes recitation audio into lower bitrates (generated qualities). Its own
