@@ -144,7 +144,8 @@ def decide_authorization(
     """Record the user's decision and return the URL to send the browser to (the client's callback).
 
     On allow, DOT mints a code bound to ``MCP_RESOURCE_URI`` and a new connection for the chosen publishers (or
-    all of them, live) and scopes is bound to it; the user's other connections, to this client or any other, are left as they are.
+    all of them, live) and scopes is bound to it; the user's other connections, to this client or any other, are
+    left as they are.
     409 once the user has ``MCP_MAX_ACTIVE_CONNECTIONS`` active ones. ``http_request`` is as in
     :func:`describe_authorization`.
 

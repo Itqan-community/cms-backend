@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from apps.mcp.models import McpConnection, McpToolCall
+from apps.mcp.models import McpConnection, McpConnectionPublisher, McpToolCall
 
 
 class ReadOnlyAdmin(admin.ModelAdmin):
@@ -16,12 +16,48 @@ class ReadOnlyAdmin(admin.ModelAdmin):
         return False
 
 
+class McpConnectionPublisherInline(admin.TabularInline):
+    """The publishers a connection was granted (none are stored when it covers all of the user's)."""
+
+    model = McpConnectionPublisher
+    extra = 0
+    can_delete = False
+    fields = ("publisher",)
+    readonly_fields = ("publisher",)
+
+    def has_add_permission(self, request, obj=None) -> bool:
+        return False
+
+    def has_change_permission(self, request, obj=None) -> bool:
+        return False
+
+
 @admin.register(McpConnection)
 class McpConnectionAdmin(ReadOnlyAdmin):
-    list_display = ("id", "user", "application", "publisher", "scope", "created_at", "last_used_at", "revoked_at")
-    list_filter = ("revoked_at",)
-    list_select_related = ("user", "application", "publisher")
-    search_fields = ("user__email", "publisher__name")
+    list_display = (
+        "id",
+        "user",
+        "application",
+        "all_publishers",
+        "publisher_names",
+        "scope",
+        "created_at",
+        "last_used_at",
+        "revoked_at",
+    )
+    list_filter = ("revoked_at", "all_publishers")
+    list_select_related = ("user", "application")
+    search_fields = ("user__email", "publishers__name")
+    inlines = (McpConnectionPublisherInline,)
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).prefetch_related("publishers").distinct()
+
+    @admin.display(description="Publishers")
+    def publisher_names(self, obj: McpConnection) -> str:
+        if obj.all_publishers:
+            return "All"
+        return ", ".join(publisher.name for publisher in obj.publishers.all())
 
 
 @admin.register(McpToolCall)
