@@ -24,11 +24,11 @@ from apps.content.models import (
 from apps.core.permissions import PermissionChoice
 from apps.core.tests.base import BaseTestCase
 from apps.mcp import throttle
-from apps.mcp.auth import McpContext
 from apps.mcp.constants import MCP_CHALLENGE_SCOPE, MCP_SCOPE_READ, MCP_SCOPE_WRITE
 from apps.mcp.dispatch import call_portal
 from apps.mcp.models import McpTokenLink, McpToolCall
 from apps.mcp.tests.oauth_helpers import make_connection
+from apps.mcp.tools.base import ToolContext
 from apps.publishers.models import Publisher, PublisherMember
 from apps.publishers.tests.group_helpers import admin_group, publisher_role
 from apps.users.models import User
@@ -137,6 +137,8 @@ class WriteToolsTests(BaseTestCase):
         )
 
     def _call_message(self, name: str, arguments: dict) -> dict:
+        # Every tool names its publisher; a test may name another one in arguments.
+        arguments = {"publisher_id": self.publisher.id, **arguments}
         return {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
 
     def _call(self, name: str, arguments: dict) -> dict:
@@ -144,10 +146,11 @@ class WriteToolsTests(BaseTestCase):
         self.assertEqual(200, response.status_code, response.content)
         return response.json()["result"]
 
-    def _ctx(self) -> McpContext:
-        return McpContext(
+    def _ctx(self) -> ToolContext:
+        return ToolContext(
             user=User.objects.get(pk=self.user.pk),
             connection=self.connection,
+            publisher=self.publisher,
             scopes=frozenset({MCP_SCOPE_READ, MCP_SCOPE_WRITE}),
         )
 
@@ -180,8 +183,8 @@ class WriteToolsTests(BaseTestCase):
         response = self._post(message)
 
         # Assert
-        # About 20 tools with the recitation upload ones (C17).
-        self.assertLess(len(response.content), 20 * 1024)
+        # About 20 tools with the recitation upload ones (C17), each with publisher_id (C21).
+        self.assertLess(len(response.content), 26 * 1024)
         listed = {tool["name"]: tool for tool in response.json()["result"]["tools"]}
         self.assertLessEqual(WRITE_TOOL_NAMES, set(listed))
         self.assertEqual(
@@ -205,7 +208,10 @@ class WriteToolsTests(BaseTestCase):
             listed["update_issue_report"]["description"],
         )
 
-    def test_write_tool_where_args_name_a_publisher_should_be_error(self) -> None:
+    def test_write_tool_where_args_name_a_publisher_outside_the_grant_should_be_refused(self) -> None:
+        # Arrange: the user belongs to the other publisher too, but the connection was not granted it.
+        self._make_staff()
+
         # Act
         result = self._call(
             "update_issue_report",
@@ -214,7 +220,13 @@ class WriteToolsTests(BaseTestCase):
 
         # Assert
         self.assertTrue(result["isError"])
-        self.assertIn("publisher_id", result["content"][0]["text"])
+        self.assertEqual(
+            f"This connection does not include publisher {self.other_publisher.id}. Call list_my_publishers to see "
+            "the publishers it covers.",
+            result["content"][0]["text"],
+        )
+        self.other_report.refresh_from_db()
+        self.assertEqual("pending", self.other_report.status)
 
     # ---- update_issue_report -------------------------------------------------------------------------------
 
@@ -298,8 +310,8 @@ class WriteToolsTests(BaseTestCase):
         # Assert
         self.assertTrue(result["isError"])
         self.assertEqual(
-            "The status was not changed: only Itqan staff and publisher members who may edit the asset can change "
-            "an issue report's status.",
+            f"{self.publisher.name}: The status was not changed: only Itqan staff and publisher members who may edit "
+            "the asset can change an issue report's status.",
             result["content"][0]["text"],
         )
         own.refresh_from_db()
@@ -328,6 +340,7 @@ class WriteToolsTests(BaseTestCase):
         result = response.json()["result"]
         self.assertTrue(result["isError"])
         self.assertEqual(
+            f"{self.publisher.name}: "
             "لم تتغيّر الحالة: لا يغيّر حالة بلاغ المشكلة إلا فريق إتقان وأعضاء الناشر الذين يحق لهم تعديل الأصل.",
             result["content"][0]["text"],
         )
@@ -545,8 +558,9 @@ class WriteToolsTests(BaseTestCase):
                         self.assertLess(portal.status, 300, portal.data)
                 cache.clear()
 
-                # Act / Assert: MCP auth (token, connection) + the audit insert on top of the portal's own queries.
+                # Act / Assert: MCP auth (token, connection), resolving the call's publisher and the audit insert on
+                # top of the portal's own queries.
                 with CaptureQueriesContext(db_connection) as tool_queries:
                     result = self._call(name, arguments(tool_target))
                 self.assertFalse(result["isError"], result)
-                self.assertEqual(len(portal_queries) + 3 + extra, len(tool_queries))
+                self.assertEqual(len(portal_queries) + 4 + extra, len(tool_queries))

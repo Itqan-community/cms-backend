@@ -18,10 +18,10 @@ from apps.core.middlewares.public_list_cache import PublicListCacheMiddleware
 from apps.core.permissions import PermissionChoice
 from apps.core.tests.base import BaseTestCase
 from apps.mcp import dispatch
-from apps.mcp.auth import McpContext
 from apps.mcp.constants import INPROCESS_USER_ENVIRON_KEY, MCP_SCOPE_READ, MCP_SCOPE_WRITE
 from apps.mcp.dispatch import PortalResponse, call_portal
 from apps.mcp.tests.oauth_helpers import make_connection
+from apps.mcp.tools.base import ToolContext
 from apps.publishers.models import Publisher, PublisherMember
 from apps.publishers.tests.group_helpers import admin_group
 from apps.usage_tracking.middlewares.app_tagging import APP_HEADER, AppTaggingMiddleware
@@ -80,11 +80,12 @@ class CallPortalTests(BaseTestCase):
             reporter=self.user, asset=asset, description=description, status="pending"
         )
 
-    def _ctx(self, user: User | None = None) -> McpContext:
+    def _ctx(self, user: User | None = None) -> ToolContext:
         # A fresh user object per context, as /mcp/ loads one per request.
-        return McpContext(
+        return ToolContext(
             user=user or User.objects.get(pk=self.user.pk),
             connection=self.connection,
+            publisher=self.publisher,
             scopes=frozenset({MCP_SCOPE_READ, MCP_SCOPE_WRITE}),
         )
 
@@ -102,7 +103,7 @@ class CallPortalTests(BaseTestCase):
 
     # ---- publisher (S8) ------------------------------------------------------------------------------------
 
-    def test_call_portal_where_args_name_another_publisher_should_forward_publisher_from_connection(self):
+    def test_call_portal_where_args_name_another_publisher_should_forward_the_calls_publisher(self):
         # Arrange
         ctx = self._ctx()
         captured, spy = self._capture_inner_request()

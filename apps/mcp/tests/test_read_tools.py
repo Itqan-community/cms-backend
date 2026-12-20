@@ -32,7 +32,6 @@ from apps.content.services.issue_report import IssueReportService
 from apps.core.permissions import PermissionChoice
 from apps.core.tests.base import BaseTestCase
 from apps.mcp import tools, views
-from apps.mcp.auth import McpContext
 from apps.mcp.constants import (
     MCP_PAGE_SIZE_MAX,
     MCP_SCOPE_READ,
@@ -43,7 +42,7 @@ from apps.mcp.constants import (
 from apps.mcp.dispatch import PortalResponse, call_portal
 from apps.mcp.models import McpTokenLink, McpToolCall
 from apps.mcp.tests.oauth_helpers import make_connection
-from apps.mcp.tools import Tool, args_sha256, get_tools, read
+from apps.mcp.tools import Tool, ToolContext, args_sha256, get_tools, read
 from apps.mcp.tools.shaping import shape_text
 from apps.publishers.models import Publisher, PublisherMember
 from apps.publishers.tests.group_helpers import admin_group
@@ -181,16 +180,19 @@ class ReadToolsTests(BaseTestCase):
         )
 
     def _call(self, name: str, arguments: dict | None = None, client: Client | None = None) -> dict:
-        message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name}}
-        if arguments is not None:
-            message["params"]["arguments"] = arguments
+        # Every tool names its publisher; a test may name another one in arguments.
+        arguments = {"publisher_id": self.publisher.id, **(arguments or {})}
+        message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
         response = self._post(message, client)
         self.assertEqual(200, response.status_code, response.content)
         return response.json()["result"]
 
-    def _ctx(self) -> McpContext:
-        return McpContext(
-            user=User.objects.get(pk=self.user.pk), connection=self.connection, scopes=frozenset({MCP_SCOPE_READ})
+    def _ctx(self) -> ToolContext:
+        return ToolContext(
+            user=User.objects.get(pk=self.user.pk),
+            connection=self.connection,
+            publisher=self.publisher,
+            scopes=frozenset({MCP_SCOPE_READ}),
         )
 
     def _access_request(self, asset: Asset, **fields) -> AssetAccessRequest:
@@ -340,7 +342,8 @@ class ReadToolsTests(BaseTestCase):
         self.assertEqual("1.0", asset["versions"][0]["name"])
         self.assertNotIn("file_url", asset["versions"][0])
         self.assertNotIn("thumbnail_url", asset)
-        self.assertNotIn("publisher", asset)
+        # The portal's publisher block is dropped; the one there is the call's own, added by call_tool.
+        self.assertEqual({"id": self.publisher.id, "name": self.publisher.name}, asset["publisher"])
 
     # ---- arguments -----------------------------------------------------------------------------------------
 
@@ -378,14 +381,14 @@ class ReadToolsTests(BaseTestCase):
         self.assertIn("Unknown tool: delete_everything", result["content"][0]["text"])
 
     def test_invalid_args_is_error_with_field_message(self) -> None:
-        # Act
-        result = self._call("list_issue_reports", {"status": "nonsense", "publisher_id": 7})
+        # Act: publisher_id is every tool's own argument now, so only the bad status is reported.
+        result = self._call("list_issue_reports", {"status": "nonsense", "publisher_id": self.publisher.id})
 
         # Assert
         self.assertTrue(result["isError"])
         text = result["content"][0]["text"]
         self.assertIn("status", text)
-        self.assertIn("publisher_id", text)
+        self.assertNotIn("publisher_id", text)
 
     # ---- portal errors (rulings 2, 3) ----------------------------------------------------------------------
 
@@ -441,7 +444,10 @@ class ReadToolsTests(BaseTestCase):
         self.assertTrue(first.ok)
         self.assertEqual(200, first.status)
         self.assertGreaterEqual(first.duration_ms, 0)
-        validated = read.ListIssueReportsIn.model_validate(arguments).model_dump(mode="json")
+        self.assertEqual((self.publisher.id, self.publisher.id), (first.publisher_id, first.requested_publisher_id))
+        validated = read.ListIssueReportsIn.model_validate({**arguments, "publisher_id": self.publisher.id}).model_dump(
+            mode="json"
+        )
         self.assertEqual(args_sha256(validated), first.args_sha256)
         # Hash of the validated (defaults filled in) args: the same call spelled two ways hashes the same.
         self.assertEqual(first.args_sha256, second.args_sha256)
@@ -471,7 +477,7 @@ class ReadToolsTests(BaseTestCase):
         )
         McpTokenLink.objects.create(access_token=access_token, connection=connection)
         self.token = access_token.token
-        self._call("get_publisher_overview")
+        self._call("get_publisher_overview", {"publisher_id": publisher.id})
         row = McpToolCall.objects.get()
         self.assertEqual(
             (connection.id, self.user.id, publisher.id, self.application.client_id),
@@ -642,7 +648,8 @@ class ReadToolsTests(BaseTestCase):
                         self.assertEqual(200, portal.status, portal.data)
                 cache.clear()
 
-                # Act / Assert: MCP auth (token, connection) + the audit insert on top of the portal's own queries.
-                with self.assertNumQueries(len(portal_queries) + 3):
+                # Act / Assert: MCP auth (token, connection), resolving the call's publisher and the audit insert on
+                # top of the portal's own queries.
+                with self.assertNumQueries(len(portal_queries) + 4):
                     result = self._call(name, arguments)
                 self.assertFalse(result["isError"], result)

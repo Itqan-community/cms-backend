@@ -5,7 +5,8 @@ Order of checks: enabled (404), Origin (403, S10), HTTP method (405), bearer tok
 S12), then the method itself. Every response is ``Cache-Control: no-store``. Never log the token or the raw arguments (S13).
 
 Each ``tools/call`` that reaches a tool leaves one ``McpToolCall`` row: tool, outcome, status, duration and an
-args digest, plus the connection, user, publisher and client it was made for (kept forever, so copied in). It is written after the call in its own statement (no atomic block around both), and failing to
+args digest, plus the connection, user, publisher it acted on, the ``publisher_id`` it asked for (also when
+refused) and client it was made for (kept forever, so copied in). It is written after the call in its own statement (no atomic block around both), and failing to
 write it is logged, never turned into an error for a call that worked.
 
 ``POST /mcp/uploads/timings/`` (``mcp_timing_upload``) takes timing files with a token from
@@ -146,17 +147,37 @@ def mcp_endpoint(request: HttpRequest) -> HttpResponse:
 
 def _record_tool_call(ctx: McpContext, name: str, result: ToolResult, started: float) -> None:
     """One audit row per tool call (S13): never the arguments, only their digest."""
-    _record_call(ctx, name, ok=not result.is_error, status=result.status, digest=result.args_sha256, started=started)
+    _record_call(
+        ctx,
+        name,
+        ok=not result.is_error,
+        status=result.status,
+        digest=result.args_sha256,
+        started=started,
+        publisher_id=result.publisher_id,
+        requested_publisher_id=result.requested_publisher_id,
+    )
 
 
-def _record_call(ctx: McpContext, name: str, *, ok: bool, status: int, digest: str, started: float) -> None:
+def _record_call(
+    ctx: McpContext,
+    name: str,
+    *,
+    ok: bool,
+    status: int,
+    digest: str,
+    started: float,
+    publisher_id: int | None,
+    requested_publisher_id: int | None,
+) -> None:
     tool = name[: McpToolCall._meta.get_field("tool").max_length]
     try:
         connection = ctx.connection
         McpToolCall.objects.create(
             connection=connection,
             user_id=connection.user_id,
-            publisher_id=connection.publisher_id,
+            publisher_id=publisher_id,
+            requested_publisher_id=requested_publisher_id,
             # Loaded with the connection (authenticate_mcp_request, context_for_connection): reads no row.
             client_id=connection.application.client_id,
             tool=tool,
@@ -260,7 +281,16 @@ def mcp_timing_upload(request: HttpRequest) -> HttpResponse:
     body = {"asset_id": grant.recitation_id, "quality_id": grant.quality_id}
     portal = call_portal(ctx, "POST", "/portal/timing/upload/", body=body, files={"files": files})
     ok = 200 <= portal.status < 300
-    _record_call(ctx, MCP_TIMING_UPLOAD_AUDIT_NAME, ok=ok, status=portal.status, digest=digest, started=started)
+    _record_call(
+        ctx,
+        MCP_TIMING_UPLOAD_AUDIT_NAME,
+        ok=ok,
+        status=portal.status,
+        digest=digest,
+        started=started,
+        publisher_id=ctx.connection.publisher_id,
+        requested_publisher_id=None,
+    )
     if ok:
         return _json(timing_result(portal.data), 200)
     error_name = portal.data.get("error_name") if isinstance(portal.data, dict) else None
