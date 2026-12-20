@@ -365,7 +365,7 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
                 RecitationSurahTrack.objects.filter(asset=asset, quality=quality, is_published=False)
                 .select_for_update(of=("self",))
                 .order_by("id")
-                .only("id", "surah_number", "duration_ms")
+                .only("id", "surah_number", "duration_ms", "audio_file")
             )
             track_by_surah = {t.surah_number: t for t in tracks}
             sources: list[RecitationTimingSource] = []
@@ -390,6 +390,7 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
                         current_words,
                         current_sentences,
                         source,
+                        track.audio_file.name or "",
                     )
                 if parsed.revision and parsed.revision != current:
                     raise ValueError(

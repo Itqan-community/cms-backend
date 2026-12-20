@@ -79,21 +79,25 @@ def upload_revision(
     words: Iterable[dict],
     sentences: Iterable[dict],
     source: dict | None,
+    audio_file: str,
 ) -> str:
-    """Fingerprint of everything a timing upload can overwrite on one track.
+    """Fingerprint of everything a timing upload can overwrite on one track, and the audio it is for.
 
     ``ayahs`` are ``(ayah_key, start_ms, end_ms, confidence)``; ``words`` and ``sentences`` are
-    row dicts; ``source`` is the track's ``RecitationTimingSource`` values, or None. Unlike the
-    editor's ``timings_revision`` it also covers text, confidence, labels and provenance, since an
-    upload rewrites them all.
+    row dicts; ``source`` is the track's ``RecitationTimingSource`` values, or None (all blank
+    counts the same, as an upload of a file without provenance stores it). Unlike the editor's
+    ``timings_revision`` it also covers text, confidence, labels and provenance, since an upload
+    rewrites them all, and the track's audio file, so timings made for other audio don't fit.
     """
+    stated = [source.get(f) or "" for f in REVISION_SOURCE_FIELDS] if source else []
     payload = {
         "ayahs": sorted(([*a] for a in ayahs), key=lambda a: (_ayah_sort_key(a[0]), a[0])),
         "words": sorted(
             ([w[f] for f in REVISION_WORD_FIELDS] for w in words), key=lambda w: (_ayah_sort_key(w[0]), w[1])
         ),
         "sentences": sorted(([s[f] for f in REVISION_SENTENCE_FIELDS] for s in sentences), key=lambda s: s[0]),
-        "source": [source.get(f) for f in REVISION_SOURCE_FIELDS] if source else None,
+        "source": stated if any(stated) else None,
+        "audio_file": audio_file or "",
     }
     encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str)
     return hashlib.sha256(encoded.encode()).hexdigest()
