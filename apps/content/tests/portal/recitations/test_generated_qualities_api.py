@@ -412,6 +412,39 @@ class GeneratedQualitiesAPITest(GeneratedQualitiesFixtures):
         self.assertEqual(1, rows[self.quality.id]["failed_generation_tracks_count"])
         self.assertLessEqual(len(queries), 12)
 
+    def test_list_qualities_should_return_the_highest_uploaded_bitrate_of_a_source_quality(self):
+        # Arrange
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_READ_RECITATION)
+        for surah_number, bitrate in ((2, 128), (3, 96)):
+            baker.make(
+                RecitationSurahTrack,
+                asset=self.asset,
+                quality=self.quality,
+                surah_number=surah_number,
+                audio_file=f"uploads/assets/{self.asset.id}/recitations/{self.quality.id}/{surah_number:03}.mp3",
+                bitrate_kbps=bitrate,
+            )
+        # A published row of a version does not count: only the draft being edited does.
+        baker.make(
+            RecitationSurahTrack,
+            asset=self.asset,
+            quality=self.quality,
+            surah_number=4,
+            audio_file="uploads/old/004.mp3",
+            bitrate_kbps=320,
+            is_published=True,
+        )
+
+        # Act
+        response = self.client.get(f"/portal/recitations/{self.asset.slug}/qualities/")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        rows = {row["id"]: row for row in response.json()}
+        self.assertEqual(128, rows[self.quality.id]["source_bitrate_kbps"])
+        self.assertIsNone(rows[self.generated_quality.id]["source_bitrate_kbps"])
+
     def test_patch_recitation_where_generation_defaults_given_should_store_them(self):
         # Arrange
         self.authenticate_user(self.staff_user)
@@ -604,6 +637,30 @@ class GenerateForQualityAPITest(GeneratedQualitiesFixtures):
         # Assert
         self.assertEqual(400, response.status_code, response.content)
         self.assertEqual("invalid_bitrate", response.json()["error_name"])
+
+    def test_generate_for_quality_where_bitrate_not_below_any_track_should_return_invalid_bitrate(self):
+        # Arrange: the highest uploaded track is 128 kbps.
+
+        # Act
+        response, generate = self._post({"bitrates_kbps": [64, 128]})
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("invalid_bitrate", response.json()["error_name"])
+        generate.assert_not_called()
+        self.no_copies.refresh_from_db()
+        self.assertEqual(RecitationSurahTrack.GenerationStatus.NONE, self.no_copies.generation_status)
+
+    def test_generate_for_quality_where_no_track_measured_should_allow_any_bitrate(self):
+        # Arrange
+        RecitationSurahTrack.objects.filter(quality=self.quality).update(bitrate_kbps=None)
+
+        # Act
+        response, _ = self._post({"bitrates_kbps": [192], "dry_run": True})
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(3, response.json()["queued"])
 
     def test_generate_for_quality_where_quality_unknown_should_return_quality_not_found(self):
         # Act
