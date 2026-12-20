@@ -343,7 +343,7 @@ An **Asset** is a **derivation** of a Resource. It represents content that has b
 - Has a **status**, `draft` or `ready` (`Asset.status`). Every type's portal create, PUT and
   PATCH take `status` (create defaults to `ready`), so a publisher can mark any asset as a
   draft. A draft stays listed, viewable and editable in the portal, but every consumer surface
-  hides it (gallery, public, tenant and developer APIs, the quran-pm CLI, recommendations), and
+  hides it (gallery, public, tenant and developer APIs, the quran-pm CLI), and
   publishing one of its versions neither emails subscribers nor runs Dependabot.
 - For recitation assets: linked to a **Reciter** and **Riwayah**, and owns one or more
   **RecitationQuality** variants (see [Recitation-Specific Components](#recitation-specific-components))
@@ -522,7 +522,7 @@ from the parsed entries, so consumers download exactly what was reviewed.
   (`language_has_no_published_version`). The source language starts available and
   is toggled the same way (`PATCH .../languages/{language}/availability/`). A
   translation / tafsir / mushaf / font with no available, published language is left
-  out of the gallery (`assets/`) and recommendations (`consumer_visible_q`).
+  out of the gallery (`assets/`, `consumer_visible_q`).
   The gallery's asset detail (`assets/{id}/`) also returns `package`: the asset's
   slug and the languages the quran-pm CLI can install, by the package catalog's rules
   (`PackageRegistryService.installable_languages`), or null when it can't install
@@ -817,7 +817,7 @@ Every `Asset` carries four booleans, all `true` by default, that decide on which
 | Flag | Surface | Where it is enforced |
 | --- | --- | --- |
 | `in_gallery` | CMS website (`/cms-api/`) | assets list, detail, download, previews, file structure, recitation list/tracks, reciter list/detail, request-access, usage counts |
-| `in_public_api` | Developers API (`/`) | recitation list/detail/ayah/range/tracks, ayah text (`/ayahs/{ayah_key}/`), reciter and riwayah counts, samples, recommendations (similar, trending, personalized, editorial, and their precompute) |
+| `in_public_api` | Developers API (`/`) | recitation list/detail/ayah/range/tracks, ayah text (`/ayahs/{ayah_key}/`), reciter and riwayah counts, samples |
 | `in_cli` | `quran-pm` CLI (quran-pm) registry (`/packages/`) | catalog, resolve, download, and Dependabot dispatch |
 | `in_tenants` | Tenant API (`/tenant/`) | recitation list, recitation tracks, reciter/riwayah/qiraah lists |
 
@@ -831,7 +831,7 @@ flowchart TB
     AV["Asset (+ published AssetVersion)"]
 
     AV -->|in_gallery| D1["CMS website<br/>list, detail, download"]
-    AV -->|in_public_api| D2["Developers API<br/>programmatic access, recommendations"]
+    AV -->|in_public_api| D2["Developers API<br/>programmatic access"]
     AV -->|in_cli| D3["Package manager<br/>quran-pm install (requires a SemVer version name)"]
     AV -->|in_tenants| D4["Tenant API<br/>publisher domains"]
 ```
@@ -1220,7 +1220,7 @@ timings only once a version is **approved and published**. Design:
 
   A quality with no published version serves nothing and is treated like a hidden one. A
   recitation with no visible published quality is left off every consumer list (public,
-  tenant, gallery, catalog, recommendations; `served_recitation_q` inside
+  tenant, gallery, catalog; `served_recitation_q` inside
   `consumer_visible_q`) until its first publish.
 - **Versions.** A version is an `AssetVersion` with `recitation_quality` set, numbered per
   quality (`1.0`, `1.1`, `2.0`, …). "Create version" freezes the draft into

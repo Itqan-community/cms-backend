@@ -14,12 +14,10 @@ from apps.content.models import (
     Asset,
     AssetTag,
     AssetTemplateChoice,
-    AssetVersion,
     CategoryChoice,
     StatusChoice,
 )
-from apps.content.services.recommendations import _score_pairs, _visible_asset_values
-from apps.content.tests.publishing import make_visible, publish
+from apps.content.tests.publishing import make_visible
 from apps.content.tests.tagging import tagged
 from apps.core.permissions import PermissionChoice
 from apps.core.tests.base import BaseTestCase
@@ -264,21 +262,6 @@ class TextAssetConsumerTests(BaseTestCase):
         # Assert
         self.assertEqual(400, response.status_code, response.content)
         self.assertEqual("category_renamed", response.json()["error_name"])
-
-    def test_recommendations_where_text_assets_share_no_tag_should_not_score_category_match(self):
-        # Arrange
-        tafsir_a = _text_asset("tafsir", in_public_api=True)
-        tafsir_b = _text_asset("tafsir", in_public_api=True)
-        translation = _text_asset("translation", in_public_api=True)
-        for asset in (tafsir_a, tafsir_b, translation):
-            publish(baker.make(AssetVersion, asset=asset))
-
-        # Act
-        scores = _score_pairs(_visible_asset_values())
-
-        # Assert
-        self.assertGreater(scores[tafsir_a.id][tafsir_b.id], 0)
-        self.assertNotIn(translation.id, scores[tafsir_a.id])
 
 
 class TextAssetGalleryFilterTests(BaseTestCase):

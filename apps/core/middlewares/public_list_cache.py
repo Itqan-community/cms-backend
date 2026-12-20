@@ -22,11 +22,8 @@ from apps.usage_tracking.middlewares.app_tagging import APP_HEADER, APP_HEADERS
 
 PUBLIC_LIST_MAX_AGE = 60
 
-# Anonymous-safe lists: the same body for every anonymous caller. Personalized
-# recommendations are per user, so they are left out.
-_PUBLIC_LIST_PATHS = re.compile(
-    r"^/(?:recitations|reciters|riwayahs|packages|recommendations/(?:trending|editorial|similar/\d+))/$"
-)
+# Anonymous-safe lists: the same body for every anonymous caller.
+_PUBLIC_LIST_PATHS = re.compile(r"^/(?:recitations|reciters|riwayahs|packages)/$")
 
 
 def is_public_list_path(path: str) -> bool:

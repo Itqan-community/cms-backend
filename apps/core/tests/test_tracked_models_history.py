@@ -28,8 +28,6 @@ from apps.content.models import (
     AssetVersionChangeReview,
     AssetVersionEntry,
     ContentIssueReport,
-    EditorialRecommendation,
-    EditorialRecommendationAsset,
     MushafLayout,
     Qiraah,
     RecitationAyahTiming,
@@ -61,7 +59,7 @@ TRACKED_MODELS = [
     Domain,
     PublisherMemberInvitation,
     MemberLanguage,
-    # apps.content (19 models)
+    # apps.content (17 models)
     Asset,
     AssetLanguage,
     AssetVersion,
@@ -79,8 +77,6 @@ TRACKED_MODELS = [
     RecitationSurahTrack,
     RecitationAyahTiming,
     ContentIssueReport,
-    EditorialRecommendation,
-    EditorialRecommendationAsset,
 ]
 
 EXCLUDED_MODELS = [
@@ -92,10 +88,10 @@ EXCLUDED_MODELS = [
 
 
 class TrackedModelsHistoryConfigurationTests(SimpleTestCase):
-    def test_tracked_models_count_where_inspected_should_equal_twenty_eight(self):
-        """Verify that exactly 27 models are included in the tracked models list."""
+    def test_tracked_models_count_where_inspected_should_equal_twenty_five(self):
+        """Verify that exactly 25 models are included in the tracked models list."""
         # Arrange
-        expected_count = 27
+        expected_count = 25
 
         # Act
         actual_count = len(TRACKED_MODELS)
