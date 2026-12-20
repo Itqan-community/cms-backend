@@ -19,7 +19,7 @@ from pydantic import ValidationError
 
 # The module, not the function: services.publishers imports tools.base, so this package may still be loading.
 from apps.mcp.services import publishers as publisher_service
-from apps.mcp.tools.base import Tool, ToolContext, ToolError, ToolResult, args_sha256
+from apps.mcp.tools.base import PublisherInput, Tool, ToolContext, ToolError, ToolResult, args_sha256
 from apps.mcp.tools.read import READ_TOOLS
 from apps.mcp.tools.recitation_upload import UPLOAD_TOOLS
 from apps.mcp.tools.shaping import validation_error_text
@@ -28,12 +28,38 @@ from apps.mcp.tools.write import WRITE_TOOLS
 if TYPE_CHECKING:
     from apps.mcp.auth import McpContext
 
-__all__ = ["REGISTRY", "Tool", "ToolContext", "ToolError", "ToolResult", "args_sha256", "call_tool", "get_tools"]
+__all__ = [
+    "REGISTRY",
+    "build_registry",
+    "Tool",
+    "ToolContext",
+    "ToolError",
+    "ToolResult",
+    "args_sha256",
+    "call_tool",
+    "get_tools",
+]
 
 logger = logging.getLogger(__name__)
 
-# Every tool by name, in the order tools/list shows them.
-REGISTRY: dict[str, Tool] = {tool.name: tool for tool in (*READ_TOOLS, *WRITE_TOOLS, *UPLOAD_TOOLS)}
+LIST_PUBLISHERS_TOOL = "list_my_publishers"
+MISSING_PUBLISHER_HINT = f" Call {LIST_PUBLISHERS_TOOL} to get one."
+
+
+def build_registry(all_tools: Iterable[Tool]) -> dict[str, Tool]:
+    """Every tool by name, in the order tools/list shows them. Fails at import when a tool breaks the publisher
+    contract: only ``list_my_publishers`` goes without a publisher, and every other tool's input has ``publisher_id``.
+    """
+    registry = {tool.name: tool for tool in all_tools}
+    for tool in registry.values():
+        assert tool.needs_publisher == (tool.name != LIST_PUBLISHERS_TOOL), f"{tool.name}: needs_publisher is wrong"
+        assert not tool.needs_publisher or issubclass(
+            tool.input_model, PublisherInput
+        ), f"{tool.name}: input model must derive from PublisherInput"
+    return registry
+
+
+REGISTRY: dict[str, Tool] = build_registry((*READ_TOOLS, *WRITE_TOOLS, *UPLOAD_TOOLS))
 
 
 def get_tools(scopes: Iterable[str]) -> list[Tool]:
@@ -55,7 +81,11 @@ def call_tool(ctx: "McpContext", name: str, args: dict[str, Any]) -> ToolResult:
     try:
         validated = tool.input_model.model_validate(args)
     except ValidationError as error:
-        return _error(validation_error_text(error.errors()), 422, args_sha256(args), requested=requested)
+        errors = error.errors()
+        text = validation_error_text(errors)
+        if tool.needs_publisher and any(e["type"] == "missing" and e["loc"] == ("publisher_id",) for e in errors):
+            text += MISSING_PUBLISHER_HINT
+        return _error(text, 422, args_sha256(args), requested=requested)
     digest = args_sha256(validated.model_dump(mode="json"))
     publisher = None
     handler_ctx: Any = ctx
