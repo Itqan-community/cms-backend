@@ -19,11 +19,8 @@ from apps.content.models import (
     RecitationTimingSource,
     RecitationWordTiming,
 )
-from apps.content.services.admin.recitation_track_timings_service import (
-    sentence_rows,
-    timings_revision,
-    word_rows,
-)
+from apps.content.services.admin.recitation_track_timings_service import sentence_rows, word_rows
+from apps.content.services.admin.timing_file_export import REVISION_SOURCE_FIELDS, upload_revision
 from apps.content.services.admin.timing_file_format import (
     NUMBERING_BY_RIWAYAH,
     TimingFileMeta,
@@ -138,13 +135,14 @@ def _parse_words(
     that may hold several written words ("array indexes are not Quran word positions"), so
     ``known_positions`` is off and ``position`` stays unknown, unless the word carries the
     ``fanar_position`` a Fanar export wrote for it. A skipped word still takes its order and
-    position, so the others keep theirs.
+    position, so the others keep theirs. The order is the word's place in the array, or the
+    ``fanar_order`` a Fanar export wrote when every word has one, rising.
     """
     rows: list[WordRow] = []
     skipped = 0
     position = 0
     position_by_text: dict[str, int] = {}
-    for order, word in enumerate(words, start=1):
+    for order, word in zip(_word_orders(words), words, strict=True):
         text = str(word.get("word") or "")[:WORD_TEXT_MAX]
         repetition = _repetition_type(word)
         if not known_positions:
@@ -178,6 +176,14 @@ def _surah_name(surah_number: int) -> str:
     """The surah's name in the request's language (Al-Mulk / الملك)."""
     surah = QURAN_SURAHS[surah_number]
     return surah["name"] if (get_language() or "").startswith("ar") else surah["name_en"]
+
+
+def _word_orders(words: list[dict]) -> list[int]:
+    """The orders of an ayah's words: their ``fanar_order`` when every one has a rising one."""
+    stored = [_known_position(word.get("fanar_order")) if isinstance(word, dict) else None for word in words]
+    if stored and all(stored) and all(a < b for a, b in zip(stored, stored[1:], strict=False)):
+        return stored
+    return list(range(1, len(words) + 1))
 
 
 def _known_position(value) -> int | None:
@@ -375,9 +381,17 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
                 existing = {t.ayah_key: t for t in RecitationAyahTiming.objects.filter(track=track)}
                 # A file downloaded from Fanar replaces the timings it was built from, not ones
                 # saved since: as in the editor, a stale revision is refused (and nothing is kept).
-                if parsed.revision and parsed.revision != timings_revision(
-                    existing.values(), word_rows(track), sentence_rows(track)
-                ):
+                current_words = current_sentences = current = None
+                if parsed.revision:
+                    current_words, current_sentences = word_rows(track), sentence_rows(track)
+                    source = RecitationTimingSource.objects.filter(track=track).values(*REVISION_SOURCE_FIELDS).first()
+                    current = upload_revision(
+                        [(t.ayah_key, t.start_ms, t.end_ms, t.confidence) for t in existing.values()],
+                        current_words,
+                        current_sentences,
+                        source,
+                    )
+                if parsed.revision and parsed.revision != current:
                     raise ValueError(
                         _(
                             "The timings of {surah} changed after this file was downloaded. "
@@ -443,6 +457,19 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
                 updated_total += len(to_update)
                 # A new ayah row changes the ayah layout just as a moved one does.
                 times_changed = times_changed or bool(to_create)
+                # Moved ayahs drop the finer levels a file leaves out. A Fanar download that left
+                # them out (a coarser level) would delete rows the editor never meant to touch.
+                if parsed.revision and times_changed:
+                    left_out = (parsed.words is None and bool(current_words)) or (
+                        parsed.sentences is None and bool(current_sentences)
+                    )
+                    if left_out:
+                        raise ValueError(
+                            _(
+                                "This file moves ayahs of {surah} but leaves out its word or sentence "
+                                "timings, which would be deleted. Download the word level and edit that."
+                            ).format(surah=_surah_name(surah_number))
+                        )
                 words_total += _replace_finer_timings(track, parsed, times_changed, words=True)
                 sentences_total += _replace_finer_timings(track, parsed, times_changed, words=False)
                 words_skipped += parsed.words_skipped

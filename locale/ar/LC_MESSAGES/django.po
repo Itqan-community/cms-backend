@@ -108,6 +108,14 @@ msgstr ""
 "تغيّرت توقيتات سورة {surah} بعد تنزيل هذا الملف. نزّلها من جديد وأعد تعديلاتك."
 
 #, python-brace-format
+msgid ""
+"This file moves ayahs of {surah} but leaves out its word or sentence "
+"timings, which would be deleted. Download the word level and edit that."
+msgstr ""
+"هذا الملف يحرّك آيات سورة {surah} لكنه لا يتضمن توقيتات كلماتها أو جملها، "
+"فستُحذف. نزّل مستوى الكلمات وعدّله بدلًا منه."
+
+#, python-brace-format
 msgid "Asset with slug {slug} not found."
 msgstr "المورد ذو المعرف {slug} غير موجود."
 

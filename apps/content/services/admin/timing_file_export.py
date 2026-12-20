@@ -9,17 +9,21 @@ file goes, each level holding the ones above it:
 
 A file uploaded again gives back the same timings: an empty ``words`` or ``breath_groups`` list
 leaves the stored level alone (see ``asset_recitation_ayah_timestamps_upload_service``). Two keys
-of Fanar's own carry what the format has no place for: ``fanar_revision``, the surah's timings
-revision when downloaded, so an upload over timings changed since is refused, and a word's
-``fanar_position``, its known place in the written ayah (from a v1 upload), which v2 leaves unknown.
+of Fanar's own carry what the format has no place for: ``fanar_revision`` (``upload_revision``:
+everything an upload can overwrite on the surah when it was downloaded), so an upload over timings
+changed since is refused, and a word's ``fanar_order`` and ``fanar_position``: its stored order
+(which a skipped word can leave gapped) and its known place in the written ayah (from a v1
+upload), which v2 leaves unknown.
 
 Nothing here reads the database: the caller passes the rows.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
+import hashlib
 import io
 import json
 from typing import Any, Literal
@@ -40,6 +44,59 @@ WORD_SEGMENTATION = (
     "Aligned spoken segments in chronological order; may contain repetition or multiple written words. "
     "Array indexes are not Quran word positions. Basmalah follows the supplied text."
 )
+
+
+# What an upload writes on a track, field by field: the revision covers all of it.
+REVISION_WORD_FIELDS = ("ayah_key", "order", "position", "text", "start_ms", "end_ms", "confidence", "repetition_type")
+REVISION_SENTENCE_FIELDS = (
+    "index",
+    "start_ayah",
+    "end_ayah",
+    "text",
+    "start_ms",
+    "end_ms",
+    "confidence",
+    "repetition_type",
+)
+# The provenance an uploader states (format version, riwayah and numbering follow the file format
+# and the recitation, so an export always rewrites them the same way).
+REVISION_SOURCE_FIELDS = (
+    "audio_sha256",
+    "audio_file",
+    "reciter_code",
+    "made_by",
+    "method",
+    "alignment_engine",
+)
+
+
+def _ayah_sort_key(ayah_key: str) -> int:
+    return int(ayah_key.split(":", 1)[1])
+
+
+def upload_revision(
+    ayahs: Iterable[tuple[str, int, int, float | None]],
+    words: Iterable[dict],
+    sentences: Iterable[dict],
+    source: dict | None,
+) -> str:
+    """Fingerprint of everything a timing upload can overwrite on one track.
+
+    ``ayahs`` are ``(ayah_key, start_ms, end_ms, confidence)``; ``words`` and ``sentences`` are
+    row dicts; ``source`` is the track's ``RecitationTimingSource`` values, or None. Unlike the
+    editor's ``timings_revision`` it also covers text, confidence, labels and provenance, since an
+    upload rewrites them all.
+    """
+    payload = {
+        "ayahs": sorted(([*a] for a in ayahs), key=lambda a: (_ayah_sort_key(a[0]), a[0])),
+        "words": sorted(
+            ([w[f] for f in REVISION_WORD_FIELDS] for w in words), key=lambda w: (_ayah_sort_key(w[0]), w[1])
+        ),
+        "sentences": sorted(([s[f] for f in REVISION_SENTENCE_FIELDS] for s in sentences), key=lambda s: s[0]),
+        "source": [source.get(f) for f in REVISION_SOURCE_FIELDS] if source else None,
+    }
+    encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str)
+    return hashlib.sha256(encoded.encode()).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -115,6 +172,7 @@ def _word_json(word: WordTimingRow) -> dict[str, Any]:
         "ayah_number": word.ayah_number,
         "confidence": word.confidence,
         **_repetition(word.repetition_type),
+        "fanar_order": word.order,
         **({"fanar_position": word.position} if word.position is not None else {}),
     }
 
@@ -124,7 +182,7 @@ def surah_file_name(surah_number: int) -> str:
     return f"{surah_number:03}_{QURAN_SURAHS[surah_number]['name']}.json"
 
 
-def build_surah_file(surah: SurahTimings, level: ExportLevel, riwayah: str, reciter_code: str) -> dict[str, Any]:
+def build_surah_file(surah: SurahTimings, level: ExportLevel, riwayah: str) -> dict[str, Any]:
     """One surah's Munajjam v2 file, holding the levels down to ``level``."""
     depth = LEVEL_DEPTH[level]
     words = sorted(surah.words, key=lambda w: (w.start_ms, w.ayah_number, w.order)) if depth >= 2 else []
@@ -180,8 +238,11 @@ def build_surah_file(surah: SurahTimings, level: ExportLevel, riwayah: str, reci
         payload["method"] = source.method
     if source.audio_sha256:
         payload["audio_sha256"] = source.audio_sha256
-    payload["audio_file"] = source.audio_file or surah.audio_name
-    payload["reciter_code"] = source.reciter_code or reciter_code
+    # As stored, so the upload writes back the same source (the manifest names the file anyway).
+    if source.audio_file:
+        payload["audio_file"] = source.audio_file
+    if source.reciter_code:
+        payload["reciter_code"] = source.reciter_code
     if source.alignment_engine:
         payload["alignment_engine"] = source.alignment_engine
     if surah.revision:
@@ -242,7 +303,7 @@ def build_export_zip(
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for surah in ordered:
-            payload = build_surah_file(surah, level, riwayah, reciter_code)
+            payload = build_surah_file(surah, level, riwayah)
             archive.writestr(surah_file_name(surah.surah_number), json.dumps(payload, ensure_ascii=False, indent=2))
         manifest = build_manifest(ordered, riwayah, reciter_code, generated_at)
         archive.writestr(MANIFEST_FILENAME, json.dumps(manifest, ensure_ascii=False, indent=2))

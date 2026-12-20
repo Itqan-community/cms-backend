@@ -1412,11 +1412,15 @@ file per surah that has timings at the levels asked for (a surah with sentences 
 each ayah's words and the words inside each breath group. All rows are read in one snapshot
 (`consistent_reads`). The stored `RecitationTimingSource` fills the metadata (`audio_sha256`,
 `audio_file`, `made_by`, ...); provenance that was never stored stays out rather than being made up.
-The riwayah comes from the recitation. Two keys are Fanar's own: `fanar_revision` (the surah's
-timings revision, as the timing editor uses it) and a word's `fanar_position` (its known place in
-the written ayah, which v2 otherwise leaves unknown). Uploading the files again gives back the
-same timings (an empty level leaves the stored one alone); an upload whose `fanar_revision` no
-longer matches the surah's timings is refused, so a stale download can't undo a later save.
+The riwayah comes from the recitation. Three keys are Fanar's own: `fanar_revision`
+(`upload_revision`, a fingerprint of everything an upload can overwrite on the surah: every
+level's rows with their text, confidence and labels, and the timing source) and a word's
+`fanar_order` and `fanar_position` (its stored order, which a skipped word can leave gapped, and
+its known place in the written ayah, which v2 otherwise leaves unknown). Uploading the files
+again gives back the same timings (an empty level leaves the stored one alone). An upload whose
+`fanar_revision` no longer matches is refused, so a stale download can't undo a later save; so is
+one that moves ayahs while leaving out a word or sentence level the surah has, since moved ayahs
+drop the finer rows the file doesn't carry (edit a `word` download to keep them).
 A quality without timings answers 404 `timings_not_found`. The portal's quality list says which levels
 each quality's drafts hold (`timing_levels`), so the download offers only those.
 Unlike the recitations JSON on the quality's published version, which holds ayah timings only,

@@ -126,7 +126,7 @@ class QualityTimingExportAPITest(BaseTestCase):
         self.assertEqual("orig_001.wav", surah["audio_file"])
         self.assertEqual("munajjam", surah["made_by"])
         self.assertNotIn("method", surah)  # never stored, so not made up
-        self.assertEqual(40, len(surah["fanar_revision"]))
+        self.assertEqual(64, len(surah["fanar_revision"]))
         self.assertEqual(
             [(1, 0.0, 2.0), (2, 2.0, 4.5)], [(a["ayah_number"], a["start"], a["end"]) for a in surah["ayahs"]]
         )
@@ -160,6 +160,7 @@ class QualityTimingExportAPITest(BaseTestCase):
         surah = self._files(response)["001_الفاتحة.json"]
         self.assertEqual(["بسم", "الله"], [w["word"] for w in surah["ayahs"][0]["words"]])
         self.assertEqual([1, 2], [w["fanar_position"] for w in surah["ayahs"][0]["words"]])
+        self.assertEqual([1, 2], [w["fanar_order"] for w in surah["ayahs"][1]["words"]])
         repeated = surah["ayahs"][1]["words"][1]
         self.assertNotIn("fanar_position", repeated)
         self.assertTrue(repeated["is_repetition"])
@@ -211,6 +212,84 @@ class QualityTimingExportAPITest(BaseTestCase):
         self.assertEqual(2_000, RecitationAyahTiming.objects.get(track=self.track, ayah_key="1:1").end_ms)
         self.assertEqual(4, RecitationWordTiming.objects.filter(track=self.track).count())
         self.assertEqual(1, RecitationSentenceTiming.objects.filter(track=self.track).count())
+
+    def _upload(self, payload: dict) -> dict:
+        upload = SimpleUploadedFile("001.json", json.dumps(payload, ensure_ascii=False).encode(), "application/json")
+        return bulk_upload_recitation_ayah_timestamps(self.asset.id, [upload], quality_id=self.quality.id)
+
+    def test_export_timings_where_word_text_corrected_after_download_should_refuse_the_upload(self):
+        # Arrange: same times, but someone corrected a word's text since the download.
+        surah = self._files(self._get("word"))["001_الفاتحة.json"]
+        RecitationWordTiming.objects.filter(track=self.track, ayah_key="1:1", order=2).update(text="اللَّه")
+
+        # Act
+        result = self._upload(surah)
+
+        # Assert
+        self.assertEqual(1, len(result["file_errors"]))
+        self.assertEqual("اللَّه", RecitationWordTiming.objects.get(track=self.track, ayah_key="1:1", order=2).text)
+
+    def test_export_timings_where_provenance_changed_after_download_should_refuse_the_upload(self):
+        # Arrange
+        surah = self._files(self._get("ayah"))["001_الفاتحة.json"]
+        RecitationTimingSource.objects.filter(track=self.track).update(made_by="itqan")
+
+        # Act
+        result = self._upload(surah)
+
+        # Assert
+        self.assertEqual(1, len(result["file_errors"]))
+        self.assertEqual("itqan", RecitationTimingSource.objects.get(track=self.track).made_by)
+
+    def test_export_timings_where_coarse_download_moves_ayahs_should_refuse_rather_than_drop_words(self):
+        # Arrange: an ayah-level download, with an ayah moved.
+        surah = self._files(self._get("ayah"))["001_الفاتحة.json"]
+        surah["ayahs"][0]["end"] = 1.8
+        surah["ayahs"][1]["start"] = 1.8
+
+        # Act
+        result = self._upload(surah)
+
+        # Assert
+        self.assertEqual(1, len(result["file_errors"]))
+        self.assertIn("Download the word level", result["file_errors"][0])
+        self.assertEqual(4, RecitationWordTiming.objects.filter(track=self.track).count())
+        self.assertEqual(2_000, RecitationAyahTiming.objects.get(track=self.track, ayah_key="1:1").end_ms)
+
+    def test_export_timings_where_word_download_moves_ayahs_should_upload(self):
+        # Arrange
+        surah = self._files(self._get("word"))["001_الفاتحة.json"]
+        surah["ayahs"][0]["end"] = 1.8
+        surah["ayahs"][1]["start"] = 1.8
+
+        # Act
+        result = self._upload(surah)
+
+        # Assert
+        self.assertEqual([], result["file_errors"])
+        self.assertEqual(1_800, RecitationAyahTiming.objects.get(track=self.track, ayah_key="1:1").end_ms)
+        self.assertEqual(4, RecitationWordTiming.objects.filter(track=self.track).count())
+
+    def test_export_timings_where_word_orders_have_a_gap_should_keep_them_on_upload(self):
+        # Arrange: a skipped word left ayah 2's second word at order 3.
+        RecitationWordTiming.objects.filter(track=self.track, ayah_key="1:2", order=2).update(order=3)
+        surah = self._files(self._get("word"))["001_الفاتحة.json"]
+
+        # Act
+        first = self._upload(surah)
+        second = self._upload(surah)  # nothing changed, so the same file still fits
+
+        # Assert
+        self.assertEqual([], first["file_errors"])
+        self.assertEqual([], second["file_errors"])
+        self.assertEqual(
+            [1, 3],
+            list(
+                RecitationWordTiming.objects.filter(track=self.track, ayah_key="1:2")
+                .order_by("order")
+                .values_list("order", flat=True)
+            ),
+        )
 
     def test_export_timings_where_surah_has_sentences_only_should_include_it_from_level_sentence(self):
         # Arrange
