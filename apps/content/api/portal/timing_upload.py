@@ -59,7 +59,8 @@ _WRITE_COUNTS = ("created_total", "updated_total", "words_total", "sentences_tot
     response={
         200: TimingUploadOut,
         400: NinjaErrorResponse[Literal["upload_failed"], ResultDict]
-        | NinjaErrorResponse[Literal["generated_quality_read_only"]],
+        | NinjaErrorResponse[Literal["generated_quality_read_only"]]
+        | NinjaErrorResponse[Literal["too_many_files"]],
         401: NinjaErrorResponse[Literal["authentication_error"]],
         403: NinjaErrorResponse[Literal["permission_denied"]],
         404: NinjaErrorResponse[Literal["asset_not_found"]] | NinjaErrorResponse[Literal["quality_not_found"]],
