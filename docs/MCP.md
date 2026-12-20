@@ -163,5 +163,6 @@ These paths on the API host must not be cached and must not be challenged (no bo
 - `/o/authorize/`: it redirects to the consent page with the client's query.
 - `/portal/mcp/*`: the consent page and connected apps call it.
 - `GET /mcp/icon.png` and `GET /favicon.ico`: favicon services and Claude fetch them without a browser.
+- `POST /mcp/uploads/timings/`: Claude Code sends timing files here with a command (no browser), up to 50 MiB per request (`MCP_TIMING_UPLOAD_MAX_BYTES`), which is under Cloudflare's 100 MB request limit on every plan. It answers with `Cache-Control: no-store`.
 
 Checked on staging on 2026-12-17 through Cloudflare, with Claude Code and claude.ai: no challenge, nothing cached.
