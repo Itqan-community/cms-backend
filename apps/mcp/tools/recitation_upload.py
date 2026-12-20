@@ -304,24 +304,30 @@ def _timing_error_text(response: PortalResponse) -> str:
     return text
 
 
-class StartTimingsUploadIn(ToolInput):
+class StartTimingsUploadIn(PublisherInput):
     recitation_id: int = Field(..., ge=1)
     quality_id: int | None = Field(None, ge=1, description="Default quality when omitted.")
 
 
-def start_recitation_timings_upload(ctx: McpContext, args: StartTimingsUploadIn) -> dict[str, Any]:
+def start_recitation_timings_upload(ctx: ToolContext, args: StartTimingsUploadIn) -> dict[str, Any]:
     # The quality is resolved now, as the portal upload resolves it, so the token names one quality even when the
-    # recitation's default changes before an upload. Each upload still goes through the portal, which checks the
-    # user's permission, the publisher's recitation and the quality again.
+    # recitation's default changes before an upload. The token names the call's publisher, which every upload
+    # checks against the connection again; each upload still goes through the portal on that publisher, which
+    # checks the user's permission, the publisher's recitation and the quality again.
     try:
         recitation = RecitationService().get_recitation_for_upload(
-            args.recitation_id, publisher_q=publisher_q(ctx.connection.publisher)
+            args.recitation_id, publisher_q=publisher_q(ctx.publisher)
         )
         quality_id = resolve_quality_for_asset(recitation.id, args.quality_id).id
     except ItqanError as error:
         raise ToolError(f"{error.message} (HTTP {error.status_code}, {error.error_name})", error.status_code) from error
     token = sign_grant(
-        TimingUploadGrant(connection_id=ctx.connection.pk, recitation_id=recitation.id, quality_id=quality_id)
+        TimingUploadGrant(
+            connection_id=ctx.connection.pk,
+            publisher_id=ctx.publisher.id,
+            recitation_id=recitation.id,
+            quality_id=quality_id,
+        )
     )
     url = upload_url()
     return {

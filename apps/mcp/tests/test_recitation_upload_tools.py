@@ -38,7 +38,6 @@ from apps.content.models import (
 from apps.core.permissions import PermissionChoice
 from apps.core.tests.base import BaseTestCase
 from apps.mcp import views
-from apps.mcp.auth import McpContext
 from apps.mcp.constants import (
     MCP_SCOPE_READ,
     MCP_SCOPE_WRITE,
@@ -53,6 +52,7 @@ from apps.mcp.constants import (
 )
 from apps.mcp.dispatch import call_portal
 from apps.mcp.models import McpConnection, McpTokenLink, McpToolCall
+from apps.mcp.services.publishers import LOST_ACCESS_MESSAGE
 from apps.mcp.tests.oauth_helpers import make_connection
 from apps.mcp.throttle import allow_call
 from apps.mcp.timing_files import TimingUploadGrant, read_grant, sign_grant
@@ -956,11 +956,29 @@ class RecitationUploadToolsTests(BaseTestCase):
         )
         return self._connection(user, self.publisher)
 
-    def _grant_token(self, connection: McpConnection, recitation: Asset | None = None) -> str:
+    def _grant_token(
+        self, connection: McpConnection, recitation: Asset | None = None, publisher: Publisher | None = None
+    ) -> str:
         recitation = recitation or self.recitation
-        return sign_grant(TimingUploadGrant(connection_id=connection.pk, recitation_id=recitation.id, quality_id=None))
+        publisher = publisher or self.publisher
+        return sign_grant(
+            TimingUploadGrant(
+                connection_id=connection.pk, publisher_id=publisher.id, recitation_id=recitation.id, quality_id=None
+            )
+        )
 
-    def test_start_timings_upload_should_sign_a_grant_for_the_connection_recitation_and_quality(self) -> None:
+    def _two_publisher_connection(self) -> tuple[McpConnection, str]:
+        """A connection granted both publishers the user belongs to, and its bearer token."""
+        connection = make_connection(
+            user=self.user,
+            application=self.application,
+            publishers=[self.publisher, self.other_publisher],
+            scope=READ_WRITE,
+            last_used_at=timezone.now(),
+        )
+        return connection, self._token(connection)
+
+    def test_start_timings_upload_should_sign_a_grant_for_the_connection_publisher_recitation_and_quality(self) -> None:
         # Act
         result = self._start_timings(quality_id=self.quality.id)
 
@@ -969,7 +987,10 @@ class RecitationUploadToolsTests(BaseTestCase):
         self.assertEqual(MCP_TIMING_UPLOAD_HEADER, result["header"])
         self.assertEqual(
             TimingUploadGrant(
-                connection_id=self.connection.pk, recitation_id=self.recitation.id, quality_id=self.quality.id
+                connection_id=self.connection.pk,
+                publisher_id=self.publisher.id,
+                recitation_id=self.recitation.id,
+                quality_id=self.quality.id,
             ),
             read_grant(result["upload_token"]),
         )
@@ -1034,6 +1055,7 @@ class RecitationUploadToolsTests(BaseTestCase):
         self.assertEqual((2, 2, [5]), (stats["created_total"], stats["words_total"], stats["missing_tracks"]))
         self.assertEqual((self.recitation.id, self.quality.id), (stats["asset_id"], stats["quality_id"]))
         self.assertNotIn("synced_file_url", stats)
+        self.assertEqual({"id": self.publisher.id, "name": self.publisher.name}, stats["publisher"])
         self.assertEqual(2, RecitationAyahTiming.objects.filter(track=track).count())
         self.assertEqual(
             ["بسم", "الله"],
@@ -1041,8 +1063,15 @@ class RecitationUploadToolsTests(BaseTestCase):
         )
         audit = McpToolCall.objects.get(tool=MCP_TIMING_UPLOAD_AUDIT_NAME)
         self.assertEqual(
-            (self.connection.pk, self.user.pk, self.publisher.pk, True, 200),
-            (audit.connection_id, audit.user_id, audit.publisher_id, audit.ok, audit.status),
+            (self.connection.pk, self.user.pk, self.publisher.pk, self.publisher.pk, True, 200),
+            (
+                audit.connection_id,
+                audit.user_id,
+                audit.publisher_id,
+                audit.requested_publisher_id,
+                audit.ok,
+                audit.status,
+            ),
         )
         self.assertEqual(64, len(audit.args_sha256))
 
@@ -1061,6 +1090,8 @@ class RecitationUploadToolsTests(BaseTestCase):
         self.assertEqual(400, response.status_code, response.content)
         body = response.json()
         self.assertEqual("upload_failed", body["error_name"])
+        # As a publisher tool's error: the publisher's name first.
+        self.assertTrue(body["message"].startswith(f"{self.publisher.name}: "), body["message"])
         self.assertTrue(any(error.startswith("002.json") and "end < start" in error for error in body["file_errors"]))
         self.assertFalse(RecitationAyahTiming.objects.exists())
         audit = McpToolCall.objects.get(tool=MCP_TIMING_UPLOAD_AUDIT_NAME)
@@ -1070,9 +1101,14 @@ class RecitationUploadToolsTests(BaseTestCase):
         # Arrange
         self._track(1)
         token = self._start_timings()["upload_token"]
-        payload = [self.connection.pk, self.recitation.id, None]
+        payload = [self.connection.pk, self.publisher.id, self.recitation.id, None]
         cases = {
             "missing": (None, None),
+            # Signed before grants named their publisher: refused, and expired within the hour anyway.
+            "old shape without the publisher": (
+                signing.dumps([self.connection.pk, self.recitation.id, None], salt="fanar.mcp.timing-files"),
+                None,
+            ),
             "not a token": ("not-a-token", None),
             "altered": (token[:-1] + ("A" if token[-1] != "A" else "B"), None),
             "signed for something else": (signing.dumps(payload, salt="another-salt"), None),
@@ -1140,6 +1176,84 @@ class RecitationUploadToolsTests(BaseTestCase):
         self.assertEqual(404, response.status_code, response.content)
         self.assertEqual("asset_not_found", response.json()["error_name"])
         self.assertFalse(RecitationAyahTiming.objects.exists())
+
+    def test_timing_file_upload_where_start_named_the_second_publisher_should_upload_to_it(self) -> None:
+        # Arrange: one connection covers both publishers; the start call names the other one.
+        connection, token = self._two_publisher_connection()
+        track = self._track(1, self.other_recitation)
+        self._track(1)
+        result = self._call(
+            "start_recitation_timings_upload",
+            {"publisher_id": self.other_publisher.id, "recitation_id": self.other_recitation.id},
+            token,
+        )
+        self.assertFalse(result["isError"], result)
+        upload_token = result["structuredContent"]["upload_token"]
+
+        # Act
+        with patch.object(views, call_portal.__name__, wraps=call_portal) as portal:
+            response = self._upload_files(upload_token, [("001.json", self._timing(1))])
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(self.other_publisher.id, portal.call_args.args[0].publisher.id)
+        self.assertEqual(
+            {"id": self.other_publisher.id, "name": self.other_publisher.name}, response.json()["publisher"]
+        )
+        self.assertEqual(2, RecitationAyahTiming.objects.filter(track=track).count())
+        self.assertEqual(2, RecitationAyahTiming.objects.count())
+        audit = McpToolCall.objects.get(tool=MCP_TIMING_UPLOAD_AUDIT_NAME)
+        self.assertEqual(
+            (connection.pk, self.other_publisher.id, self.other_publisher.id, True),
+            (audit.connection_id, audit.publisher_id, audit.requested_publisher_id, audit.ok),
+        )
+
+    def test_timing_file_upload_where_grants_publisher_was_lost_after_start_should_be_permission_denied(self) -> None:
+        # Arrange: the user keeps the first publisher, so the connection itself is still valid.
+        connection, token = self._two_publisher_connection()
+        self._track(1, self.other_recitation)
+        result = self._call(
+            "start_recitation_timings_upload",
+            {"publisher_id": self.other_publisher.id, "recitation_id": self.other_recitation.id},
+            token,
+        )
+        upload_token = result["structuredContent"]["upload_token"]
+        PublisherMember.objects.filter(user=self.user, publisher=self.other_publisher).delete()
+
+        # Act
+        with patch.object(views, call_portal.__name__) as portal:
+            response = self._upload_files(upload_token, [("001.json", self._timing(1))])
+
+        # Assert
+        self.assertEqual(403, response.status_code, response.content)
+        body = response.json()
+        self.assertEqual("permission_denied", body["error_name"])
+        self.assertEqual(LOST_ACCESS_MESSAGE % {"name": self.other_publisher.name}, body["message"])
+        portal.assert_not_called()
+        self.assertFalse(RecitationAyahTiming.objects.exists())
+        audit = McpToolCall.objects.get(tool=MCP_TIMING_UPLOAD_AUDIT_NAME)
+        self.assertEqual(
+            (connection.pk, None, self.other_publisher.id, False, 403),
+            (audit.connection_id, audit.publisher_id, audit.requested_publisher_id, audit.ok, audit.status),
+        )
+
+    def test_timing_file_upload_where_grants_publisher_is_outside_the_connection_should_be_permission_denied(
+        self,
+    ) -> None:
+        # Arrange: a grant naming a publisher the connection was never granted (the user belongs to it).
+        self._track(1, self.other_recitation)
+        token = self._grant_token(self.connection, self.other_recitation, self.other_publisher)
+
+        # Act
+        response = self._upload_files(token, [("001.json", self._timing(1))])
+
+        # Assert
+        self.assertEqual(403, response.status_code, response.content)
+        self.assertEqual("permission_denied", response.json()["error_name"])
+        self.assertNotIn(self.other_publisher.name, response.json()["message"])
+        self.assertFalse(RecitationAyahTiming.objects.exists())
+        audit = McpToolCall.objects.get(tool=MCP_TIMING_UPLOAD_AUDIT_NAME)
+        self.assertEqual((None, self.other_publisher.id), (audit.publisher_id, audit.requested_publisher_id))
 
     def test_timing_file_upload_where_user_cannot_upload_timings_should_return_portal_403(self) -> None:
         # Arrange
@@ -1255,9 +1369,9 @@ class RecitationUploadToolsTests(BaseTestCase):
         with CaptureQueriesContext(db_connection) as upload_queries:
             response = self._upload_files(token, files)
 
-        # Assert: the portal's queries + the connection check + the audit insert.
+        # Assert: the portal's queries + the connection check + the publisher check + the audit insert.
         self.assertEqual(200, response.status_code, response.content)
-        self.assertEqual(len(portal_queries) + 2, len(upload_queries))
+        self.assertEqual(len(portal_queries) + 3, len(upload_queries))
 
     # ---- performance (§3) ----------------------------------------------------------------------------------
 

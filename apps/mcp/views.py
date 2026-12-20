@@ -46,9 +46,11 @@ from apps.mcp.constants import (
 )
 from apps.mcp.dispatch import call_portal
 from apps.mcp.models import McpToolCall
+from apps.mcp.services.publishers import resolve_call_publisher
 from apps.mcp.throttle import allow_call
 from apps.mcp.timing_files import read_grant, timing_file_errors, timing_result
 from apps.mcp.tools import ToolResult
+from apps.mcp.tools.base import ToolContext, ToolError
 
 try:
     import sentry_sdk
@@ -217,12 +219,15 @@ def _name_sentry_transaction(message: dict) -> None:
 @csrf_exempt
 def mcp_timing_upload(request: HttpRequest) -> HttpResponse:
     """``POST /mcp/uploads/timings/``: timing JSON files in multipart field ``files``, the grant's token in
-    ``MCP_TIMING_UPLOAD_HEADER``. Forwards them to ``POST /portal/timing/upload/`` as the connection's user on its
-    publisher, for the grant's recitation and quality, and answers with the tool's counts or the portal's error.
+    ``MCP_TIMING_UPLOAD_HEADER``. Forwards them to ``POST /portal/timing/upload/`` as the connection's user on the
+    publisher the start call named (the grant's), for the grant's recitation and quality, and answers with the
+    tool's counts and that publisher, or the portal's error.
 
     Order of checks: enabled (404), Origin (403), method (405), token (401), connection (401), write scope (403),
-    body size (413, from Content-Length before the body is read), rate limit (429, as a write tool call), files
-    (400). One audit row per upload that reaches the portal, with a digest of the files' names and bytes.
+    the grant's publisher (403, ``resolve_call_publisher`` as for a tool call), body size (413, from
+    Content-Length before the body is read), rate limit (429, as a write tool call), files (400). One audit row
+    per upload refused at the publisher check or reaching the portal: the publisher it acted on and the one the
+    grant named, as a tool call's, and a digest of the files' names and bytes (empty when refused before reading).
     """
     if not settings.MCP_ENABLED:
         return _no_store(HttpResponse(status=404))
@@ -250,6 +255,23 @@ def mcp_timing_upload(request: HttpRequest) -> HttpResponse:
     if MCP_SCOPE_WRITE not in ctx.scopes:
         message = _("This connection may not change anything in Fanar. Reconnect with write access.")
         return _upload_error("insufficient_scope", message, 403)
+    started = time.monotonic()
+    try:
+        publisher = resolve_call_publisher(ctx.connection, grant.publisher_id)
+    except ToolError as error:
+        # As a refused tool call: no name (the user may not belong to the publisher), audited with what was asked.
+        _record_call(
+            ctx,
+            MCP_TIMING_UPLOAD_AUDIT_NAME,
+            ok=False,
+            status=error.status,
+            digest="",
+            started=started,
+            publisher_id=None,
+            requested_publisher_id=grant.publisher_id,
+        )
+        return _upload_error("permission_denied", error.message, error.status)
+    tool_ctx = ToolContext(user=ctx.user, connection=ctx.connection, publisher=publisher, scopes=ctx.scopes)
 
     if _content_length(request) > MCP_TIMING_UPLOAD_MAX_BYTES:
         message = _("The upload is over %(size)d MiB. Send the files in several requests.") % {
@@ -263,7 +285,6 @@ def mcp_timing_upload(request: HttpRequest) -> HttpResponse:
         response["Retry-After"] = str(retry_after)
         return response
 
-    started = time.monotonic()
     try:
         uploaded = request.FILES.getlist("files")
     except TooManyFilesSent:
@@ -279,7 +300,7 @@ def mcp_timing_upload(request: HttpRequest) -> HttpResponse:
 
     files, digest = _read_uploaded(uploaded)
     body = {"asset_id": grant.recitation_id, "quality_id": grant.quality_id}
-    portal = call_portal(ctx, "POST", "/portal/timing/upload/", body=body, files={"files": files})
+    portal = call_portal(tool_ctx, "POST", "/portal/timing/upload/", body=body, files={"files": files})
     ok = 200 <= portal.status < 300
     _record_call(
         ctx,
@@ -288,14 +309,17 @@ def mcp_timing_upload(request: HttpRequest) -> HttpResponse:
         status=portal.status,
         digest=digest,
         started=started,
-        publisher_id=ctx.connection.publisher_id,
-        requested_publisher_id=None,
+        publisher_id=publisher.id,
+        requested_publisher_id=grant.publisher_id,
     )
     if ok:
-        return _json(timing_result(portal.data), 200)
+        # As a publisher tool's result: which publisher the upload acted on, first.
+        return _json({"publisher": {"id": publisher.id, "name": publisher.name}, **timing_result(portal.data)}, 200)
     error_name = portal.data.get("error_name") if isinstance(portal.data, dict) else None
     extra = {"file_errors": file_errors} if (file_errors := timing_file_errors(portal.data)) else {}
-    return _upload_error(error_name or "upload_failed", portal.error_message, portal.status, **extra)
+    # As a publisher tool's error: the portal's message after the publisher's name.
+    message = f"{publisher.name}: {portal.error_message}"
+    return _upload_error(error_name or "upload_failed", message, portal.status, **extra)
 
 
 def _read_uploaded(uploaded: list) -> tuple[list[tuple[str, bytes]], str]:
