@@ -1,6 +1,7 @@
 from ninja import Schema
-from pydantic import AwareDatetime, Field
+from pydantic import AwareDatetime, Field, StrictInt
 
+from apps.mcp.constants import MCP_MAX_PUBLISHERS_PER_CONNECTION
 from apps.mcp.models import McpConnection
 from apps.mcp.services.consent import connection_client_host
 
@@ -30,8 +31,9 @@ class AuthorizationSummaryOut(Schema):
 
 class AuthorizationDecisionIn(Schema):
     query: str = Field(description="The authorize request's query string, exactly as the consent page got it.")
-    publisher_ids: list[int] = Field(
+    publisher_ids: list[StrictInt] = Field(
         default_factory=list,
+        max_length=2 * MCP_MAX_PUBLISHERS_PER_CONNECTION,
         description="Publishers this connection covers (at least one unless all_publishers). Ignored on deny "
         "and when all_publishers is true.",
     )

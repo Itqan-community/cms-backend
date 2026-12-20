@@ -991,6 +991,18 @@ class McpMultiPublisherConsentTests(_ConsentTestCase):
         self.assertEqual("too_many_publishers", response.json()["error_name"])
         self._assert_nothing_written()
 
+    def test_decide_where_publisher_id_is_a_string_should_be_refused(self):
+        # Arrange
+        ids = [str(self.publisher.id)]
+
+        # Act
+        response = self._decide_for(self._query(), ids, [MCP_SCOPE_READ])
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("validation_error", response.json()["error_name"])
+        self._assert_nothing_written()
+
     def test_decide_where_duplicate_ids_should_store_each_once(self):
         # Arrange
         ids = [self.publisher.id, self.publisher.id, self.other_publisher.id, self.publisher.id]
