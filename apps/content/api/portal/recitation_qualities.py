@@ -1,13 +1,37 @@
 import logging
 from typing import Literal
 
+from django.http import HttpResponse
+from django.utils import timezone
+from django.utils.http import content_disposition_header
 from django.utils.translation import gettext_lazy as _
-from ninja import Field, Schema
+from ninja import Field, Query, Schema
 from pydantic import AwareDatetime
 
-from apps.content.models import Asset, CategoryChoice
+from apps.content.models import (
+    Asset,
+    CategoryChoice,
+    RecitationAyahTiming,
+    RecitationQuality,
+    RecitationSentenceTiming,
+    RecitationSurahTrack,
+    RecitationTimingSource,
+    RecitationWordTiming,
+)
+from apps.content.repositories.recitation_timing_levels import RecitationTimingLevelRepository
 from apps.content.services.admin.recitation_quality_generation_service import RecitationQualityGenerationService
+from apps.content.services.admin.timing_file_export import (
+    AyahTimingRow,
+    ExportLevel,
+    SentenceTimingRow,
+    SurahTimings,
+    TimingSourceMeta,
+    WordTimingRow,
+    build_export_zip,
+)
+from apps.content.services.admin.timing_file_format import riwayah_code_of
 from apps.content.services.recitation_quality import RecitationQualityService
+from apps.content.services.recitation_timing_levels import TimingLevelName, levels_from_flags
 from apps.content.timing_coverage import TimingCoverageOut
 from apps.core.ninja_utils.errors import ItqanError, NinjaErrorResponse
 from apps.core.ninja_utils.permission_required import permission_required
@@ -45,6 +69,10 @@ class QualityOut(TimingCoverageOut):
             "are made only below it. Null for a generated quality, or before any file is measured."
         ),
     )
+    timing_levels: list[TimingLevelName] = Field(
+        default_factory=list,
+        description="Timing levels the draft tracks hold, coarsest first: `ayah`, `sentence`, `word`.",
+    )
     generating_tracks_count: int = Field(0, description="Tracks whose lower-bitrate copies are being made")
     failed_generation_tracks_count: int = Field(0, description="Tracks whose lower-bitrate copies failed")
     created_at: AwareDatetime
@@ -62,6 +90,14 @@ class QualityOut(TimingCoverageOut):
     @staticmethod
     def resolve_source_bitrate_kbps(obj) -> int | None:
         return getattr(obj, "source_bitrate_kbps", None)
+
+    @staticmethod
+    def resolve_timing_levels(obj) -> list[TimingLevelName]:
+        return levels_from_flags(
+            (getattr(obj, "timed_ayahs_count", 0) or 0) > 0,
+            bool(getattr(obj, "has_sentence_timings", False)),
+            bool(getattr(obj, "has_word_timings", False)),
+        )
 
     @staticmethod
     def resolve_generating_tracks_count(obj) -> int:
@@ -88,6 +124,13 @@ class GenerateLowerQualitiesOut(Schema):
     skipped_existing: int = Field(description="Tracks that already have a copy at every chosen bitrate.")
     skipped_upscale: int = Field(description="Tracks whose own bitrate is at or below every missing bitrate.")
     dry_run: bool
+
+
+class TimingExportIn(Schema):
+    level: ExportLevel = Field(
+        "ayah",
+        description="How deep the files go: `ayah`, `sentence` (adds breath groups) or `word` (adds words).",
+    )
 
 
 class QualityPatchIn(Schema):
@@ -237,3 +280,114 @@ def generate_lower_qualities(request: Request, recitation_slug: str, quality_slu
             f"bitrates={data.bitrates_kbps}, queued={result['queued']}, user_id={request.user.id}]"
         )
     return (200 if data.dry_run else 202), result
+
+
+def _ayah_number(ayah_key: str) -> int:
+    return int(ayah_key.split(":")[1])
+
+
+@router.get(
+    "recitations/{recitation_slug}/qualities/{quality_slug}/timings/export/",
+    response={
+        401: NinjaErrorResponse[Literal["authentication_error"]],
+        403: NinjaErrorResponse[Literal["permission_denied"]],
+        404: NinjaErrorResponse[Literal["recitation_not_found"]]
+        | NinjaErrorResponse[Literal["quality_not_found"]]
+        | NinjaErrorResponse[Literal["timings_not_found"]],
+    },
+    openapi_extra={
+        "responses": {
+            200: {
+                "description": "A zip of Munajjam v2 files, one per surah, plus khatmah_manifest.json.",
+                "content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}},
+            }
+        }
+    },
+)
+@permission_required([permission_class(PermissionChoice.PORTAL_READ_RECITATION)])
+def export_quality_timings(request: Request, recitation_slug: str, quality_slug: str, data: Query[TimingExportIn]):
+    """Download a quality's timings (the draft being edited) in the format the timing upload reads.
+
+    Every surah with ayah timings gets a Munajjam v2 file holding the levels down to `level`, and
+    the zip carries `khatmah_manifest.json`, so it can be edited and uploaded again as it is.
+    """
+    asset = _get_recitation_or_404(request, recitation_slug)
+    try:
+        quality = RecitationQuality.objects.get(asset_id=asset.id, slug=quality_slug)
+    except RecitationQuality.DoesNotExist as exc:
+        raise ItqanError(
+            error_name="quality_not_found",
+            message=_("Quality with slug {slug} not found.").format(slug=quality_slug),
+            status_code=404,
+        ) from exc
+
+    tracks = list(
+        RecitationSurahTrack.objects.filter(quality=quality, is_published=False)
+        .order_by("surah_number")
+        .values_list("id", "surah_number", "audio_file")
+    )
+    track_ids = [track_id for track_id, _surah, _audio in tracks]
+    ayahs: dict[int, list[AyahTimingRow]] = {}
+    for track_id, ayah_key, start_ms, end_ms, confidence in RecitationAyahTiming.objects.filter(
+        track_id__in=track_ids
+    ).values_list("track_id", "ayah_key", "start_ms", "end_ms", "confidence"):
+        ayahs.setdefault(track_id, []).append(AyahTimingRow(_ayah_number(ayah_key), start_ms, end_ms, confidence))
+    timed = [(track_id, surah, audio) for track_id, surah, audio in tracks if track_id in ayahs]
+    if not timed:
+        raise ItqanError(
+            error_name="timings_not_found",
+            message=_("This quality has no timings to download."),
+            status_code=404,
+        )
+    timed_ids = [track_id for track_id, _surah, _audio in timed]
+
+    words: dict[int, list[WordTimingRow]] = {}
+    sentences: dict[int, list[SentenceTimingRow]] = {}
+    if data.level == "word":
+        for (
+            track_id,
+            ayah_key,
+            order,
+            text,
+            start_ms,
+            end_ms,
+            confidence,
+            repetition,
+        ) in RecitationWordTiming.objects.filter(track_id__in=timed_ids).values_list(
+            "track_id", "ayah_key", "order", "text", "start_ms", "end_ms", "confidence", "repetition_type"
+        ):
+            words.setdefault(track_id, []).append(
+                WordTimingRow(_ayah_number(ayah_key), order, text, start_ms, end_ms, confidence, repetition)
+            )
+    if data.level in ("sentence", "word"):
+        for track_id, *row in RecitationSentenceTiming.objects.filter(track_id__in=timed_ids).values_list(
+            "track_id", "index", "start_ayah", "end_ayah", "text", "start_ms", "end_ms", "confidence", "repetition_type"
+        ):
+            sentences.setdefault(track_id, []).append(SentenceTimingRow(*row))
+    sources = {
+        row["track_id"]: TimingSourceMeta(**{k: v for k, v in row.items() if k != "track_id"})
+        for row in RecitationTimingSource.objects.filter(track_id__in=timed_ids).values(
+            "track_id", "audio_sha256", "audio_file", "reciter_code", "made_by", "method", "alignment_engine"
+        )
+    }
+    texts = RecitationTimingLevelRepository().ayah_texts({surah for _track, surah, _audio in timed})
+
+    surahs = [
+        SurahTimings(
+            surah_number=surah,
+            audio_name=(audio or "").rsplit("/", 1)[-1],
+            ayahs=ayahs[track_id],
+            ayah_texts=texts.get(surah, {}),
+            words=words.get(track_id, []),
+            sentences=sentences.get(track_id, []),
+            source=sources.get(track_id, TimingSourceMeta()),
+        )
+        for track_id, surah, audio in timed
+    ]
+    reciter = asset.reciter
+    reciter_code = reciter.slug if reciter else ""
+    content = build_export_zip(surahs, data.level, riwayah_code_of(asset.riwayah), reciter_code, timezone.now())
+    filename = f"{asset.slug}_{quality.slug}_{data.level}_timings.zip"
+    response = HttpResponse(content, content_type="application/zip")
+    response["Content-Disposition"] = content_disposition_header(as_attachment=True, filename=filename)
+    return response
