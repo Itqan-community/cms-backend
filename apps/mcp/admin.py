@@ -66,6 +66,7 @@ class McpToolCallAdmin(ReadOnlyAdmin):
         "id",
         "user",
         "publisher",
+        "requested_publisher_id",
         "client_id",
         "connection",
         "tool",
