@@ -1534,7 +1534,11 @@ tracks of recitations whose default is on; `--asset`, `--track`, `--bitrates 64,
 `--dry-run`. From the portal, `POST /portal/recitations/{slug}/qualities/{quality_slug}/generate-lower-qualities/`
 queues every uploaded track of one quality for the bitrates it has no copy of yet, skipping
 known upscales and jobs already pending or running (so a second call queues nothing new);
-`dry_run: true` returns the counts for the confirmation dialog.
+`dry_run: true` returns the counts for the confirmation dialog. A bitrate at or above every
+measured track's bitrate is refused (400 `invalid_bitrate`): no copy could be made at it. The
+portal's quality list gives that cap as `source_bitrate_kbps` (the highest measured `bitrate_kbps`
+of the quality's draft uploads; null for a generated quality or before any file is measured), and
+the portal offers only bitrates below it.
 The Marqoom audio fields (`bitrate_kbps`, `sha256`, `sample_rate_hz`, `channels`) are filled for
 every upload by the waveform peaks job (ffprobe and a hash of the file it already downloads; best
 effort, so an unreadable file still gets its waveform). `manage.py compute_waveform_peaks

@@ -38,6 +38,13 @@ class QualityOut(TimingCoverageOut):
     tracks_count: int = 0
     generated_from_id: int | None = Field(None, description="Set on a generated quality: the source quality's id")
     generated_bitrate_kbps: int | None = None
+    source_bitrate_kbps: int | None = Field(
+        None,
+        description=(
+            "Highest measured bitrate of the quality's uploaded tracks, in kbps: lower-bitrate copies "
+            "are made only below it. Null for a generated quality, or before any file is measured."
+        ),
+    )
     generating_tracks_count: int = Field(0, description="Tracks whose lower-bitrate copies are being made")
     failed_generation_tracks_count: int = Field(0, description="Tracks whose lower-bitrate copies failed")
     created_at: AwareDatetime
@@ -51,6 +58,10 @@ class QualityOut(TimingCoverageOut):
     @staticmethod
     def resolve_tracks_count(obj) -> int:
         return getattr(obj, "tracks_count", 0)
+
+    @staticmethod
+    def resolve_source_bitrate_kbps(obj) -> int | None:
+        return getattr(obj, "source_bitrate_kbps", None)
 
     @staticmethod
     def resolve_generating_tracks_count(obj) -> int:
@@ -212,7 +223,8 @@ def generate_lower_qualities(request: Request, recitation_slug: str, quality_slu
 
     Only tracks missing a copy at a chosen bitrate are queued, each for its missing bitrates;
     bitrates at or above a track's own are skipped, and tracks whose job is pending or running
-    are left alone, so a second call queues nothing new. `dry_run` answers 200 with the counts
+    are left alone, so a second call queues nothing new. A bitrate at or above every uploaded
+    track's (`source_bitrate_kbps`) is refused with `invalid_bitrate`: no copy could be made at it. `dry_run` answers 200 with the counts
     only; a real run answers 202.
     """
     asset = _get_recitation_or_404(request, recitation_slug)

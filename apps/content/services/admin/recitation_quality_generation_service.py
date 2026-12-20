@@ -91,6 +91,27 @@ def validate_bitrates(bitrates_kbps: list[int]) -> list[int]:
     return sorted(set(bitrates_kbps), reverse=True)
 
 
+def refuse_upscales(bitrates_kbps: list[int], track_bitrates_kbps: list[int | None]) -> None:
+    """Refuse a bitrate at or above every measured track bitrate: no track could be copied at it.
+
+    Unmeasured tracks (null) say nothing, so with none measured every bitrate is allowed (the job
+    probes the file and skips an upscale). A bitrate between two tracks' bitrates stays allowed:
+    the lower track is skipped for it (``skipped_upscale``)."""
+    measured = [b for b in track_bitrates_kbps if b]
+    if not measured:
+        return
+    highest = max(measured)
+    too_high = [b for b in bitrates_kbps if b >= highest]
+    if too_high:
+        raise ItqanError(
+            error_name="invalid_bitrate",
+            message=_("Bitrate(s) {invalid} kbps are not lower than the uploaded audio ({source} kbps).").format(
+                invalid=", ".join(str(b) for b in too_high), source=highest
+            ),
+            status_code=400,
+        )
+
+
 def surah_display_name(surah_number: int) -> str:
     """The surah's name in the active language ("Al-Mulk" / "الملك"), as format_issue_context does."""
     meta = QURAN_SURAHS.get(surah_number)
@@ -480,6 +501,7 @@ class RecitationQualityGenerationService:
                     generated_from__quality=quality, quality__generated_bitrate_kbps__in=bitrates
                 ).values_list("generated_from_id", "quality__generated_bitrate_kbps")
             )
+            refuse_upscales(bitrates, [row[1] for row in rows])
             by_bitrates: dict[tuple[int, ...], list[int]] = {}
             for track_id, track_bitrate, status, updated_at in rows:
                 if generation_in_progress(status, updated_at):
