@@ -1399,8 +1399,8 @@ the surah files: it is not imported, but each surah file must carry the `audio_s
 track's provenance (`audio_sha256`, `audio_file`, `reciter_code`, `riwayah`, `ayah_numbering_system`,
 `made_by`, `method`, `alignment_engine`, `format_version`) is kept in `RecitationTimingSource`
 (one per track, replaced by each upload, dropped with the quality's timings); an editor save that
-changes anything turns `method` `tool` into `tool+manual`. When the timings end past the track's
-`duration_ms` the upload succeeds with a `warnings` entry: the MP3 probably lacks a length header
+changes anything turns `method` `tool` into `tool+manual`. When the timings end more than 500 ms
+(`AUDIO_LENGTH_TOLERANCE_MS`) past the track's `duration_ms` the upload succeeds with a `warnings` entry: the MP3 probably lacks a length header
 (`Xing`/`Info`), so browsers misread its length.
 
 **Word and sentence timings.** Alignment files (`ayahs[].words[]` and `breath_groups[]`) also fill `RecitationWordTiming` (per track, keyed by
