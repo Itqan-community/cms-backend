@@ -57,6 +57,7 @@ from apps.mcp.tests.oauth_helpers import make_connection
 from apps.mcp.throttle import allow_call
 from apps.mcp.timing_files import TimingUploadGrant, read_grant, sign_grant
 from apps.mcp.tools import recitation_upload
+from apps.mcp.tools.base import ToolContext
 from apps.publishers.models import Publisher, PublisherMember
 from apps.publishers.tests.group_helpers import admin_group, publisher_role
 from apps.users.models import User
@@ -189,6 +190,8 @@ class RecitationUploadToolsTests(BaseTestCase):
         return f"uploads/assets/{asset.id}/recitations/{quality.id}/{surah_number:03}-0123456789ab.mp3"
 
     def _call_message(self, name: str, arguments: dict) -> dict:
+        # Every tool names its publisher; a test may name another one in arguments.
+        arguments = {"publisher_id": self.publisher.id, **arguments}
         return {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
 
     def _post(self, message: dict, token: str | None = None):
@@ -205,10 +208,11 @@ class RecitationUploadToolsTests(BaseTestCase):
         self.assertEqual(200, response.status_code, response.content)
         return response.json()["result"]
 
-    def _ctx(self) -> McpContext:
-        return McpContext(
+    def _ctx(self) -> ToolContext:
+        return ToolContext(
             user=User.objects.get(pk=self.user.pk),
             connection=self.connection,
+            publisher=self.publisher,
             scopes=frozenset({MCP_SCOPE_READ, MCP_SCOPE_WRITE}),
         )
 
@@ -293,7 +297,8 @@ class RecitationUploadToolsTests(BaseTestCase):
         response = self._post({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
 
         # Assert
-        self.assertLess(len(response.content), 20 * 1024)
+        # Each tool's publisher_id (C21) costs about 170 bytes.
+        self.assertLess(len(response.content), 26 * 1024)
         listed = {tool["name"]: tool for tool in response.json()["result"]["tools"]}
         self.assertLessEqual(UPLOAD_TOOL_NAMES | {"list_reciters", "list_riwayahs"}, set(listed))
         annotations = {name: listed[name]["annotations"] for name in UPLOAD_TOOL_NAMES}
@@ -376,17 +381,18 @@ class RecitationUploadToolsTests(BaseTestCase):
         self.assertEqual({"id": self.reciter.id, "name": "Mishary Alafasy"}, recitation["reciter"])
         self.assertEqual(2010, recitation["year"])
         self.assertEqual([True], [quality["is_default"] for quality in recitation["qualities"]])
-        self.assertNotIn("publisher", recitation)
+        # The portal's publisher block is dropped; the one there is the call's own, added by call_tool.
+        self.assertEqual({"id": self.publisher.id, "name": self.publisher.name}, recitation["publisher"])
         audit = McpToolCall.objects.get()
         self.assertEqual(("create_recitation", True, 200), (audit.tool, audit.ok, audit.status))
 
-    def test_create_recitation_where_args_name_a_publisher_should_be_error(self) -> None:
-        # Act
+    def test_create_recitation_where_args_name_a_publisher_outside_the_grant_should_be_refused(self) -> None:
+        # Act: the user belongs to the other publisher too, but the connection was not granted it.
         result = self._call("create_recitation", self._create_args(publisher_id=self.other_publisher.id))
 
         # Assert
         self.assertTrue(result["isError"])
-        self.assertIn("publisher_id", result["content"][0]["text"])
+        self.assertIn(f"does not include publisher {self.other_publisher.id}", result["content"][0]["text"])
         self.assertFalse(Asset.objects.filter(name_en="Mishary Alafasy - Hafs").exists())
 
     def test_create_recitation_where_user_lacks_create_permission_should_return_portal_403(self) -> None:
@@ -430,6 +436,7 @@ class RecitationUploadToolsTests(BaseTestCase):
         upload = result["structuredContent"]
         self.assertEqual(
             {
+                "publisher": {"id": self.publisher.id, "name": self.publisher.name},
                 "recitation_id": self.recitation.id,
                 "filename": "002.mp3",
                 "quality_id": self.quality.id,
@@ -687,6 +694,7 @@ class RecitationUploadToolsTests(BaseTestCase):
         sync.assert_called_once_with(self.recitation.id, quality_id=self.quality.id)
         self.assertEqual(
             {
+                "publisher": {"id": self.publisher.id, "name": self.publisher.name},
                 "track_id": 987,
                 "recitation_id": self.recitation.id,
                 "quality_id": self.quality.id,
@@ -775,7 +783,15 @@ class RecitationUploadToolsTests(BaseTestCase):
         # Assert
         self.assertFalse(result["isError"], result)
         abort.assert_called_once_with(key=self._key(2), upload_id="upload-1")
-        self.assertEqual({"key": self._key(2), "upload_id": "upload-1", "aborted": True}, result["structuredContent"])
+        self.assertEqual(
+            {
+                "publisher": {"id": self.publisher.id, "name": self.publisher.name},
+                "key": self._key(2),
+                "upload_id": "upload-1",
+                "aborted": True,
+            },
+            result["structuredContent"],
+        )
 
     def test_abort_upload_where_key_is_another_publishers_should_be_not_found(self) -> None:
         # Act
@@ -1248,7 +1264,8 @@ class RecitationUploadToolsTests(BaseTestCase):
     def _assert_budget(
         self, name: str, arguments: dict, portal_calls: list[tuple[str, str, dict, Any]], extra: int
     ) -> None:
-        """The tool costs the portal calls' queries + MCP auth (token, connection) + the audit insert + ``extra``."""
+        """The tool costs the portal calls' queries + MCP auth (token, connection) + resolving the call's publisher
+        + the audit insert + ``extra``."""
         cache.clear()
         ctx = self._ctx()
         with CaptureQueriesContext(db_connection) as portal_queries:
@@ -1259,7 +1276,7 @@ class RecitationUploadToolsTests(BaseTestCase):
         with CaptureQueriesContext(db_connection) as tool_queries:
             result = self._call(name, arguments)
         self.assertFalse(result["isError"], result)
-        self.assertEqual(len(portal_queries) + 3 + extra, len(tool_queries), name)
+        self.assertEqual(len(portal_queries) + 4 + extra, len(tool_queries), name)
 
     def test_each_upload_tool_query_budget(self) -> None:
         # Arrange

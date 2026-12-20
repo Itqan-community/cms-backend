@@ -5,8 +5,9 @@ Design: ``docs/superpowers/specs/2026-12-16-mcp-recitation-upload-design.md``. O
 - Everything lands in the recitation's draft (B40). Apps see none of it until a version is published in the
   portal, which no tool does.
 - Every tool calls the portal endpoint the web app uses, so its permission, publisher scope and validation apply.
-  ``create_recitation`` sends the connection's publisher as ``publisher_id``; the upload endpoints scope the
-  recitation by the connection's ``X-Tenant``.
+  ``create_recitation`` sends the call's publisher as ``publisher_id``; the upload endpoints scope the
+  recitation by the call's ``X-Tenant``. Every call names its publisher, the steps of one upload included: a step
+  naming another publisher than the one the upload was started at gets the portal's own 403/404.
 - Audio never travels through MCP. ``start_recitation_track_upload`` opens the portal's multipart upload to R2 and
   returns a signed ``PUT`` URL per part; the client sends the bytes there and confirms with
   ``finish_recitation_track_upload``.
@@ -29,7 +30,6 @@ from apps.content.services.admin.asset_recitation_audio_tracks_direct_upload_ser
 from apps.content.services.recitation import RecitationService
 from apps.content.services.recitation_quality_resolution import resolve_quality_for_asset
 from apps.core.ninja_utils.errors import ItqanError
-from apps.mcp.auth import McpContext
 from apps.mcp.constants import (
     MCP_TEXT_MAX_CHARS,
     MCP_TIMING_MAX_SURAHS,
@@ -42,7 +42,7 @@ from apps.mcp.constants import (
 )
 from apps.mcp.dispatch import PortalResponse, call_portal
 from apps.mcp.timing_files import TimingUploadGrant, sign_grant, timing_file_errors, timing_result, upload_url
-from apps.mcp.tools.base import Tool, ToolError, ToolInput
+from apps.mcp.tools.base import PublisherInput, Tool, ToolContext, ToolError, ToolInput
 from apps.mcp.tools.read import recitation_detail
 from apps.mcp.tools.shaping import portal_error_text
 from apps.mcp.tools.write import write_tool
@@ -55,7 +55,7 @@ UPLOADS = "/portal/recitation-tracks/uploads"
 logger = logging.getLogger(__name__)
 
 
-def _send(ctx: McpContext, method: str, path: str, body: dict[str, Any]) -> Any:
+def _send(ctx: ToolContext, method: str, path: str, body: dict[str, Any]) -> Any:
     response = call_portal(ctx, method, path, body=body)
     if not 200 <= response.status < 300:
         raise ToolError(portal_error_text(response), response.status)
@@ -65,7 +65,7 @@ def _send(ctx: McpContext, method: str, path: str, body: dict[str, Any]) -> Any:
 # ---- create_recitation -------------------------------------------------------------------------------------
 
 
-class CreateRecitationIn(ToolInput):
+class CreateRecitationIn(PublisherInput):
     name_ar: str = Field("", max_length=255, description="Arabic or English name required.")
     name_en: str = Field("", max_length=255)
     description_ar: str = Field("", max_length=MCP_TEXT_MAX_CHARS)
@@ -83,16 +83,19 @@ class CreateRecitationIn(ToolInput):
     )
 
 
-def create_recitation(ctx: McpContext, args: CreateRecitationIn) -> dict[str, Any]:
-    # The connection's publisher, never an argument (S8); the portal checks the user's membership in it.
-    body = {**args.model_dump(mode="json", exclude_none=True), "publisher_id": ctx.connection.publisher_id}
+def create_recitation(ctx: ToolContext, args: CreateRecitationIn) -> dict[str, Any]:
+    # The call's resolved publisher; the portal checks the user's permission in it.
+    body = {
+        **args.model_dump(mode="json", exclude_none=True, exclude={"publisher_id"}),
+        "publisher_id": ctx.publisher.id,
+    }
     return recitation_detail(_send(ctx, "POST", "/portal/recitations/", body))
 
 
 # ---- audio: start / finish / abort -------------------------------------------------------------------------
 
 
-class StartTrackUploadIn(ToolInput):
+class StartTrackUploadIn(PublisherInput):
     recitation_id: int = Field(..., ge=1)
     filename: str = Field(..., min_length=1, max_length=255, description="Ends in the surah number: 002.mp3.")
     size_bytes: int = Field(..., ge=1, le=MCP_UPLOAD_MAX_BYTES, description="The file's exact size.")
@@ -109,7 +112,7 @@ def _part_size(size_bytes: int) -> int:
     return max(MCP_UPLOAD_PART_BYTES, math.ceil(size_bytes / MCP_UPLOAD_MAX_PARTS / _MIB) * _MIB)
 
 
-def start_recitation_track_upload(ctx: McpContext, args: StartTrackUploadIn) -> dict[str, Any]:
+def start_recitation_track_upload(ctx: ToolContext, args: StartTrackUploadIn) -> dict[str, Any]:
     body = {"asset_id": args.recitation_id, "filename": args.filename, "quality_id": args.quality_id}
     if args.replace:
         body["replace"] = True
@@ -188,7 +191,7 @@ class UploadedPartIn(ToolInput):
     etag: str = Field(..., min_length=1, max_length=200)
 
 
-class FinishTrackUploadIn(ToolInput):
+class FinishTrackUploadIn(PublisherInput):
     recitation_id: int = Field(..., ge=1)
     filename: str = Field(..., min_length=1, max_length=255)
     key: str = Field(..., min_length=1, max_length=255)
@@ -202,7 +205,7 @@ class FinishTrackUploadIn(ToolInput):
     )
 
 
-def finish_recitation_track_upload(ctx: McpContext, args: FinishTrackUploadIn) -> dict[str, Any]:
+def finish_recitation_track_upload(ctx: ToolContext, args: FinishTrackUploadIn) -> dict[str, Any]:
     # The track goes in the quality and surah its storage key was opened for, so the row always matches its file.
     # A key that is not an upload key is left to the portal, which answers 404.
     key_parts = AssetRecitationAudioTracksDirectUploadService().parse_key(args.key)
@@ -241,12 +244,12 @@ def finish_recitation_track_upload(ctx: McpContext, args: FinishTrackUploadIn) -
     }
 
 
-class AbortTrackUploadIn(ToolInput):
+class AbortTrackUploadIn(PublisherInput):
     key: str = Field(..., min_length=1, max_length=255)
     upload_id: str = Field(..., min_length=1, max_length=1024)
 
 
-def abort_recitation_track_upload(ctx: McpContext, args: AbortTrackUploadIn) -> dict[str, Any]:
+def abort_recitation_track_upload(ctx: ToolContext, args: AbortTrackUploadIn) -> dict[str, Any]:
     data = _send(ctx, "POST", f"{UPLOADS}/abort/", {"key": args.key, "upload_id": args.upload_id})
     return {"key": data["key"], "upload_id": data["upload_id"], "aborted": data["aborted"]}
 
@@ -254,7 +257,7 @@ def abort_recitation_track_upload(ctx: McpContext, args: AbortTrackUploadIn) -> 
 # ---- timings -----------------------------------------------------------------------------------------------
 
 
-class UploadTimingsIn(ToolInput):
+class UploadTimingsIn(PublisherInput):
     recitation_id: int = Field(..., ge=1)
     quality_id: int | None = Field(None, ge=1, description="Default quality when omitted.")
     surahs: list[dict[str, Any]] = Field(
@@ -275,7 +278,7 @@ def _timing_file_name(index: int, surah: dict[str, Any]) -> str:
     )
 
 
-def upload_recitation_timings(ctx: McpContext, args: UploadTimingsIn) -> dict[str, Any]:
+def upload_recitation_timings(ctx: ToolContext, args: UploadTimingsIn) -> dict[str, Any]:
     # Each object goes to the portal's upload endpoint as one JSON file, so it is read and checked exactly as an
     # uploaded file would be; one bad file rolls the whole upload back.
     try:
