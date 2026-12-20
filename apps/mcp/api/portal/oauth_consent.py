@@ -10,6 +10,7 @@ Every endpoint answers 404 ``mcp_not_enabled`` while ``MCP_ENABLED`` is off, lik
 from typing import Literal
 
 from django.conf import settings
+from django.db.models import Prefetch
 from django.utils.translation import gettext_lazy as _
 
 from apps.core.ninja_utils.errors import ItqanError, NinjaErrorResponse
@@ -24,6 +25,7 @@ from apps.mcp.schemas import (
     McpConnectionOut,
 )
 from apps.mcp.services.consent import decide_authorization, describe_authorization, revoke_connection
+from apps.publishers.models import Publisher
 
 router = ItqanRouter(tags=[NinjaTag.MCP])
 
@@ -67,20 +69,32 @@ def describe_mcp_authorization(request: Request):
         200: AuthorizationDecisionOut,
         400: _OAuthRequestError
         | NinjaErrorResponse[Literal["scope_not_requested"]]
-        | NinjaErrorResponse[Literal["read_scope_required"]],
+        | NinjaErrorResponse[Literal["read_scope_required"]]
+        | NinjaErrorResponse[Literal["no_publishers"]]
+        | NinjaErrorResponse[Literal["too_many_publishers"]],
         403: NinjaErrorResponse[Literal["permission_denied"]],
         404: NinjaErrorResponse[Literal["publisher_not_found"]] | _McpNotEnabled,
         409: NinjaErrorResponse[Literal["connection_limit_reached"]],
     },
 )
 def decide_mcp_authorization(request: Request, data: AuthorizationDecisionIn):
-    """Allow or deny the request. On allow, creates a new connection for this sign-in: the client gets one
-    publisher with the granted scopes. The user's other connections, including earlier ones to the same client
+    """Allow or deny the request. On allow, creates a new connection for this sign-in: the client gets the chosen
+    `publisher_ids` (duplicates ignored), or every publisher the user can reach, now and later, when
+    `all_publishers` is true (it wins over `publisher_ids`), with the granted scopes. `no_publishers`: none chosen
+    (or "all" with no publisher to reach); `too_many_publishers`: over 1000 ids; `permission_denied`: one id is not
+    the user's; `publisher_not_found`: staff named an id that does not exist. Nothing is created on any of these.
+    On deny the publisher fields are ignored. The user's other connections, including earlier ones to the same client
     (e.g. another device), are kept. `connection_limit_reached` once the user has 10 active connections. Either
     way the response says where to send the browser."""
     _ensure_mcp_enabled()
     redirect_to = decide_authorization(
-        request.user, data.query, data.publisher_id, data.scopes, data.allow, http_request=request
+        request.user,
+        data.query,
+        data.publisher_ids,
+        data.all_publishers,
+        data.scopes,
+        data.allow,
+        http_request=request,
     )
     return {"redirect_to": redirect_to}
 
@@ -93,7 +107,8 @@ def list_mcp_connections(request: Request):
     return list(
         McpConnection.objects.in_use()
         .filter(user=request.user)
-        .select_related("application", "publisher")
+        .select_related("application")
+        .prefetch_related(Prefetch("publishers", queryset=Publisher.objects.order_by("name")))
         .order_by("-created_at")
     )
 

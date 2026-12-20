@@ -14,6 +14,8 @@ MCP_ACCESS_TOKEN_SECONDS = 3600
 # active ones; connections unused for MCP_CONNECTION_IDLE_DAYS are revoked by the daily cleanup.
 MCP_MAX_ACTIVE_CONNECTIONS = 10
 MCP_CONNECTION_IDLE_DAYS = 90
+# Publishers one connection can be granted by name (the "all publishers" grant stores none).
+MCP_MAX_PUBLISHERS_PER_CONNECTION = 1000
 
 # Per connection: tool calls, write-tool calls (which also count as tool calls), and every other request
 # (initialize, ping, tools/list, notifications...; claude.ai sends several of these per tool call).
