@@ -467,6 +467,20 @@ class GeneratedQualitiesAPITest(GeneratedQualitiesFixtures):
         rows = {row["id"]: row for row in response.json()}
         self.assertIsNone(rows[self.quality.id]["source_bitrate_kbps"])
 
+    def test_list_qualities_where_an_upload_stored_zero_kbps_should_return_no_source_bitrate(self):
+        # Arrange: an older probe stored 0 for a file it could not measure.
+        self.authenticate_user(self.staff_user)
+        self.give_permission(self.staff_user, PermissionChoice.PORTAL_READ_RECITATION)
+        RecitationSurahTrack.objects.filter(pk=self.source.pk).update(bitrate_kbps=0)
+
+        # Act
+        response = self.client.get(f"/portal/recitations/{self.asset.slug}/qualities/")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        rows = {row["id"]: row for row in response.json()}
+        self.assertIsNone(rows[self.quality.id]["source_bitrate_kbps"])
+
     def test_patch_quality_should_return_its_source_bitrate_and_timing_levels(self):
         # Arrange
         self.authenticate_user(self.staff_user)
