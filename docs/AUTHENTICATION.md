@@ -426,11 +426,29 @@ The protected-resource metadata (RFC 9728) is served at `/.well-known/oauth-prot
 | 403 + `WWW-Authenticate: Bearer error="insufficient_scope", scope="mcp:read mcp:write", resource_metadata=...` | A write tool called on a read-only connection. The client can sign in again and ask for write; the challenge names read too, so the new connection keeps it. |
 | 403 | An `Origin` header that is not in `MCP_ALLOWED_ORIGINS` (a missing `Origin` is fine). |
 | 405 | Any method but `POST`. |
-| 413 (`-32600`) | A body over 1 MiB (`MCP_MAX_BODY_BYTES`), refused from `Content-Length` before it is read. |
+| 413 (`-32600`) | A body over 1 MiB (`MCP_MAX_BODY_BYTES`), refused from `Content-Length` before it is read. The message points to `start_recitation_timings_upload` for timings. |
 | 400 | Malformed JSON (`-32700`), a batch or non-object body (`-32600`), an unsupported `MCP-Protocol-Version` (`-32022`). |
 | 429 + `Retry-After` | Per connection and minute: over 120 tool calls (`tools/call`), over 20 write-tool calls (also counted as tool calls), or over 600 other requests (`initialize`, `ping`, `tools/list`, notifications...). |
 
 Every response carries `Cache-Control: no-store`. Methods: `initialize` (negotiates `2025-11-25` or `2025-06-18`; a request for `2026-07-28`, which has no handshake, or any other version gets `2025-11-25`), `ping`, `tools/list`, `tools/call`; notifications get 202. `server/discover` and any other method get `-32601`, which makes the Claude clients fall back to `initialize` at `2025-11-25`. A connection's `last_used_at` is updated at most once a minute.
+
+### Timing files: `POST /mcp/uploads/timings/`
+
+Timing files go here instead of into tool arguments (`apps/mcp/timing_files.py`), so neither the 1 MiB cap nor the model's output limits them. `start_recitation_timings_upload` signs a token with `SECRET_KEY` (`django.core.signing`, its own salt) naming the connection, the recitation and the quality; it expires after one hour (`MCP_UPLOAD_URL_SECONDS`). The client POSTs the JSON files as multipart field `files`, with the token in the `X-Fanar-Upload-Token` header. The token is never put in the URL, so access logs never hold it. No bearer token is sent; the global OAuth middleware sees no `Authorization` header. The view checks, in order:
+
+| Status (`error_name`) | When |
+|---|---|
+| 404 | `MCP_ENABLED` is off. |
+| 403 `origin_not_allowed` | An `Origin` not in `MCP_ALLOWED_ORIGINS`. CORS allows every origin, so this is what keeps a web page from posting here. |
+| 405 | Any method but `POST`. |
+| 401 `invalid_upload_token` | No token, or a forged, altered or expired one; or its connection no longer passes `context_for_connection` (revoked, user inactive, user neither staff nor an active member of the publisher). |
+| 403 `insufficient_scope` | The connection was granted no `mcp:write`. |
+| 413 `upload_too_large` | `Content-Length` over 50 MiB (`MCP_TIMING_UPLOAD_MAX_BYTES`), before the body is read. |
+| 429 `rate_limited` + `Retry-After` | Counted as a write tool call (`allow_call(..., is_write=True)`). |
+| 400 `too_many_files` / `no_files` | Over 114 files (`DATA_UPLOAD_MAX_NUMBER_FILES`), or none. |
+| the portal's | The files go to `POST /portal/timing/upload/` through `call_portal`, as the connection's user on its publisher, with the grant's recitation and quality. A 2xx answers with the same keys as `upload_recitation_timings`; anything else with the portal's `error_name` and `message`, plus `file_errors` for `upload_failed`. |
+
+The token is a bearer secret for that one recitation and quality until it expires, like the audio flow's signed R2 part URLs, but every use checks the connection again. Each upload that reaches the portal leaves an `McpToolCall` row named `timing_files_upload`, whose digest is a SHA-256 over every file's name and bytes. In Sentry its transaction is `mcp:uploads/timings`, and `before_send` treats the path like `/mcp/`: it drops the body, the frames' `vars` and the `X-Fanar-Upload-Token` header (`send_default_pii` keeps headers). Cost: the portal's queries plus 2 (the connection check and the audit insert), whatever the number of files.
 
 ### How tools reach the portal
 
@@ -473,12 +491,13 @@ The recitation upload tools (C17, `apps/mcp/tools/recitation_upload.py`, design 
 | `finish_recitation_track_upload` (`destructiveHint: true`, `idempotentHint: false`) | `POST /portal/recitation-tracks/uploads/finish/`, with the quality taken from the storage key; a file name for another surah than the key's is refused. For a key that names a track (started with `replace`), the portal needs the delete-recitation permission and deletes that track (timings, generated copies) in the transaction that saves the new one, only while it is still the surah's draft with the same audio and timings (the quality is locked before the track, the order lower-bitrate generation uses); there is no `replace` argument at finish, and the Django admin finish, which does not check delete permission, refuses such a key (`replace_not_allowed`) |
 | `abort_recitation_track_upload` (`destructiveHint: false`, `idempotentHint: true`) | `POST /portal/recitation-tracks/uploads/abort/` |
 | `upload_recitation_timings` (`destructiveHint: true`, `idempotentHint: true`) | `POST /portal/timing/upload/` as a multipart form, one JSON file per timing object; on `upload_failed` the per-file errors are in the result |
+| `start_recitation_timings_upload` (`destructiveHint: true`, `idempotentHint: true`) | None: it signs the token for `POST /mcp/uploads/timings/` (above), which calls `POST /portal/timing/upload/`. Signing reads nothing; the hints describe the upload it allows |
 
 - **Arguments** are the endpoint's own filters plus `page` / `page_size` (default 20; above 50 is capped at 50), never a publisher. Unknown arguments are refused. Slugs must be Django slugs, so a slug cannot route the call to another endpoint.
 - **Results** come as `structuredContent` and the same JSON in a text block. They keep ids, slugs, names, status, dates and counts; file and thumbnail URLs, e-mail addresses and the publisher block are dropped. Text written by others (report descriptions, locations and comments, reporter, developer and app names, access-request reasons, asset descriptions, version summaries) is wrapped as `{"untrusted_text": ..., "truncated": bool}` and cut at 2,000 characters.
 - **Errors** never become JSON-RPC errors: an unknown tool, invalid arguments (with each field's message), a portal answer outside 2xx (its own message, status and `error_name`, plus field errors for a validation error) or a crash come back as a result with `isError: true`.
 - **Audit.** Each tool call that reaches tool dispatch (an unknown tool and invalid arguments included) writes one `McpToolCall` row after it runs; calls refused before dispatch (authentication, 429 rate limit, a write tool on a read-only connection's 403 `insufficient_scope`) leave none: tool, `ok`, status (the portal's; 404 for an unknown tool, 422 for invalid arguments, 500 for a crash), duration and the SHA-256 of the validated arguments' canonical JSON, plus the connection, user, publisher and the client's `client_id`. Rows are kept forever: deleting the connection, user, publisher or client sets that reference to null and keeps the row (and the `client_id` text). The arguments themselves are never stored or logged. A failed audit write is logged and does not fail the call. In Sentry the `/mcp/` transaction is named `mcp:<method>`, or `mcp:tools/call:<tool>`. Its scope is tagged `fanar.mcp`, and `before_send` and `before_send_transaction` drop the request body and every stack frame's local variables (`vars`, in `exception` and `threads`) from events of `/mcp/` and of anything so tagged (the in-process portal calls), so tool arguments never reach Sentry.
-- **Cost.** A tool call runs its portal endpoint's queries plus 3: the token lookup, the link lookup (with connection and publisher) and the audit insert. `decide_access_request` adds one more for its publisher check; `finish_recitation_track_upload` for a replacement adds the track delete's own queries.
+- **Cost.** A tool call runs its portal endpoint's queries plus 3: the token lookup, the link lookup (with connection and publisher) and the audit insert; `start_recitation_timings_upload` has no portal call. `decide_access_request` adds one more for its publisher check; `finish_recitation_track_upload` for a replacement adds the track delete's own queries.
 
 ---
 

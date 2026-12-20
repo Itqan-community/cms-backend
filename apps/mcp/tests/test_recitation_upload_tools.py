@@ -6,11 +6,14 @@ import secrets
 from typing import Any
 from unittest.mock import patch
 
+from django.core import signing
 from django.core.cache import cache
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection as db_connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+from freezegun import freeze_time
 from model_bakery import baker
 from oauth2_provider.models import AccessToken, Application
 
@@ -34,10 +37,24 @@ from apps.content.models import (
 )
 from apps.core.permissions import PermissionChoice
 from apps.core.tests.base import BaseTestCase
+from apps.mcp import views
 from apps.mcp.auth import McpContext
-from apps.mcp.constants import MCP_SCOPE_READ, MCP_SCOPE_WRITE, MCP_UPLOAD_MAX_PARTS, MCP_UPLOAD_PART_BYTES
+from apps.mcp.constants import (
+    MCP_SCOPE_READ,
+    MCP_SCOPE_WRITE,
+    MCP_TIMING_MAX_SURAHS,
+    MCP_TIMING_UPLOAD_AUDIT_NAME,
+    MCP_TIMING_UPLOAD_HEADER,
+    MCP_TIMING_UPLOAD_MAX_BYTES,
+    MCP_TIMING_UPLOAD_PATH,
+    MCP_UPLOAD_MAX_PARTS,
+    MCP_UPLOAD_PART_BYTES,
+    MCP_UPLOAD_URL_SECONDS,
+)
 from apps.mcp.dispatch import call_portal
 from apps.mcp.models import McpConnection, McpTokenLink, McpToolCall
+from apps.mcp.throttle import allow_call
+from apps.mcp.timing_files import TimingUploadGrant, read_grant, sign_grant
 from apps.mcp.tools import recitation_upload
 from apps.publishers.models import Publisher, PublisherMember
 from apps.publishers.tests.group_helpers import admin_group, publisher_role
@@ -62,6 +79,7 @@ UPLOAD_TOOL_NAMES = {
     "finish_recitation_track_upload",
     "abort_recitation_track_upload",
     "upload_recitation_timings",
+    "start_recitation_timings_upload",
 }
 
 
@@ -283,6 +301,8 @@ class RecitationUploadToolsTests(BaseTestCase):
                 "abort_recitation_track_upload": (False, True),
                 # Replaces the timings of the ayahs (and the words) it carries.
                 "upload_recitation_timings": (True, True),
+                # Signing changes nothing, but the upload it allows replaces timings.
+                "start_recitation_timings_upload": (True, True),
             },
             {name: (value["destructiveHint"], value["idempotentHint"]) for name, value in annotations.items()},
         )
@@ -885,6 +905,301 @@ class RecitationUploadToolsTests(BaseTestCase):
         self.assertTrue(result["isError"])
         self.assertIn("surahs", result["content"][0]["text"])
 
+    # ---- start_recitation_timings_upload and the timing file upload ---------------------------------------
+
+    def _start_timings(self, **arguments: Any) -> dict[str, Any]:
+        result = self._call("start_recitation_timings_upload", {"recitation_id": self.recitation.id, **arguments})
+        self.assertFalse(result["isError"], result)
+        return result["structuredContent"]
+
+    def _upload_files(self, token: str | None, files: list[tuple[str, Any]], **extra: Any):
+        uploads = [
+            SimpleUploadedFile(
+                name,
+                content if isinstance(content, bytes) else json.dumps(content, ensure_ascii=False).encode(),
+                content_type="application/json",
+            )
+            for name, content in files
+        ]
+        headers = {MCP_TIMING_UPLOAD_HEADER: token} if token is not None else {}
+        return self.client.post(MCP_TIMING_UPLOAD_PATH, {"files": uploads}, headers=headers, **extra)
+
+    def _member_connection(self, *permissions: PermissionChoice) -> McpConnection:
+        """A connection of a new member of the connection's publisher, whose role has only ``permissions``."""
+        user = User.objects.create_user(email=f"member-{secrets.token_hex(4)}@example.com", name="Member")
+        PublisherMember.objects.create(
+            user=user,
+            publisher=self.publisher,
+            group=publisher_role(self.publisher, f"Role {user.pk}", PermissionChoice.PORTAL_ACCESS, *permissions),
+            status=PublisherMember.StatusChoice.ACTIVE,
+        )
+        return self._connection(user, self.publisher)
+
+    def _grant_token(self, connection: McpConnection, recitation: Asset | None = None) -> str:
+        recitation = recitation or self.recitation
+        return sign_grant(TimingUploadGrant(connection_id=connection.pk, recitation_id=recitation.id, quality_id=None))
+
+    def test_start_timings_upload_should_sign_a_grant_for_the_connection_recitation_and_quality(self) -> None:
+        # Act
+        result = self._start_timings(quality_id=self.quality.id)
+
+        # Assert
+        self.assertEqual(f"https://{API_HOST}{MCP_TIMING_UPLOAD_PATH}", result["upload_url"])
+        self.assertEqual(MCP_TIMING_UPLOAD_HEADER, result["header"])
+        self.assertEqual(
+            TimingUploadGrant(
+                connection_id=self.connection.pk, recitation_id=self.recitation.id, quality_id=self.quality.id
+            ),
+            read_grant(result["upload_token"]),
+        )
+        self.assertEqual(
+            (MCP_UPLOAD_URL_SECONDS, MCP_TIMING_MAX_SURAHS, MCP_TIMING_UPLOAD_MAX_BYTES),
+            (result["expires_in_seconds"], result["max_files_per_request"], result["max_bytes_per_request"]),
+        )
+        # A ready command: the model fills in file paths, never file contents.
+        self.assertIn(f"-H '{MCP_TIMING_UPLOAD_HEADER}: {result['upload_token']}'", result["next_step"])
+        self.assertIn(f"'{result['upload_url']}'", result["next_step"])
+
+    def test_timing_file_upload_should_store_the_files_as_the_portal_does(self) -> None:
+        # Arrange
+        track = self._track(1)
+        token = self._start_timings()["upload_token"]
+
+        # Act
+        response = self._upload_files(token, [("001.json", self._timing(1, words=True)), ("005.json", self._timing(5))])
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual("no-store", response["Cache-Control"])
+        stats = response.json()
+        self.assertEqual((2, 2, [5]), (stats["created_total"], stats["words_total"], stats["missing_tracks"]))
+        self.assertEqual((self.recitation.id, self.quality.id), (stats["asset_id"], stats["quality_id"]))
+        self.assertNotIn("synced_file_url", stats)
+        self.assertEqual(2, RecitationAyahTiming.objects.filter(track=track).count())
+        self.assertEqual(
+            ["بسم", "الله"],
+            list(RecitationWordTiming.objects.filter(track=track).order_by("order").values_list("text", flat=True)),
+        )
+        audit = McpToolCall.objects.get(tool=MCP_TIMING_UPLOAD_AUDIT_NAME)
+        self.assertEqual(
+            (self.connection.pk, self.user.pk, self.publisher.pk, True, 200),
+            (audit.connection_id, audit.user_id, audit.publisher_id, audit.ok, audit.status),
+        )
+        self.assertEqual(64, len(audit.args_sha256))
+
+    def test_timing_file_upload_where_a_file_is_invalid_should_return_its_error_and_store_nothing(self) -> None:
+        # Arrange
+        self._track(1)
+        self._track(2)
+        token = self._start_timings()["upload_token"]
+
+        # Act: the second surah's first ayah ends before it starts.
+        response = self._upload_files(
+            token, [("001.json", self._timing(1)), ("002.json", self._timing(2, end_of_first=-1.0))]
+        )
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        body = response.json()
+        self.assertEqual("upload_failed", body["error_name"])
+        self.assertTrue(any(error.startswith("002.json") and "end < start" in error for error in body["file_errors"]))
+        self.assertFalse(RecitationAyahTiming.objects.exists())
+        audit = McpToolCall.objects.get(tool=MCP_TIMING_UPLOAD_AUDIT_NAME)
+        self.assertEqual((False, 400), (audit.ok, audit.status))
+
+    def test_timing_file_upload_where_token_is_missing_forged_or_expired_should_be_unauthorized(self) -> None:
+        # Arrange
+        self._track(1)
+        token = self._start_timings()["upload_token"]
+        payload = [self.connection.pk, self.recitation.id, None]
+        cases = {
+            "missing": (None, None),
+            "not a token": ("not-a-token", None),
+            "altered": (token[:-1] + ("A" if token[-1] != "A" else "B"), None),
+            "signed for something else": (signing.dumps(payload, salt="another-salt"), None),
+            "expired": (token, timezone.now() + datetime.timedelta(seconds=MCP_UPLOAD_URL_SECONDS + 1)),
+        }
+
+        for label, (sent, now) in cases.items():
+            with self.subTest(label), freeze_time(now or timezone.now()):
+                # Act
+                response = self._upload_files(sent, [("001.json", self._timing(1))])
+
+                # Assert
+                self.assertEqual(401, response.status_code, response.content)
+                self.assertEqual("invalid_upload_token", response.json()["error_name"])
+        self.assertFalse(RecitationAyahTiming.objects.exists())
+        self.assertFalse(McpToolCall.objects.filter(tool=MCP_TIMING_UPLOAD_AUDIT_NAME).exists())
+
+    def test_timing_file_upload_where_connection_is_no_longer_valid_should_be_unauthorized(self) -> None:
+        # Arrange: the checks run at upload time, not only when the token was signed.
+        self._track(1)
+        cases = {
+            "connection revoked": lambda c: McpConnection.objects.filter(pk=c.pk).update(revoked_at=timezone.now()),
+            "user deactivated": lambda c: User.objects.filter(pk=c.user_id).update(is_active=False),
+            "no longer a member": lambda c: PublisherMember.objects.filter(user_id=c.user_id).delete(),
+        }
+
+        for label, invalidate in cases.items():
+            with self.subTest(label):
+                connection = self._member_connection(*UPLOAD_PERMISSIONS)
+                token = self._grant_token(connection)
+                invalidate(connection)
+
+                # Act
+                response = self._upload_files(token, [("001.json", self._timing(1))])
+
+                # Assert
+                self.assertEqual(401, response.status_code, response.content)
+                self.assertEqual("invalid_upload_token", response.json()["error_name"])
+        self.assertFalse(RecitationAyahTiming.objects.exists())
+
+    def test_timing_file_upload_where_connection_is_read_only_should_be_insufficient_scope(self) -> None:
+        # Arrange
+        self._track(1)
+        token = self._grant_token(self.connection)
+        self.connection.scope = MCP_SCOPE_READ
+        self.connection.save(update_fields=["scope"])
+
+        # Act
+        response = self._upload_files(token, [("001.json", self._timing(1))])
+
+        # Assert
+        self.assertEqual(403, response.status_code, response.content)
+        self.assertEqual("insufficient_scope", response.json()["error_name"])
+        self.assertFalse(RecitationAyahTiming.objects.exists())
+
+    def test_timing_file_upload_where_recitation_is_another_publishers_should_be_not_found(self) -> None:
+        # Arrange: the user is a member of both publishers; only the connection's counts.
+        self._track(1, self.other_recitation)
+        token = self._grant_token(self.connection, self.other_recitation)
+
+        # Act
+        response = self._upload_files(token, [("001.json", self._timing(1))])
+
+        # Assert
+        self.assertEqual(404, response.status_code, response.content)
+        self.assertEqual("asset_not_found", response.json()["error_name"])
+        self.assertFalse(RecitationAyahTiming.objects.exists())
+
+    def test_timing_file_upload_where_user_cannot_upload_timings_should_return_portal_403(self) -> None:
+        # Arrange
+        self._track(1)
+        token = self._grant_token(self._member_connection(PermissionChoice.PORTAL_READ_RECITATION))
+
+        # Act
+        response = self._upload_files(token, [("001.json", self._timing(1))])
+
+        # Assert
+        self.assertEqual(403, response.status_code, response.content)
+        self.assertEqual("permission_denied", response.json()["error_name"])
+        self.assertFalse(RecitationAyahTiming.objects.exists())
+
+    def test_timing_file_upload_where_body_is_over_the_cap_should_be_refused_before_reading(self) -> None:
+        # Arrange
+        token = self._start_timings()["upload_token"]
+
+        # Act
+        with patch.object(views, call_portal.__name__) as portal:
+            response = self._upload_files(
+                token, [("001.json", self._timing(1))], CONTENT_LENGTH=str(MCP_TIMING_UPLOAD_MAX_BYTES + 1)
+            )
+
+        # Assert
+        self.assertEqual(413, response.status_code, response.content)
+        self.assertEqual("upload_too_large", response.json()["error_name"])
+        portal.assert_not_called()
+
+    def test_timing_file_upload_where_more_files_than_the_portal_takes_should_be_bad_request(self) -> None:
+        # Arrange
+        token = self._start_timings()["upload_token"]
+        files = [(f"{number:03}.json", self._timing(number)) for number in range(1, MCP_TIMING_MAX_SURAHS + 2)]
+
+        # Act
+        with patch.object(views, call_portal.__name__) as portal:
+            response = self._upload_files(token, files)
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("too_many_files", response.json()["error_name"])
+        portal.assert_not_called()
+
+    def test_timing_file_upload_where_no_files_are_sent_should_be_bad_request(self) -> None:
+        # Arrange
+        token = self._start_timings()["upload_token"]
+
+        # Act
+        response = self._upload_files(token, [])
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("no_files", response.json()["error_name"])
+
+    def test_timing_file_upload_where_rate_limited_should_be_too_many_requests(self) -> None:
+        # Arrange
+        token = self._start_timings()["upload_token"]
+
+        # Act
+        with patch.object(views, allow_call.__name__, return_value=17) as throttle:
+            response = self._upload_files(token, [("001.json", self._timing(1))])
+
+        # Assert
+        self.assertEqual(429, response.status_code, response.content)
+        self.assertEqual(("rate_limited", "17"), (response.json()["error_name"], response["Retry-After"]))
+        throttle.assert_called_once_with(self.connection.pk, is_write=True)
+
+    def test_timing_file_upload_where_request_is_not_a_plain_post_should_be_refused(self) -> None:
+        # Arrange
+        token = self._start_timings()["upload_token"]
+
+        with self.subTest("GET"):
+            # Act
+            response = self.client.get(MCP_TIMING_UPLOAD_PATH, headers={MCP_TIMING_UPLOAD_HEADER: token})
+
+            # Assert
+            self.assertEqual((405, "POST"), (response.status_code, response["Allow"]))
+        with self.subTest("foreign Origin"):
+            # Act: CORS allows every origin, so a page could POST here; it never gets past this check.
+            response = self._upload_files(token, [("001.json", self._timing(1))], HTTP_ORIGIN="https://evil.example")
+
+            # Assert
+            self.assertEqual(403, response.status_code, response.content)
+            self.assertEqual("origin_not_allowed", response.json()["error_name"])
+        with self.subTest("MCP off"), override_settings(MCP_ENABLED=False):
+            # Act
+            response = self._upload_files(token, [("001.json", self._timing(1))])
+
+            # Assert
+            self.assertEqual(404, response.status_code)
+
+    def test_timing_file_upload_query_budget(self) -> None:
+        # Arrange: twin recitations, one through the portal, one through the upload.
+        twin = self._recitation(self.publisher)
+        self._track(1, twin)
+        self._track(1)
+        token = self._start_timings()["upload_token"]
+        files = [("001.json", self._timing(1, words=True))]
+        ctx = self._ctx()
+        cache.clear()
+        with CaptureQueriesContext(db_connection) as portal_queries:
+            portal = call_portal(
+                ctx,
+                "POST",
+                "/portal/timing/upload/",
+                body={"asset_id": twin.id},
+                files={"files": [(name, json.dumps(content).encode()) for name, content in files]},
+            )
+            self.assertEqual(200, portal.status, portal.data)
+        cache.clear()
+
+        # Act
+        with CaptureQueriesContext(db_connection) as upload_queries:
+            response = self._upload_files(token, files)
+
+        # Assert: the portal's queries + the connection check + the audit insert.
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(len(portal_queries) + 2, len(upload_queries))
+
     # ---- performance (§3) ----------------------------------------------------------------------------------
 
     def _assert_budget(
@@ -972,6 +1287,9 @@ class RecitationUploadToolsTests(BaseTestCase):
                     [("POST", "/portal/timing/upload/", {"asset_id": twin.id}, timing_file)],
                     0,
                 )
+            with self.subTest(tool="start_recitation_timings_upload"):
+                # Signing the token costs no query.
+                self._assert_budget("start_recitation_timings_upload", {"recitation_id": self.recitation.id}, [], 0)
             with self.subTest(tool="start_recitation_track_upload (replace)"):
                 # Only the portal's start, which lets the upload begin although the surah has a draft track.
                 self._track(2)
