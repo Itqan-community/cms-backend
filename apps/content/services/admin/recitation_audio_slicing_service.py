@@ -330,15 +330,19 @@ class RecitationAudioSlicingService:
         fade_duration_s = min(FADE_DURATION_SECONDS, duration_s / 2)
         fade_out_start_s = duration_s - fade_duration_s
         fade_filter = f"afade=t=in:st=0:d={fade_duration_s},afade=t=out:st={fade_out_start_s:.3f}:d={fade_duration_s}"
+        # -ss goes BEFORE -i (input seeking, as RecitationRangeService does): ffmpeg jumps to the
+        # start instead of decoding everything before it. Seeking after -i decoded the track from
+        # 0:00 for every ayah, so a long surah took ~n^2 work and ran past the task's time limit
+        # (Sentry 169600303). The output then starts at 0, so -t is the slice's length.
         cmd = [
             "ffmpeg",
             "-y",
-            "-i",
-            str(source_path),
             "-ss",
             f"{start_ms / 1000:.3f}",
-            "-to",
-            f"{end_ms / 1000:.3f}",
+            "-i",
+            str(source_path),
+            "-t",
+            f"{duration_s:.3f}",
             "-af",
             fade_filter,
             "-c:a",
