@@ -73,7 +73,7 @@ See [Error Handling](/docs/guides/errors) for the full error catalog.
 
 ## Caching
 
-The list endpoints (`/recitations/`, `/reciters/`, `/riwayahs/`, `/packages/`, `/recommendations/trending/`, `/recommendations/editorial/` and `/recommendations/similar/{asset_id}/`) send `Cache-Control: public, max-age=60` and an `ETag`:
+The list endpoints (`/recitations/`, `/reciters/`, `/riwayahs/` and `/packages/`) send `Cache-Control: public, max-age=60` and an `ETag`:
 
 - A browser or CDN may reuse a list for up to 60 seconds, so a publisher's edit can take up to a minute to show.
 - After that, send the `ETag` back in `If-None-Match`. When nothing changed you get `304 Not Modified` with an empty body, and you keep using your copy.
