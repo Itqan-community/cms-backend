@@ -62,6 +62,7 @@ READ_PERMISSIONS = (
 )
 # The read tools spec §5 lists, all present in v1.
 READ_TOOL_NAMES = {
+    "list_my_publishers",
     "get_publisher_overview",
     "list_text_assets",
     "get_text_asset",
@@ -636,7 +637,7 @@ class ReadToolsTests(BaseTestCase):
             ("list_reciters", {}, [("/portal/reciters/", {"page": 1, "page_size": 20})]),
             ("list_riwayahs", {}, [("/portal/filters/riwayahs/", {"page": 1, "page_size": 20})]),
         ]
-        self.assertEqual(READ_TOOL_NAMES, {case[0] for case in cases})
+        self.assertEqual(READ_TOOL_NAMES - {"list_my_publishers"}, {case[0] for case in cases})
 
         for name, arguments, portal_calls in cases:
             with self.subTest(tool=name):

@@ -316,6 +316,92 @@ class McpEndpointTests(BaseTestCase):
         # Assert
         self.assertEqual(200, response.status_code, response.content)
 
+    def test_authenticate_where_no_granted_publisher_is_reachable_should_be_invalid_token(self) -> None:
+        # Arrange
+        other = Publisher.objects.create(name="Other")
+        connection = make_connection(
+            user=self.user, application=self.app, publishers=[self.publisher, other], scope=MCP_SCOPE_READ
+        )
+        token = self._token(connection=connection)
+        PublisherMember.objects.create(
+            user=self.user,
+            publisher=Publisher.objects.create(name="Ungranted"),
+            group=member_group(),
+            status=PublisherMember.StatusChoice.ACTIVE,
+        )
+        self.membership.delete()
+
+        # Act
+        response = self._post(self._request("tools/list"), token)
+
+        # Assert
+        self._assert_challenge(response)
+        self.assertIn('error="invalid_token"', response["WWW-Authenticate"])
+
+    def test_authenticate_where_one_of_two_publishers_reachable_should_accept(self) -> None:
+        # Arrange
+        other = Publisher.objects.create(name="Other")
+        connection = make_connection(
+            user=self.user, application=self.app, publishers=[self.publisher, other], scope=MCP_SCOPE_READ
+        )
+        token = self._token(connection=connection)
+
+        # Act: only self.publisher is a membership of the user.
+        response = self._post(self._request("tools/list"), token)
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+
+    def test_authenticate_where_all_and_member_of_a_new_publisher_only_should_accept(self) -> None:
+        # Arrange: approved as "all" while a member of the first publisher; later left it and joined another.
+        connection = make_connection(
+            user=self.user, application=self.app, publishers=[], scope=MCP_SCOPE_READ, all_publishers=True
+        )
+        token = self._token(connection=connection)
+        self.membership.delete()
+        PublisherMember.objects.create(
+            user=self.user,
+            publisher=Publisher.objects.create(name="New"),
+            group=member_group(),
+            status=PublisherMember.StatusChoice.ACTIVE,
+        )
+
+        # Act
+        response = self._post(self._request("tools/list"), token)
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+
+    def test_authenticate_where_all_and_no_membership_should_be_invalid_token(self) -> None:
+        # Arrange
+        connection = make_connection(
+            user=self.user, application=self.app, publishers=[], scope=MCP_SCOPE_READ, all_publishers=True
+        )
+        token = self._token(connection=connection)
+        self.membership.delete()
+
+        # Act
+        response = self._post(self._request("tools/list"), token)
+
+        # Assert
+        self._assert_challenge(response)
+        self.assertIn('error="invalid_token"', response["WWW-Authenticate"])
+
+    def test_initialize_should_return_instructions(self) -> None:
+        # Arrange
+        token = self._token()
+
+        # Act
+        response = self._post(self._request("initialize", {"protocolVersion": "2025-11-25"}), token, version=None)
+
+        # Assert
+        self.assertEqual(
+            "Every tool except list_my_publishers acts on one publisher, named by publisher_id. Call "
+            "list_my_publishers first. If the user has not said which publisher, ask them. Use the same publisher "
+            "for the whole task, and say which publisher you acted on.",
+            response.json()["result"]["instructions"],
+        )
+
     def test_lowercase_bearer_scheme_accepted(self) -> None:
         # Arrange
         token = self._token()

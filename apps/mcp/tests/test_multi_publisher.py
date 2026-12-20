@@ -25,8 +25,8 @@ from apps.mcp.constants import MCP_SCOPE_READ, MCP_SCOPE_WRITE
 from apps.mcp.dispatch import call_portal
 from apps.mcp.models import McpConnection, McpTokenLink, McpToolCall
 from apps.mcp.tests.oauth_helpers import make_connection
-from apps.mcp.tools import Tool, call_tool, read
-from apps.mcp.tools.base import READ_ANNOTATIONS, ToolInput
+from apps.mcp.tools import REGISTRY, Tool, call_tool, read
+from apps.mcp.tools.base import READ_ANNOTATIONS, NoInput, PublisherInput, ToolInput
 from apps.publishers.models import Publisher, PublisherMember
 from apps.publishers.tests.group_helpers import admin_group
 from apps.users.models import User
@@ -320,8 +320,10 @@ class MultiPublisherToolCallTests(BaseTestCase):
 
         # Assert
         listed = response.json()["result"]["tools"]
-        self.assertEqual(set(tools.REGISTRY) - {"list_my_publishers"}, {tool["name"] for tool in listed})
-        for tool in listed:
+        self.assertEqual(set(tools.REGISTRY), {tool["name"] for tool in listed})
+        self.assertEqual("list_my_publishers", listed[0]["name"])
+        self.assertNotIn("publisher_id", listed[0]["inputSchema"].get("properties", {}))
+        for tool in listed[1:]:
             with self.subTest(tool=tool["name"]):
                 schema = tool["inputSchema"]
                 self.assertIn("publisher_id", schema["required"])
@@ -402,3 +404,101 @@ class MultiPublisherToolCallTests(BaseTestCase):
         # Assert: resolving the publisher is the one extra query.
         self.assertFalse(result["isError"], result)
         self.assertEqual(8 + 1, len(queries), [query["sql"] for query in queries])
+
+    # ---- list_my_publishers (§4.3, §5 M7) --------------------------------------------------------------------
+
+    def test_list_my_publishers_where_one_membership_removed_should_list_only_reachable(self) -> None:
+        # Arrange
+        PublisherMember.objects.filter(user=self.user, publisher=self.publisher_b).delete()
+        ctx = McpContext(user=self.user, connection=self.connection, scopes=frozenset({MCP_SCOPE_READ}))
+        handler = REGISTRY["list_my_publishers"].handler
+
+        # Act
+        with self.assertNumQueries(1):
+            structured = handler(ctx, NoInput())
+
+        # Assert
+        self.assertEqual(
+            {"publishers": [{"id": self.publisher_a.id, "name": "Publisher A"}], "all_publishers": False}, structured
+        )
+
+    def test_list_my_publishers_where_called_should_not_carry_publisher_block_or_audit_publisher(self) -> None:
+        # Act
+        result = self._call("list_my_publishers", {})
+
+        # Assert
+        self.assertFalse(result["isError"], result)
+        self.assertNotIn("publisher", result["structuredContent"])
+        self.assertEqual(
+            [self.publisher_a.id, self.publisher_b.id], [p["id"] for p in result["structuredContent"]["publishers"]]
+        )
+        row = McpToolCall.objects.get()
+        self.assertEqual(
+            ("list_my_publishers", True, None, None), (row.tool, row.ok, row.publisher_id, row.requested_publisher_id)
+        )
+
+    def test_list_my_publishers_where_all_should_include_publisher_joined_after_approval(self) -> None:
+        # Arrange
+        connection = make_connection(
+            user=self.user,
+            application=self.application,
+            publishers=[],
+            scope=READ_WRITE,
+            all_publishers=True,
+            last_used_at=timezone.now(),
+        )
+        token = self._token(connection)
+        newer = Publisher.objects.create(name="Joined Later")
+        self._member(self.user, newer)
+
+        # Act
+        result = self._call("list_my_publishers", {}, token=token)
+
+        # Assert
+        structured = result["structuredContent"]
+        self.assertTrue(structured["all_publishers"])
+        self.assertIn(newer.id, [p["id"] for p in structured["publishers"]])
+        self.assertEqual(4, len(structured["publishers"]))
+
+    def test_call_tool_where_publisher_id_missing_should_hint_list_my_publishers(self) -> None:
+        # Act
+        result = self._call("list_recitations", {})
+
+        # Assert
+        self.assertTrue(result["isError"])
+        self.assertTrue(result["content"][0]["text"].endswith(" Call list_my_publishers to get one."))
+
+    def test_call_tool_where_other_argument_invalid_should_not_hint_list_my_publishers(self) -> None:
+        # Act
+        result = self._call("list_recitations", {"publisher_id": self.publisher_a.id, "page": 0})
+
+        # Assert
+        self.assertTrue(result["isError"])
+        self.assertNotIn("list_my_publishers", result["content"][0]["text"])
+
+    def test_registry_should_have_publisher_input_for_every_tool_but_list_my_publishers(self) -> None:
+        # Act
+        without_publisher = [tool.name for tool in REGISTRY.values() if not tool.needs_publisher]
+
+        # Assert
+        self.assertEqual(["list_my_publishers"], without_publisher)
+        self.assertEqual("list_my_publishers", next(iter(REGISTRY)))
+        for tool in REGISTRY.values():
+            if tool.needs_publisher:
+                with self.subTest(tool=tool.name):
+                    self.assertTrue(issubclass(tool.input_model, PublisherInput))
+
+    def test_build_registry_where_publisher_tool_lacks_publisher_input_should_raise(self) -> None:
+        # Arrange
+        bad = Tool(
+            name="bad",
+            description="",
+            input_model=NoInput,
+            scope=MCP_SCOPE_READ,
+            annotations=READ_ANNOTATIONS,
+            handler=lambda ctx, args: {},
+        )
+
+        # Act / Assert
+        with self.assertRaises(AssertionError):
+            tools.build_registry((bad,))
