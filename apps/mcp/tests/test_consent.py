@@ -34,7 +34,7 @@ from apps.publishers.models import Publisher, PublisherMember
 from apps.publishers.tests.group_helpers import member_group
 from apps.users.models import User
 
-BASELINE_QUERIES = 4
+LIST_CONNECTIONS_BASE_QUERIES = 4
 _AUTHORIZE_URL = "/portal/mcp/authorize/"
 _CONNECTIONS_URL = "/portal/mcp/connections/"
 _PREREGISTERED_REDIRECT_URI = "https://client.example/callback"
@@ -599,7 +599,7 @@ class AuthorizationDecisionTests(_ConsentTestCase):
         self.assertEqual(MCP_SCOPE_READ, grant.scope)
         self.assertEqual(self.user, grant.user)
         connection_row = McpConnection.objects.get(user=self.user)
-        self.assertEqual(self.publisher, connection_row.publisher)
+        self.assertEqual([self.publisher], list(connection_row.publishers.all()))
         self.assertEqual(grant.application, connection_row.application)
         self.assertEqual(MCP_SCOPE_READ, connection_row.scope)
         self.assertEqual(grant, connection_row.grant)
@@ -734,7 +734,7 @@ class AuthorizationDecisionTests(_ConsentTestCase):
 
         # Assert
         self.assertEqual(200, response.status_code, response.content)
-        self.assertEqual(self.other_publisher, McpConnection.objects.get(user=staff).publisher)
+        self.assertEqual([self.other_publisher], list(McpConnection.objects.get(user=staff).publishers.all()))
         self.assertEqual(404, missing.status_code, missing.content)
         self.assertEqual("publisher_not_found", missing.json()["error_name"])
 
@@ -838,14 +838,14 @@ class AuthorizationDecisionTests(_ConsentTestCase):
         self.assertEqual(200, response.status_code, response.content)
         old.refresh_from_db()
         self.assertIsNone(old.revoked_at)
-        self.assertEqual(self.publisher, old.publisher)
+        self.assertEqual([self.publisher], list(old.publishers.all()))
         self.assertTrue(AccessToken.objects.filter(pk=access.pk).exists())
         self.assertTrue(RefreshToken.objects.filter(user=self.user, revoked__isnull=True).exists())
         code = url_query(response.json()["redirect_to"])["code"][0]
         new = McpConnection.objects.get(grant__code=code)
         self.assertNotEqual(old, new)
         self.assertIsNone(new.revoked_at)
-        self.assertEqual(second_publisher, new.publisher)
+        self.assertEqual([second_publisher], list(new.publishers.all()))
         self.assertEqual(f"{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}", new.scope)
         # Each code stays bound to its own connection: the earlier one can still be exchanged, for the earlier one.
         self.assertEqual(old, McpConnection.objects.get(grant__code=first_code))
@@ -861,7 +861,7 @@ class AuthorizationDecisionTests(_ConsentTestCase):
 
         # Assert
         self.assertEqual(200, response.status_code, response.content)
-        # 3 for the session sign-in, the client, the membership check, the publisher, then in one savepoint:
+        # 3 for the session sign-in, the client, the user's member ids, the reachable publishers, then in one savepoint:
         # lock the user, count their active connections, insert the code, the connection bound to it and its publisher row.
         self.assertEqual(13, len(queries), "\n".join(q["sql"] for q in queries.captured_queries))
 
@@ -942,6 +942,17 @@ class McpMultiPublisherConsentTests(_ConsentTestCase):
         # Assert
         self.assertEqual(404, response.status_code, response.content)
         self.assertEqual("publisher_not_found", response.json()["error_name"])
+        self._assert_nothing_written()
+
+    def test_decide_where_non_staff_sends_unknown_id_should_be_permission_denied(self):
+        # Arrange: a non-staff user must not learn which ids exist, so unknown reads like "not yours".
+
+        # Act
+        response = self._decide_for(self._query(), [self.publisher.id, 999_999], [MCP_SCOPE_READ])
+
+        # Assert
+        self.assertEqual(403, response.status_code, response.content)
+        self.assertEqual("permission_denied", response.json()["error_name"])
         self._assert_nothing_written()
 
     def test_decide_where_no_ids_and_not_all_should_be_no_publishers(self):
@@ -1085,7 +1096,9 @@ class McpConnectionEndpointTests(_ConsentTestCase):
         self.assertEqual(
             ["Consent Publisher", "Other Publisher", "Zed Publisher"], [p["name"] for p in listed["publishers"]]
         )
-        self.assertEqual(BASELINE_QUERIES + 1, len(queries), "\n".join(q["sql"] for q in queries.captured_queries))
+        self.assertEqual(
+            LIST_CONNECTIONS_BASE_QUERIES + 1, len(queries), "\n".join(q["sql"] for q in queries.captured_queries)
+        )
 
     def test_revoke_connection_endpoint_only_own(self):
         # Arrange

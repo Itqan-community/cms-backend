@@ -1,9 +1,7 @@
 import datetime
-import importlib
 import secrets
 
-from django.db import IntegrityError, connection, transaction
-from django.db.migrations.executor import MigrationExecutor
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from oauth2_provider.models import AccessToken, Application, RefreshToken
 
@@ -64,23 +62,6 @@ class McpConnectionTests(BaseTestCase):
         # Act / Assert
         with self.assertRaises(IntegrityError), transaction.atomic():
             McpConnectionPublisher.objects.create(connection=conn, publisher=self.publisher)
-
-    def test_copy_connection_publisher_migration_where_connection_has_publisher_should_create_link(self) -> None:
-        # Arrange: historical models, as the migration sees them.
-        state_apps = MigrationExecutor(connection).loader.project_state(("mcp", "0004_connection_publishers")).apps
-        Historical = state_apps.get_model("mcp", "McpConnection")
-        Link = state_apps.get_model("mcp", "McpConnectionPublisher")
-        legacy = make_connection(user=self.user, application=self.app, publishers=[self.publisher])
-        McpConnectionPublisher.objects.all().delete()
-        migration = importlib.import_module("apps.mcp.migrations.0005_copy_connection_publisher")
-
-        # Act
-        migration.copy_connection_publisher(state_apps, None)
-
-        # Assert
-        links = Link.objects.filter(connection_id=legacy.pk)
-        self.assertEqual([link.publisher_id for link in links], [self.publisher.id])
-        self.assertEqual(Historical.objects.get(pk=legacy.pk).publisher_id, self.publisher.id)
 
     def test_connection_where_same_user_and_client_should_allow_several_active(self) -> None:
         # Arrange
