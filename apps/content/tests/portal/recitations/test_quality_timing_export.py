@@ -241,6 +241,30 @@ class QualityTimingExportAPITest(BaseTestCase):
         self.assertEqual(1, len(result["file_errors"]))
         self.assertEqual("itqan", RecitationTimingSource.objects.get(track=self.track).made_by)
 
+    def test_export_timings_where_track_audio_replaced_after_download_should_refuse_the_upload(self):
+        # Arrange: a version restore pointed the draft at other audio, with the same timings.
+        surah = self._files(self._get("ayah"))["001_الفاتحة.json"]
+        RecitationSurahTrack.objects.filter(pk=self.track.pk).update(audio_file="uploads/restored/001.mp3")
+
+        # Act
+        result = self._upload(surah)
+
+        # Assert
+        self.assertEqual(1, len(result["file_errors"]))
+
+    def test_export_timings_where_no_provenance_stored_should_upload_the_same_file_twice(self):
+        # Arrange: timings without a stored source; the first upload stores a blank one.
+        RecitationTimingSource.objects.filter(track=self.track).delete()
+        surah = self._files(self._get("word"))["001_الفاتحة.json"]
+
+        # Act
+        first = self._upload(surah)
+        second = self._upload(surah)
+
+        # Assert
+        self.assertEqual([], first["file_errors"])
+        self.assertEqual([], second["file_errors"])
+
     def test_export_timings_where_coarse_download_moves_ayahs_should_refuse_rather_than_drop_words(self):
         # Arrange: an ayah-level download, with an ayah moved.
         surah = self._files(self._get("ayah"))["001_الفاتحة.json"]
