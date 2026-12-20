@@ -85,8 +85,10 @@ class NinjaUserPathRateThrottle(NinjaUserRateThrottle):
         else:
             ident = self.get_ident(request)
 
+        # The query string is part of "the same request": a dashboard asking one endpoint for several
+        # breakdowns at once (/portal/admin/usage/breakdown/?dimension=...) is not a duplicate (Sentry 139269755).
         return self.cache_format % {
-            "scope": f"{self.scope}-{request.path}",
+            "scope": f"{self.scope}-{request.get_full_path()}",
             "ident": ident,
         }
 
