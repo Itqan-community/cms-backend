@@ -116,6 +116,13 @@ def is_valid_id(value: object) -> bool:
     return isinstance(value, str) or (isinstance(value, int) and not isinstance(value, bool))
 
 
+SERVER_INSTRUCTIONS = (
+    "Every tool except list_my_publishers acts on one publisher, named by publisher_id. Call list_my_publishers "
+    "first. If the user has not said which publisher, ask them. Use the same publisher for the whole task, and say "
+    "which publisher you acted on."
+)
+
+
 def _initialize(params: dict) -> dict:
     requested = params.get("protocolVersion")
     version = requested if requested in LEGACY_PROTOCOL_VERSIONS else DEFAULT_PROTOCOL_VERSION
@@ -123,6 +130,7 @@ def _initialize(params: dict) -> dict:
         "protocolVersion": version,
         "capabilities": {"tools": {}},
         "serverInfo": _server_info(version),
+        "instructions": SERVER_INSTRUCTIONS,
     }
 
 
