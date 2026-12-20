@@ -256,6 +256,31 @@ class MultiPublisherToolCallTests(BaseTestCase):
         self.assertEqual(LOST_ACCESS.format(name=self.publisher_b.name), refused["content"][0]["text"])
         self.assertFalse(member["isError"], member)
 
+    def test_call_tool_where_all_connection_user_lost_staff_should_refuse_non_grant_publisher(self) -> None:
+        # Arrange: an "all" connection reaches what the user reaches now; they are an active member of A only.
+        staff = User.objects.create_user(email="mcp-all-staff@example.com", password="pass123", name="Staff")
+        self._member(staff, self.publisher_a)
+        all_connection = make_connection(
+            user=staff,
+            application=self.application,
+            publishers=[],
+            all_publishers=True,
+            scope=READ_WRITE,
+            last_used_at=timezone.now(),
+        )
+        token = self._token(all_connection)
+        User.objects.filter(pk=staff.pk).update(is_staff=False)
+
+        # Act
+        refused = self._call("list_reciters", {"publisher_id": self.publisher_b.id}, token=token)
+        allowed = self._call("list_reciters", {"publisher_id": self.publisher_a.id}, token=token)
+
+        # Assert
+        self.assertTrue(refused["isError"])
+        self.assertEqual(NOT_IN_GRANT.format(id=self.publisher_b.id), refused["content"][0]["text"])
+        self.assertNotIn(self.publisher_b.name, refused["content"][0]["text"])
+        self.assertFalse(allowed["isError"], allowed)
+
     def test_call_tool_where_success_should_echo_publisher_and_audit_it(self) -> None:
         # Act
         result = self._call("get_publisher_overview", {"publisher_id": self.publisher_b.id})
