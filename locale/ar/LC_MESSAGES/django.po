@@ -97,6 +97,9 @@ msgstr "لم يتم العثور على التلاوة بالمعرّف {slug}."
 msgid "Quality with slug {slug} not found."
 msgstr "لم يتم العثور على جودة بالمعرف {slug}."
 
+msgid "This quality has no timings to download."
+msgstr "لا توجد توقيتات لهذه الجودة لتنزيلها."
+
 #, python-brace-format
 msgid "Asset with slug {slug} not found."
 msgstr "المورد ذو المعرف {slug} غير موجود."
