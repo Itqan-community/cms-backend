@@ -960,6 +960,44 @@ class RecitationUploadToolsTests(BaseTestCase):
         self.assertIn(f"-H '{MCP_TIMING_UPLOAD_HEADER}: {result['upload_token']}'", result["next_step"])
         self.assertIn(f"'{result['upload_url']}'", result["next_step"])
 
+    def test_start_timings_upload_where_quality_is_omitted_should_sign_the_current_default(self) -> None:
+        # Arrange: a second quality becomes the default after signing; the token keeps the first.
+        self._track(1)
+        result = self._start_timings()
+        other = baker.make(RecitationQuality, asset=self.recitation, is_default=False)
+        RecitationQuality.objects.filter(pk=self.quality.pk).update(is_default=False)
+        RecitationQuality.objects.filter(pk=other.pk).update(is_default=True)
+
+        # Act
+        response = self._upload_files(result["upload_token"], [("001.json", self._timing(1))])
+
+        # Assert
+        self.assertEqual(self.quality.id, result["quality_id"])
+        self.assertEqual(self.quality.id, read_grant(result["upload_token"]).quality_id)
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(self.quality.id, response.json()["quality_id"])
+
+    def test_start_timings_upload_where_recitation_or_quality_is_not_the_publishers_should_be_not_found(self) -> None:
+        # Arrange
+        other_quality = self.other_recitation.recitation_qualities.get(is_default=True)
+        cases = {
+            "another publisher's recitation": ({"recitation_id": self.other_recitation.id}, "asset_not_found"),
+            "another recitation's quality": (
+                {"recitation_id": self.recitation.id, "quality_id": other_quality.id},
+                "quality_not_found",
+            ),
+        }
+
+        for label, (arguments, error_name) in cases.items():
+            with self.subTest(label):
+                # Act
+                result = self._call("start_recitation_timings_upload", arguments)
+
+                # Assert: refused before any token exists.
+                self.assertTrue(result["isError"])
+                self.assertIn(error_name, result["content"][0]["text"])
+                self.assertNotIn("structuredContent", result)
+
     def test_timing_file_upload_should_store_the_files_as_the_portal_does(self) -> None:
         # Arrange
         track = self._track(1)
@@ -1288,8 +1326,8 @@ class RecitationUploadToolsTests(BaseTestCase):
                     0,
                 )
             with self.subTest(tool="start_recitation_timings_upload"):
-                # Signing the token costs no query.
-                self._assert_budget("start_recitation_timings_upload", {"recitation_id": self.recitation.id}, [], 0)
+                # The publisher's recitation and its default quality, then signing (no query).
+                self._assert_budget("start_recitation_timings_upload", {"recitation_id": self.recitation.id}, [], 2)
             with self.subTest(tool="start_recitation_track_upload (replace)"):
                 # Only the portal's start, which lets the upload begin although the surah has a draft track.
                 self._track(2)

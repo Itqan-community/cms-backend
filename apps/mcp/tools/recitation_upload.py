@@ -26,6 +26,8 @@ from apps.content.models import Asset, LicenseChoice
 from apps.content.services.admin.asset_recitation_audio_tracks_direct_upload_service import (
     AssetRecitationAudioTracksDirectUploadService,
 )
+from apps.content.services.recitation import RecitationService
+from apps.content.services.recitation_quality_resolution import resolve_quality_for_asset
 from apps.core.ninja_utils.errors import ItqanError
 from apps.mcp.auth import McpContext
 from apps.mcp.constants import (
@@ -45,6 +47,7 @@ from apps.mcp.tools.read import recitation_detail
 from apps.mcp.tools.shaping import portal_error_text
 from apps.mcp.tools.write import write_tool
 from apps.mixins.recitations_helpers import extract_surah_number_from_mp3_filename
+from apps.publishers.middlewares.publisher_middleware import publisher_q
 
 _MIB = 1024 * 1024
 UPLOADS = "/portal/recitation-tracks/uploads"
@@ -304,15 +307,23 @@ class StartTimingsUploadIn(ToolInput):
 
 
 def start_recitation_timings_upload(ctx: McpContext, args: StartTimingsUploadIn) -> dict[str, Any]:
-    # Signing reads nothing: the upload checks the connection again, and the portal checks the user's permission,
-    # the publisher's recitation and the quality, as for any upload.
+    # The quality is resolved now, as the portal upload resolves it, so the token names one quality even when the
+    # recitation's default changes before an upload. Each upload still goes through the portal, which checks the
+    # user's permission, the publisher's recitation and the quality again.
+    try:
+        recitation = RecitationService().get_recitation_for_upload(
+            args.recitation_id, publisher_q=publisher_q(ctx.connection.publisher)
+        )
+        quality_id = resolve_quality_for_asset(recitation.id, args.quality_id).id
+    except ItqanError as error:
+        raise ToolError(f"{error.message} (HTTP {error.status_code}, {error.error_name})", error.status_code) from error
     token = sign_grant(
-        TimingUploadGrant(connection_id=ctx.connection.pk, recitation_id=args.recitation_id, quality_id=args.quality_id)
+        TimingUploadGrant(connection_id=ctx.connection.pk, recitation_id=recitation.id, quality_id=quality_id)
     )
     url = upload_url()
     return {
-        "recitation_id": args.recitation_id,
-        "quality_id": args.quality_id,
+        "recitation_id": recitation.id,
+        "quality_id": quality_id,
         "upload_url": url,
         "header": MCP_TIMING_UPLOAD_HEADER,
         "upload_token": token,
