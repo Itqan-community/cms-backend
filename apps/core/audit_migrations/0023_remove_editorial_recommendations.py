@@ -10,15 +10,21 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.DeleteModel(
-            name='HistoricalEditorialRecommendation',
-        ),
         migrations.AlterField(
             model_name='historicalasset',
             name='in_public_api',
             field=models.BooleanField(default=True, help_text='Distribution channel: served by the public developers API.'),
         ),
-        migrations.DeleteModel(
-            name='HistoricalEditorialRecommendationAsset',
+        # State only, like content 0029: the tables are dropped by a later migration.
+        migrations.SeparateDatabaseAndState(
+            state_operations=[
+                migrations.DeleteModel(
+                    name='HistoricalEditorialRecommendation',
+                ),
+                migrations.DeleteModel(
+                    name='HistoricalEditorialRecommendationAsset',
+                ),
+            ],
+            database_operations=[],
         ),
     ]
