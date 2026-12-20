@@ -1,6 +1,7 @@
 """One connection, several publishers: every tool call names its publisher (C21 spec §4.4, §5, §6)."""
 
 import datetime
+import importlib
 import json
 import secrets
 from unittest.mock import patch
@@ -24,7 +25,7 @@ from apps.mcp import tools
 from apps.mcp.auth import McpContext
 from apps.mcp.constants import MCP_SCOPE_READ, MCP_SCOPE_WRITE
 from apps.mcp.dispatch import call_portal
-from apps.mcp.models import McpConnection, McpTokenLink, McpToolCall
+from apps.mcp.models import McpConnection, McpConnectionPublisher, McpTokenLink, McpToolCall
 from apps.mcp.tests.oauth_helpers import make_connection
 from apps.mcp.tools import REGISTRY, Tool, call_tool, read
 from apps.mcp.tools.base import READ_ANNOTATIONS, NoInput, PublisherInput, ToolInput
@@ -304,6 +305,32 @@ class MultiPublisherToolCallTests(BaseTestCase):
         self.assertFalse(legacy.all_publishers)
         self.assertEqual([self.publisher_a.pk], list(legacy.publishers.values_list("pk", flat=True)))
         self.assertFalse(result["isError"], result)
+
+    def test_migration_0006_catch_up_should_grant_rows_inserted_before_the_trigger(self) -> None:
+        # Arrange: an old-shaped row inserted after 0005's copy but before 0006's trigger existed.
+        migration = importlib.import_module("apps.mcp.migrations.0006_remove_mcpconnection_publisher")
+        with db_connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO mcp_mcpconnection (created_at, updated_at, scope, application_id, publisher_id, user_id)"
+                " VALUES (now(), now(), %s, %s, %s, %s) RETURNING id",
+                [READ_WRITE, self.application.pk, self.publisher_b.pk, self.user.pk],
+            )
+            legacy_pk = cursor.fetchone()[0]
+        # Without the trigger it would have no grant: remove the one the trigger made.
+        McpConnectionPublisher.objects.filter(connection_id=legacy_pk).delete()
+        self.assertFalse(McpConnection.objects.get(pk=legacy_pk).publishers.exists())
+
+        # Act
+        with db_connection.cursor() as cursor:
+            cursor.execute(migration.CATCH_UP_LEGACY_GRANTS)
+
+        # Assert: the missed row is granted, and connections made by this release are untouched.
+        self.assertEqual(
+            [self.publisher_b.pk], list(McpConnection.objects.get(pk=legacy_pk).publishers.values_list("pk", flat=True))
+        )
+        self.assertEqual(
+            {self.publisher_a.pk, self.publisher_b.pk}, set(self.connection.publishers.values_list("pk", flat=True))
+        )
 
     def test_call_tool_where_success_should_echo_publisher_and_audit_it(self) -> None:
         # Act
