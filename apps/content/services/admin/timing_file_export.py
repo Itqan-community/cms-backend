@@ -8,7 +8,10 @@ file goes, each level holding the ones above it:
 - ``word``: also each ayah's ``words`` and the words recited inside each breath group.
 
 A file uploaded again gives back the same timings: an empty ``words`` or ``breath_groups`` list
-leaves the stored level alone (see ``asset_recitation_ayah_timestamps_upload_service``).
+leaves the stored level alone (see ``asset_recitation_ayah_timestamps_upload_service``). Two keys
+of Fanar's own carry what the format has no place for: ``fanar_revision``, the surah's timings
+revision when downloaded, so an upload over timings changed since is refused, and a word's
+``fanar_position``, its known place in the written ayah (from a v1 upload), which v2 leaves unknown.
 
 Nothing here reads the database: the caller passes the rows.
 """
@@ -56,6 +59,7 @@ class WordTimingRow:
     end_ms: int
     confidence: float | None
     repetition_type: str
+    position: int | None = None
 
 
 @dataclass(frozen=True)
@@ -91,6 +95,8 @@ class SurahTimings:
     words: list[WordTimingRow] = field(default_factory=list)
     sentences: list[SentenceTimingRow] = field(default_factory=list)
     source: TimingSourceMeta = field(default_factory=TimingSourceMeta)
+    # The track's timings revision (``timings_revision``) the file was built from.
+    revision: str = ""
 
 
 def _sec(ms: int) -> float:
@@ -109,6 +115,7 @@ def _word_json(word: WordTimingRow) -> dict[str, Any]:
         "ayah_number": word.ayah_number,
         "confidence": word.confidence,
         **_repetition(word.repetition_type),
+        **({"fanar_position": word.position} if word.position is not None else {}),
     }
 
 
@@ -162,18 +169,23 @@ def build_surah_file(surah: SurahTimings, level: ExportLevel, riwayah: str, reci
     payload |= {
         "time_unit": TIME_UNIT,
         "time_origin": TIME_ORIGIN,
-        "made_by": source.made_by or "fanar",
-        "method": source.method or "tool+manual",
         "word_segmentation": WORD_SEGMENTATION,
         "format_version": MAX_FORMAT_VERSION,
         "surah_number": surah.surah_number,
     }
+    # Provenance only as stored: a blank one stays out rather than being made up.
+    if source.made_by:
+        payload["made_by"] = source.made_by
+    if source.method:
+        payload["method"] = source.method
     if source.audio_sha256:
         payload["audio_sha256"] = source.audio_sha256
     payload["audio_file"] = source.audio_file or surah.audio_name
     payload["reciter_code"] = source.reciter_code or reciter_code
     if source.alignment_engine:
         payload["alignment_engine"] = source.alignment_engine
+    if surah.revision:
+        payload["fanar_revision"] = surah.revision
     payload |= {
         "total_ayahs": len(ayahs),
         "total_breath_groups": len(breath_groups),

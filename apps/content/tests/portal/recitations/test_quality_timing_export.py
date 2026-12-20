@@ -57,17 +57,19 @@ class QualityTimingExportAPITest(BaseTestCase):
         RecitationSentenceTiming.objects.create(
             track=self.track, index=1, start_ayah=1, end_ayah=2, text="جملة", start_ms=0, end_ms=4_500
         )
-        # ``order`` counts within each ayah, as the upload stores it.
-        for ayah, order, text, start, end, repetition in (
-            (1, 1, "بسم", 0, 900, ""),
-            (1, 2, "الله", 900, 2_000, ""),
-            (2, 1, "الحمد", 2_000, 3_000, ""),
-            (2, 2, "الحمد", 3_000, 4_500, "waqf_ibtida"),
+        # ``order`` counts within each ayah, as the upload stores it. Ayah 1's words have the
+        # known positions a v1 upload stores; ayah 2's are unknown, as a v2 upload leaves them.
+        for ayah, order, position, text, start, end, repetition in (
+            (1, 1, 1, "بسم", 0, 900, ""),
+            (1, 2, 2, "الله", 900, 2_000, ""),
+            (2, 1, None, "الحمد", 2_000, 3_000, ""),
+            (2, 2, None, "الحمد", 3_000, 4_500, "waqf_ibtida"),
         ):
             RecitationWordTiming.objects.create(
                 track=self.track,
                 ayah_key=f"1:{ayah}",
                 order=order,
+                position=position,
                 text=text,
                 start_ms=start,
                 end_ms=end,
@@ -122,6 +124,9 @@ class QualityTimingExportAPITest(BaseTestCase):
         self.assertEqual("second", surah["time_unit"])
         self.assertEqual(SHA, surah["audio_sha256"])
         self.assertEqual("orig_001.wav", surah["audio_file"])
+        self.assertEqual("munajjam", surah["made_by"])
+        self.assertNotIn("method", surah)  # never stored, so not made up
+        self.assertEqual(40, len(surah["fanar_revision"]))
         self.assertEqual(
             [(1, 0.0, 2.0), (2, 2.0, 4.5)], [(a["ayah_number"], a["start"], a["end"]) for a in surah["ayahs"]]
         )
@@ -154,7 +159,9 @@ class QualityTimingExportAPITest(BaseTestCase):
         self.assertEqual(200, response.status_code, response.content)
         surah = self._files(response)["001_الفاتحة.json"]
         self.assertEqual(["بسم", "الله"], [w["word"] for w in surah["ayahs"][0]["words"]])
+        self.assertEqual([1, 2], [w["fanar_position"] for w in surah["ayahs"][0]["words"]])
         repeated = surah["ayahs"][1]["words"][1]
+        self.assertNotIn("fanar_position", repeated)
         self.assertTrue(repeated["is_repetition"])
         self.assertEqual("waqf_ibtida", repeated["repetition_type"])
         self.assertEqual(4, len(surah["breath_groups"][0]["words"]))
@@ -165,7 +172,7 @@ class QualityTimingExportAPITest(BaseTestCase):
         before = list(
             RecitationWordTiming.objects.filter(track=self.track)
             .order_by("ayah_key", "order")
-            .values_list("ayah_key", "order", "text", "start_ms", "end_ms", "repetition_type")
+            .values_list("ayah_key", "order", "position", "text", "start_ms", "end_ms", "repetition_type")
         )
         upload = SimpleUploadedFile(
             "001.json", json.dumps(files["001_الفاتحة.json"], ensure_ascii=False).encode(), "application/json"
@@ -180,10 +187,47 @@ class QualityTimingExportAPITest(BaseTestCase):
         after = list(
             RecitationWordTiming.objects.filter(track=self.track)
             .order_by("ayah_key", "order")
-            .values_list("ayah_key", "order", "text", "start_ms", "end_ms", "repetition_type")
+            .values_list("ayah_key", "order", "position", "text", "start_ms", "end_ms", "repetition_type")
         )
         self.assertEqual(before, after)
         self.assertEqual(1, RecitationSentenceTiming.objects.filter(track=self.track).count())
+
+    def test_export_timings_where_timings_saved_after_download_should_refuse_the_upload(self):
+        # Arrange
+        files = self._files(self._get("ayah"))
+        # Someone saves a word in the timing editor after the download.
+        RecitationWordTiming.objects.filter(track=self.track, ayah_key="1:1", order=1).update(end_ms=950)
+        files["001_الفاتحة.json"]["ayahs"][0]["end"] = 1.5
+        upload = SimpleUploadedFile(
+            "001.json", json.dumps(files["001_الفاتحة.json"], ensure_ascii=False).encode(), "application/json"
+        )
+
+        # Act
+        result = bulk_upload_recitation_ayah_timestamps(self.asset.id, [upload], quality_id=self.quality.id)
+
+        # Assert
+        self.assertEqual(1, len(result["file_errors"]))
+        self.assertIn("Al-Fatihah changed after this file was downloaded", result["file_errors"][0])
+        self.assertEqual(2_000, RecitationAyahTiming.objects.get(track=self.track, ayah_key="1:1").end_ms)
+        self.assertEqual(4, RecitationWordTiming.objects.filter(track=self.track).count())
+        self.assertEqual(1, RecitationSentenceTiming.objects.filter(track=self.track).count())
+
+    def test_export_timings_where_surah_has_sentences_only_should_include_it_from_level_sentence(self):
+        # Arrange
+        track = self._track(3)
+        RecitationSentenceTiming.objects.create(
+            track=track, index=1, start_ayah=1, end_ayah=1, text="جملة", start_ms=0, end_ms=1_000
+        )
+
+        # Act
+        ayah_files = self._files(self._get("ayah"))
+        sentence_files = self._files(self._get("sentence"))
+
+        # Assert
+        self.assertNotIn("003_آل عمران.json", ayah_files)
+        surah = sentence_files["003_آل عمران.json"]
+        self.assertEqual([], surah["ayahs"])
+        self.assertEqual(1, surah["total_breath_groups"])
 
     def test_export_timings_where_no_level_given_should_default_to_ayah(self):
         # Act
@@ -221,11 +265,22 @@ class QualityTimingExportAPITest(BaseTestCase):
 
     def test_export_timings_where_recitation_of_another_publisher_should_return_recitation_not_found(self):
         # Arrange
-        self.authenticate_user(self.staff_user)
+        other = baker.make(
+            Asset,
+            publisher=baker.make(Publisher, name="Other Publisher"),
+            category=CategoryChoice.RECITATION,
+            reciter=self.asset.reciter,
+            qiraah=self.asset.qiraah,
+            riwayah=self.asset.riwayah,
+            slug="other-recitation",
+        )
+        other_quality = RecitationQuality.objects.get(asset=other, is_default=True)
+        # Scoped to the first publisher, the other one's recitation is out of reach.
+        self.authenticate_user(self.staff_user, HTTP_X_TENANT=str(self.asset.publisher_id))
         self.give_permission(self.staff_user, PermissionChoice.PORTAL_READ_RECITATION)
 
         # Act
-        response = self.client.get(self._url("ayah", slug="no-such-recitation"))
+        response = self.client.get(self._url("ayah", quality_slug=other_quality.slug, slug=other.slug))
 
         # Assert
         self.assertEqual(404, response.status_code, response.content)

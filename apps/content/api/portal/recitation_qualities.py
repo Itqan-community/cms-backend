@@ -20,7 +20,13 @@ from apps.content.models import (
 )
 from apps.content.repositories.recitation_timing_levels import RecitationTimingLevelRepository
 from apps.content.services.admin.recitation_quality_generation_service import RecitationQualityGenerationService
+from apps.content.services.admin.recitation_track_timings_service import (
+    SENTENCE_FIELDS,
+    WORD_FIELDS,
+    timings_revision,
+)
 from apps.content.services.admin.timing_file_export import (
+    LEVEL_DEPTH,
     AyahTimingRow,
     ExportLevel,
     SentenceTimingRow,
@@ -40,6 +46,7 @@ from apps.core.ninja_utils.router import ItqanRouter
 from apps.core.ninja_utils.tags import NinjaTag
 from apps.core.permission_utils import permission_class
 from apps.core.permissions import PermissionChoice
+from apps.core.utils.consistent_reads import consistent_reads
 
 router = ItqanRouter(tags=[NinjaTag.RECITATIONS])
 logger = logging.getLogger(__name__)
@@ -308,8 +315,10 @@ def _ayah_number(ayah_key: str) -> int:
 def export_quality_timings(request: Request, recitation_slug: str, quality_slug: str, data: Query[TimingExportIn]):
     """Download a quality's timings (the draft being edited) in the format the timing upload reads.
 
-    Every surah with ayah timings gets a Munajjam v2 file holding the levels down to `level`, and
-    the zip carries `khatmah_manifest.json`, so it can be edited and uploaded again as it is.
+    Every surah with timings at those levels gets a Munajjam v2 file holding the levels down to
+    `level`, and the zip carries `khatmah_manifest.json`, so it can be edited and uploaded again as
+    it is. Each file carries `fanar_revision`: uploading it after the surah's timings changed is
+    refused, as a stale save in the timing editor is.
     """
     asset = _get_recitation_or_404(request, recitation_slug)
     try:
@@ -321,56 +330,78 @@ def export_quality_timings(request: Request, recitation_slug: str, quality_slug:
             status_code=404,
         ) from exc
 
-    tracks = list(
-        RecitationSurahTrack.objects.filter(quality=quality, is_published=False)
-        .order_by("surah_number")
-        .values_list("id", "surah_number", "audio_file")
-    )
-    track_ids = [track_id for track_id, _surah, _audio in tracks]
-    ayahs: dict[int, list[AyahTimingRow]] = {}
-    for track_id, ayah_key, start_ms, end_ms, confidence in RecitationAyahTiming.objects.filter(
-        track_id__in=track_ids
-    ).values_list("track_id", "ayah_key", "start_ms", "end_ms", "confidence"):
-        ayahs.setdefault(track_id, []).append(AyahTimingRow(_ayah_number(ayah_key), start_ms, end_ms, confidence))
-    timed = [(track_id, surah, audio) for track_id, surah, audio in tracks if track_id in ayahs]
-    if not timed:
-        raise ItqanError(
-            error_name="timings_not_found",
-            message=_("This quality has no timings to download."),
-            status_code=404,
+    depth = LEVEL_DEPTH[data.level]
+    # One snapshot for every read, so the zip never mixes levels from before and after a save.
+    with consistent_reads():
+        tracks = list(
+            RecitationSurahTrack.objects.filter(quality=quality, is_published=False)
+            .order_by("surah_number")
+            .values_list("id", "surah_number", "audio_file")
         )
-    timed_ids = [track_id for track_id, _surah, _audio in timed]
+        track_ids = [track_id for track_id, _surah, _audio in tracks]
+        ayah_objects: dict[int, list[RecitationAyahTiming]] = {}
+        for row in RecitationAyahTiming.objects.filter(track_id__in=track_ids).only(
+            "track_id", "ayah_key", "start_ms", "end_ms", "confidence"
+        ):
+            ayah_objects.setdefault(row.track_id, []).append(row)
+        # Every level is read whatever the download holds: the revision covers them all.
+        word_dicts: dict[int, list[dict]] = {}
+        for row in RecitationWordTiming.objects.filter(track_id__in=track_ids).values("track_id", *WORD_FIELDS):
+            word_dicts.setdefault(row.pop("track_id"), []).append(row)
+        sentence_dicts: dict[int, list[dict]] = {}
+        for row in (
+            RecitationSentenceTiming.objects.filter(track_id__in=track_ids)
+            .order_by("index")
+            .values("track_id", *SENTENCE_FIELDS)
+        ):
+            sentence_dicts.setdefault(row.pop("track_id"), []).append(row)
+        # A track goes in when it has something at the levels asked for: sentences can come alone.
+        timed = [
+            (track_id, surah, audio)
+            for track_id, surah, audio in tracks
+            if track_id in ayah_objects or (depth >= 1 and track_id in sentence_dicts)
+        ]
+        if not timed:
+            raise ItqanError(
+                error_name="timings_not_found",
+                message=_("This quality has no timings to download."),
+                status_code=404,
+            )
+        timed_ids = [track_id for track_id, _surah, _audio in timed]
+        sources = {
+            row["track_id"]: TimingSourceMeta(**{k: v for k, v in row.items() if k != "track_id"})
+            for row in RecitationTimingSource.objects.filter(track_id__in=timed_ids).values(
+                "track_id", "audio_sha256", "audio_file", "reciter_code", "made_by", "method", "alignment_engine"
+            )
+        }
+    texts = RecitationTimingLevelRepository().ayah_texts({surah for _track, surah, _audio in timed})
 
+    revisions: dict[int, str] = {}
+    ayahs: dict[int, list[AyahTimingRow]] = {}
     words: dict[int, list[WordTimingRow]] = {}
     sentences: dict[int, list[SentenceTimingRow]] = {}
-    if data.level == "word":
-        for (
-            track_id,
-            ayah_key,
-            order,
-            text,
-            start_ms,
-            end_ms,
-            confidence,
-            repetition,
-        ) in RecitationWordTiming.objects.filter(track_id__in=timed_ids).values_list(
-            "track_id", "ayah_key", "order", "text", "start_ms", "end_ms", "confidence", "repetition_type"
-        ):
-            words.setdefault(track_id, []).append(
-                WordTimingRow(_ayah_number(ayah_key), order, text, start_ms, end_ms, confidence, repetition)
+    for track_id in timed_ids:
+        track_ayahs = ayah_objects.get(track_id, [])
+        track_words = sorted(word_dicts.get(track_id, []), key=lambda w: (_ayah_number(w["ayah_key"]), w["order"]))
+        track_sentences = sentence_dicts.get(track_id, [])
+        revisions[track_id] = timings_revision(track_ayahs, track_words, track_sentences)
+        ayahs[track_id] = [
+            AyahTimingRow(_ayah_number(a.ayah_key), a.start_ms, a.end_ms, a.confidence) for a in track_ayahs
+        ]
+        words[track_id] = [
+            WordTimingRow(
+                _ayah_number(w["ayah_key"]),
+                w["order"],
+                w["text"],
+                w["start_ms"],
+                w["end_ms"],
+                w["confidence"],
+                w["repetition_type"],
+                w["position"],
             )
-    if data.level in ("sentence", "word"):
-        for track_id, *row in RecitationSentenceTiming.objects.filter(track_id__in=timed_ids).values_list(
-            "track_id", "index", "start_ayah", "end_ayah", "text", "start_ms", "end_ms", "confidence", "repetition_type"
-        ):
-            sentences.setdefault(track_id, []).append(SentenceTimingRow(*row))
-    sources = {
-        row["track_id"]: TimingSourceMeta(**{k: v for k, v in row.items() if k != "track_id"})
-        for row in RecitationTimingSource.objects.filter(track_id__in=timed_ids).values(
-            "track_id", "audio_sha256", "audio_file", "reciter_code", "made_by", "method", "alignment_engine"
-        )
-    }
-    texts = RecitationTimingLevelRepository().ayah_texts({surah for _track, surah, _audio in timed})
+            for w in track_words
+        ]
+        sentences[track_id] = [SentenceTimingRow(**s) for s in track_sentences]
 
     surahs = [
         SurahTimings(
@@ -378,9 +409,10 @@ def export_quality_timings(request: Request, recitation_slug: str, quality_slug:
             audio_name=(audio or "").rsplit("/", 1)[-1],
             ayahs=ayahs[track_id],
             ayah_texts=texts.get(surah, {}),
-            words=words.get(track_id, []),
-            sentences=sentences.get(track_id, []),
+            words=words[track_id],
+            sentences=sentences[track_id],
             source=sources.get(track_id, TimingSourceMeta()),
+            revision=revisions[track_id],
         )
         for track_id, surah, audio in timed
     ]

@@ -101,6 +101,13 @@ msgid "This quality has no timings to download."
 msgstr "لا توجد توقيتات لهذه الجودة لتنزيلها."
 
 #, python-brace-format
+msgid ""
+"The timings of {surah} changed after this file was downloaded. Download them "
+"again and redo your changes."
+msgstr ""
+"تغيّرت توقيتات سورة {surah} بعد تنزيل هذا الملف. نزّلها من جديد وأعد تعديلاتك."
+
+#, python-brace-format
 msgid "Asset with slug {slug} not found."
 msgstr "المورد ذو المعرف {slug} غير موجود."
 
