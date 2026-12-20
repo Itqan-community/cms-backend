@@ -1,6 +1,6 @@
 # Connecting Claude to Fanar (MCP)
 
-Fanar has an MCP server. MCP is the way Claude talks to other apps. Once connected, Claude can read your publisher's content in Fanar, and with your permission make a few changes. It acts as you, on one publisher, and can do only what you can do in the Fanar portal.
+Fanar has an MCP server. MCP is the way Claude talks to other apps. Once connected, Claude can read your publisher's content in Fanar, and with your permission make a few changes. It acts as you, in one publisher at a time, and can do only what you can do in the Fanar portal. One connection can cover several publishers.
 
 This page is for publishers who want to connect Claude, and for the people who run Fanar. The technical details of the sign-in (OAuth) are in [AUTHENTICATION.md](AUTHENTICATION.md#oauth-for-mcp-clients).
 
@@ -13,7 +13,7 @@ This page is for publishers who want to connect Claude, and for the people who r
 
 ## Connecting
 
-When you connect, Claude opens a Fanar page. Sign in if you are not signed in yet. The page shows the app asking for access (for example `claude.ai`). Pick the publisher Claude may work on. Choose read only, or read and write. Then allow.
+When you connect, Claude opens a Fanar page. Sign in if you are not signed in yet. The page shows the app asking for access (for example `claude.ai`). Pick the publishers Claude may work on: tick one or several, or choose **All my publishers**. Choose read only, or read and write. Then allow.
 
 ### claude.ai
 
@@ -38,8 +38,13 @@ Then run `/mcp` in Claude Code, pick `fanar` and finish the Fanar page in your b
 
 ## Tools
 
+Every tool except `list_my_publishers` takes a required `publisher_id`: the publisher that call acts on. Claude is told (in the server's `instructions` and in each tool's description) to call `list_my_publishers` first, to ask you which publisher when you have not said and there is more than one, to keep using the same one for the whole task, and to say which publisher it acted on. Every result names the publisher it came from (`publisher: {id, name}`), and every error starts with the publisher's name.
+
+If the call names a publisher the connection does not cover, the tool answers 403: "This connection does not include publisher {id}. Call list_my_publishers to see the publishers it covers." If you have since left that publisher: "You are no longer a member of {name}. Ask its admin, or pick another publisher from list_my_publishers." Each call is still checked live against your role in that publisher.
+
 Read tools need `mcp:read`:
 
+- `list_my_publishers`: the publishers this connection covers right now (`id` and `name`) and whether it was approved for all of them (`all_publishers`). It takes no `publisher_id`.
 - `get_publisher_overview`: the publisher and how many assets it has of each type.
 - `list_text_assets`: the publisher's text assets (tafsir, translation and so on).
 - `get_text_asset`: one text asset, with its descriptions and published versions.
@@ -100,15 +105,17 @@ There are two ways, and both check each surah exactly like a timing file uploade
 
 ## Connections
 
-- Every sign-in is its own connection, with its own publisher and scopes. claude.ai, Claude Desktop and mobile share one connection, because they use the connectors of your Claude account. Claude Code has its own, one per machine you sign in on.
+- Every sign-in is its own connection, with its own publishers and scopes. claude.ai, Claude Desktop and mobile share one connection, because they use the connectors of your Claude account. Claude Code has its own, one per machine you sign in on.
 - You can have up to 10 active connections. To add another, revoke one first.
 - A connection that is not used for 90 days is revoked automatically. Connect again to use it.
 - To revoke a connection yourself, open your profile in Fanar. It stops working at once. Your other connections keep working. One exception: upload links it was already given go straight to file storage, which doesn't check the connection, so its client can still send those file parts until the links expire (one hour at most). It can't finish the upload, so nothing reaches the recitation, and the unfinished upload is cleaned up later.
-- To work on another publisher, connect again and pick that publisher.
+- A connection covers the publishers you ticked, or **all** of them. "All" is live: it covers every publisher you can reach at the time of each call, including ones you join later (for Itqan staff, every new publisher), and it stores no list. A list connection covers exactly the publishers you ticked, as long as you are still a member of them (staff: while they exist). Up to 1000 can be ticked (`MCP_MAX_PUBLISHERS_PER_CONNECTION`).
+- To add a publisher to a connection that lists publishers, connect again and tick it; to work in another publisher on the same connection, ask Claude to switch. You do not sign in again.
+- A connection stops working (Claude signs in again) when you can no longer reach any of its publishers.
 
 ## Audit
 
-Fanar keeps a row for every tool call that reaches a tool, including an unknown tool or invalid arguments: which tool, who, which publisher, which app, when, and whether it worked. Calls refused before that are not recorded: a sign-in that fails, a rate-limited call, or a write tool called on a read-only connection (refused with 403). Recording is best effort: if the row cannot be written, the error is logged and the call still returns its result. Fanar does not keep what you asked or what the tool was given, only a fingerprint of it. These rows are kept forever. When the connection, the user, the publisher or the app is deleted, the row stays and only its link to that record is cleared; the app's `client_id` is kept as text.
+Fanar keeps a row for every tool call that reaches a tool, including an unknown tool or invalid arguments: which tool, who, which publisher the call acted on (and the publisher id the model asked for, kept as a number so a refused attempt at a publisher outside the connection is still visible), which app, when, and whether it worked. Calls refused before that are not recorded: a sign-in that fails, a rate-limited call, or a write tool called on a read-only connection (refused with 403). Recording is best effort: if the row cannot be written, the error is logged and the call still returns its result. Fanar does not keep what you asked or what the tool was given, only a fingerprint of it. These rows are kept forever. When the connection, the user, the publisher or the app is deleted, the row stays and only its link to that record is cleared; the app's `client_id` is kept as text.
 
 ## For operators
 
