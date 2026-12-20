@@ -14,6 +14,7 @@ import json
 import logging
 from typing import TYPE_CHECKING, Any
 
+from django.core.exceptions import ImproperlyConfigured
 from django.core.serializers.json import DjangoJSONEncoder
 from pydantic import ValidationError
 
@@ -52,10 +53,10 @@ def build_registry(all_tools: Iterable[Tool]) -> dict[str, Tool]:
     """
     registry = {tool.name: tool for tool in all_tools}
     for tool in registry.values():
-        assert tool.needs_publisher == (tool.name != LIST_PUBLISHERS_TOOL), f"{tool.name}: needs_publisher is wrong"
-        assert not tool.needs_publisher or issubclass(
-            tool.input_model, PublisherInput
-        ), f"{tool.name}: input model must derive from PublisherInput"
+        if tool.needs_publisher != (tool.name != LIST_PUBLISHERS_TOOL):
+            raise ImproperlyConfigured(f"{tool.name}: needs_publisher is wrong")
+        if tool.needs_publisher and not issubclass(tool.input_model, PublisherInput):
+            raise ImproperlyConfigured(f"{tool.name}: input model must derive from PublisherInput")
     return registry
 
 

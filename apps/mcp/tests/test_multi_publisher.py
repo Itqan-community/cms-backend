@@ -6,6 +6,7 @@ import secrets
 from unittest.mock import patch
 
 from django.core.cache import cache
+from django.core.exceptions import ImproperlyConfigured
 from django.db import connection as db_connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
@@ -500,5 +501,5 @@ class MultiPublisherToolCallTests(BaseTestCase):
         )
 
         # Act / Assert
-        with self.assertRaises(AssertionError):
+        with self.assertRaises(ImproperlyConfigured):
             tools.build_registry((bad,))
