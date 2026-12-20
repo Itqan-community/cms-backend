@@ -90,7 +90,6 @@ def make_connection(
         application=application,
         scope=scope,
         all_publishers=all_publishers,
-        publisher=publishers[0] if publishers and not all_publishers else None,
         **fields,
     )
     if not all_publishers:
