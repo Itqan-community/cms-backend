@@ -396,6 +396,22 @@ class TestRecitationAudioSlicingService(BaseTestCase):
         mock_run.assert_not_called()
         self.assertEqual([f"media/{self.track.audio_file.name}"], self._bucket_keys())
 
+    def test_slice_track_where_end_ms_within_tolerance_past_track_should_cut_at_track_end(self):
+        # Arrange - track duration_ms = 5000; a timing file upload stores an end 300 ms past it as given
+        self._upload_source_audio()
+        self._add_timing("1:1", start_ms=0, end_ms=1000)
+        self._add_timing("1:2", start_ms=1000, end_ms=5300)
+
+        # Act
+        with patch("subprocess.run", side_effect=self._fake_ffmpeg(b"x")) as mock_run:
+            result = self.service.slice_track(self.track.id)
+
+        # Assert - both ayahs sliced; the last is cut where the audio ends (4 s from 1 s)
+        self.assertEqual(2, result["sliced"])
+        last_cmd = mock_run.call_args.args[0]
+        self.assertEqual("1.000", last_cmd[last_cmd.index("-ss") + 1])
+        self.assertEqual("4.000", last_cmd[last_cmd.index("-t") + 1])
+
     def test_slice_track_where_end_ms_equals_start_ms_should_fail_whole_track(self):
         # Arrange
         self._upload_source_audio()

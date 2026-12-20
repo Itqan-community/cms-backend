@@ -19,16 +19,18 @@ from apps.content.models import (
     RecitationTimingSource,
     RecitationWordTiming,
 )
-from apps.content.services.admin.recitation_audio_slicing_service import is_canonical_ayah_key
+from apps.content.services.admin.recitation_audio_slicing_service import (
+    END_AFTER_TRACK_TOLERANCE_MS,
+    is_canonical_ayah_key,
+)
 from apps.core.mixins.constants import QURAN_SURAHS
 from apps.core.ninja_utils.errors import ItqanError
 from apps.quran.models import Ayah
 
 logger = logging.getLogger(__name__)
 
-# A saved ayah may end slightly past the measured track length (MP3 duration estimates drift);
-# such an end is stored as the track end, since the slicer refuses anything past it.
-END_AFTER_TRACK_TOLERANCE_MS = 500
+# A saved ayah may end slightly past the measured track length (MP3 duration estimates drift), up to
+# END_AFTER_TRACK_TOLERANCE_MS (shared with the slicer); such an end is stored as the track end.
 
 
 @dataclass

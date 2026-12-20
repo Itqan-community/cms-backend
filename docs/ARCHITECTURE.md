@@ -1356,8 +1356,7 @@ state and a `revision`: an opaque token over the track's ayah, word and sentence
 never compute it. `PUT` on the same path (`portal_upload_timing`) upserts the listed ayahs after checking the
 revision (409 `timings_conflict` carries the current one) and validating each row
 (`ayah_not_in_surah` for anything but a canonical key, `duplicate_ayah`, `start_not_before_end`,
-`end_after_track` with 500 ms tolerance (a tolerated end is stored as the track end, since the
-slicer refuses anything past it), `overlap` against the stored rows), all as one 400
+`end_after_track` with 500 ms tolerance (a tolerated end is stored as the track end), `overlap` against the stored rows), all as one 400
 `validation_error` whose `extra` lists `{ayah_key, code}`; a track with no known length is
 refused with 400 `track_duration_unknown`. It locks the track row, writes history with the
 caller as `history_user`, and after commit (each step on its own, `robust=True`) queues
@@ -1479,6 +1478,8 @@ The resulting storage key and exact byte size are recorded directly on `Recitati
 associated per-ayah audio files in storage are deleted when a timing record is removed.
 The public API serves these sliced files directly, falling back to proportional size estimates
 only for un-sliced records.
+The slicer refuses a track whose timings end more than 500 ms (`END_AFTER_TRACK_TOLERANCE_MS`) past its
+`duration_ms`; an end inside that tolerance (a timing file upload stores it as given) is cut where the audio ends.
 
 **Track waveform peaks.** The portal's timestamp editor draws each track's waveform from
 `RecitationSurahTrack.waveform_peaks`, computed on a worker instead of decoding the MP3 in
