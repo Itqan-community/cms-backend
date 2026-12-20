@@ -21,7 +21,7 @@ from apps.mcp import dispatch
 from apps.mcp.auth import McpContext
 from apps.mcp.constants import INPROCESS_USER_ENVIRON_KEY, MCP_SCOPE_READ, MCP_SCOPE_WRITE
 from apps.mcp.dispatch import PortalResponse, call_portal
-from apps.mcp.models import McpConnection
+from apps.mcp.tests.oauth_helpers import make_connection
 from apps.publishers.models import Publisher, PublisherMember
 from apps.publishers.tests.group_helpers import admin_group
 from apps.usage_tracking.middlewares.app_tagging import APP_HEADER, AppTaggingMiddleware
@@ -56,10 +56,10 @@ class CallPortalTests(BaseTestCase):
             authorization_grant_type=Application.GRANT_AUTHORIZATION_CODE,
             redirect_uris="https://claude.ai/api/mcp/auth_callback",
         )
-        self.connection = McpConnection.objects.create(
+        self.connection = make_connection(
             user=self.user,
             application=self.application,
-            publisher=self.publisher,
+            publishers=[self.publisher],
             scope=f"{MCP_SCOPE_READ} {MCP_SCOPE_WRITE}",
         )
         self.own_report = self._report(self.publisher, "Report on the connection's publisher.")

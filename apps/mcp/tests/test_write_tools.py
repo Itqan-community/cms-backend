@@ -27,7 +27,8 @@ from apps.mcp import throttle
 from apps.mcp.auth import McpContext
 from apps.mcp.constants import MCP_CHALLENGE_SCOPE, MCP_SCOPE_READ, MCP_SCOPE_WRITE
 from apps.mcp.dispatch import call_portal
-from apps.mcp.models import McpConnection, McpTokenLink, McpToolCall
+from apps.mcp.models import McpTokenLink, McpToolCall
+from apps.mcp.tests.oauth_helpers import make_connection
 from apps.publishers.models import Publisher, PublisherMember
 from apps.publishers.tests.group_helpers import admin_group, publisher_role
 from apps.users.models import User
@@ -74,10 +75,10 @@ class WriteToolsTests(BaseTestCase):
             redirect_uris="https://claude.ai/api/mcp/auth_callback",
         )
         # last_used_at fresh, so auth costs its two lookups and no UPDATE (§3 budget).
-        self.connection = McpConnection.objects.create(
+        self.connection = make_connection(
             user=self.user,
             application=self.application,
-            publisher=self.publisher,
+            publishers=[self.publisher],
             scope=READ_WRITE,
             last_used_at=timezone.now(),
         )

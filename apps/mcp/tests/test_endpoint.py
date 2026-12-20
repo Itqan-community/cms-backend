@@ -23,6 +23,7 @@ from apps.mcp.constants import (
     SUPPORTED_PROTOCOL_VERSIONS,
 )
 from apps.mcp.models import McpConnection, McpTokenLink
+from apps.mcp.tests.oauth_helpers import make_connection
 from apps.mcp.tools import get_tools
 from apps.publishers.models import Publisher, PublisherMember
 from apps.publishers.tests.group_helpers import member_group
@@ -51,8 +52,8 @@ class McpEndpointTests(BaseTestCase):
             authorization_grant_type=Application.GRANT_AUTHORIZATION_CODE,
             redirect_uris="https://claude.ai/api/mcp/auth_callback",
         )
-        self.connection = McpConnection.objects.create(
-            user=self.user, application=self.app, publisher=self.publisher, scope=MCP_SCOPE_READ
+        self.connection = make_connection(
+            user=self.user, application=self.app, publishers=[self.publisher], scope=MCP_SCOPE_READ
         )
 
     # ---- helpers -------------------------------------------------------------------------------------------
@@ -802,8 +803,8 @@ class McpEndpointTests(BaseTestCase):
         PublisherMember.objects.create(
             user=other, publisher=self.publisher, group=member_group(), status=PublisherMember.StatusChoice.ACTIVE
         )
-        other_connection = McpConnection.objects.create(
-            user=other, application=self.app, publisher=self.publisher, scope=MCP_SCOPE_READ
+        other_connection = make_connection(
+            user=other, application=self.app, publishers=[self.publisher], scope=MCP_SCOPE_READ
         )
         other_token = self._token(user=other, connection=other_connection)
 

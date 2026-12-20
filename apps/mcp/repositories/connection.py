@@ -3,7 +3,7 @@ import datetime
 from django.db.models.functions import Coalesce
 from oauth2_provider.models import Application, Grant
 
-from apps.mcp.models import McpConnection
+from apps.mcp.models import McpConnection, McpConnectionPublisher
 from apps.publishers.models import Publisher
 from apps.users.models import User
 
@@ -24,11 +24,28 @@ class McpConnectionRepository:
         return self.model.objects.filter(pk=connection_id, user=user, revoked_at=None).first()
 
     def create(
-        self, *, user: User, application: Application, publisher: Publisher, scope: str, grant: Grant
+        self,
+        *,
+        user: User,
+        application: Application,
+        publishers: list[Publisher],
+        all_publishers: bool,
+        scope: str,
+        grant: Grant,
     ) -> McpConnection:
-        return self.model.objects.create(
-            user=user, application=application, publisher=publisher, scope=scope, grant=grant
+        """``publishers`` is empty when ``all_publishers``: that grant stores no rows."""
+        connection = self.model.objects.create(
+            user=user,
+            application=application,
+            publisher=publishers[0] if publishers else None,
+            all_publishers=all_publishers,
+            scope=scope,
+            grant=grant,
         )
+        McpConnectionPublisher.objects.bulk_create(
+            McpConnectionPublisher(connection=connection, publisher=publisher) for publisher in publishers
+        )
+        return connection
 
     def lock_idle_batch(self, *, cutoff: datetime.datetime, limit: int) -> list[McpConnection]:
         """Up to ``limit`` active connections last used before ``cutoff`` (never used: created before it), in one
