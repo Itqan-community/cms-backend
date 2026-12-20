@@ -101,21 +101,6 @@ msgid "This quality has no timings to download."
 msgstr "لا توجد توقيتات لهذه الجودة لتنزيلها."
 
 #, python-brace-format
-msgid ""
-"The timings of {surah} changed after this file was downloaded. Download them "
-"again and redo your changes."
-msgstr ""
-"تغيّرت توقيتات سورة {surah} بعد تنزيل هذا الملف. نزّلها من جديد وأعد تعديلاتك."
-
-#, python-brace-format
-msgid ""
-"This file moves ayahs of {surah} but leaves out its word or sentence "
-"timings, which would be deleted. Download the word level and edit that."
-msgstr ""
-"هذا الملف يحرّك آيات سورة {surah} لكنه لا يتضمن توقيتات كلماتها أو جملها، "
-"فستُحذف. نزّل مستوى الكلمات وعدّله بدلًا منه."
-
-#, python-brace-format
 msgid "Asset with slug {slug} not found."
 msgstr "المورد ذو المعرف {slug} غير موجود."
 
@@ -398,6 +383,14 @@ msgstr "توقيت غير صالح للآية {ayah_number}: النهاية قب
 #, python-brace-format
 msgid "Quality {quality_id} not found for asset {asset_id}."
 msgstr "لم يتم العثور على الجودة {quality_id} للأصل {asset_id}."
+
+#, python-brace-format
+msgid "The timings of {surah} changed after this file was downloaded. Download them again and redo your changes."
+msgstr "تغيّرت توقيتات سورة {surah} بعد تنزيل هذا الملف. نزّلها من جديد وأعد تعديلاتك."
+
+#, python-brace-format
+msgid "This file moves ayahs of {surah} but leaves out its word or sentence timings, which would be deleted. Download the word level and edit that."
+msgstr "هذا الملف يحرّك آيات سورة {surah} لكنه لا يتضمن توقيتات كلماتها أو جملها، فستُحذف. نزّل مستوى الكلمات وعدّله بدلًا منه."
 
 #, python-brace-format
 msgid "surah {surah} is also in {other}"
