@@ -387,6 +387,66 @@ class McpEndpointTests(BaseTestCase):
         self._assert_challenge(response)
         self.assertIn('error="invalid_token"', response["WWW-Authenticate"])
 
+    def _assert_invalid_token(self, token: str) -> None:
+        response = self._post(self._request("tools/list"), token)
+        self._assert_challenge(response)
+        self.assertIn('error="invalid_token"', response["WWW-Authenticate"])
+
+    def _all_connection_token(self) -> str:
+        connection = make_connection(
+            user=self.user, application=self.app, publishers=[], scope=MCP_SCOPE_READ, all_publishers=True
+        )
+        return self._token(connection=connection)
+
+    def test_authenticate_where_all_and_only_pending_membership_should_be_invalid_token(self) -> None:
+        # Arrange
+        token = self._all_connection_token()
+        PublisherMember.objects.filter(pk=self.membership.pk).update(status=PublisherMember.StatusChoice.PENDING)
+
+        # Act / Assert
+        self._assert_invalid_token(token)
+
+    def test_authenticate_where_all_and_staff_without_membership_should_accept(self) -> None:
+        # Arrange
+        token = self._all_connection_token()
+        self.membership.delete()
+        User.objects.filter(pk=self.user.pk).update(is_staff=True)
+
+        # Act
+        response = self._post(self._request("tools/list"), token)
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+
+    def test_authenticate_where_all_and_staff_demoted_without_membership_should_be_invalid_token(self) -> None:
+        # Arrange
+        token = self._all_connection_token()
+        self.membership.delete()
+        User.objects.filter(pk=self.user.pk).update(is_staff=True)
+        self.assertEqual(200, self._post(self._request("tools/list"), token).status_code)
+        User.objects.filter(pk=self.user.pk).update(is_staff=False)
+
+        # Act / Assert
+        self._assert_invalid_token(token)
+
+    def test_authenticate_where_staff_and_only_granted_publisher_deleted_should_be_invalid_token(self) -> None:
+        # Arrange
+        token = self._token()
+        self.membership.delete()
+        User.objects.filter(pk=self.user.pk).update(is_staff=True)
+        self.publisher.delete()
+
+        # Act / Assert
+        self._assert_invalid_token(token)
+
+    def test_authenticate_where_granted_publisher_membership_pending_should_be_invalid_token(self) -> None:
+        # Arrange
+        token = self._token()
+        PublisherMember.objects.filter(pk=self.membership.pk).update(status=PublisherMember.StatusChoice.PENDING)
+
+        # Act / Assert
+        self._assert_invalid_token(token)
+
     def test_initialize_should_return_instructions(self) -> None:
         # Arrange
         token = self._token()
