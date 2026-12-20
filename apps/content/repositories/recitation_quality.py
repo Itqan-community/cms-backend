@@ -2,9 +2,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from django.db.models import Count, Max, OuterRef, Q
+from django.db.models import Count, Exists, Max, OuterRef, Q
 
-from apps.content.models import RecitationQuality, RecitationSurahTrack
+from apps.content.models import (
+    RecitationQuality,
+    RecitationSentenceTiming,
+    RecitationSurahTrack,
+    RecitationWordTiming,
+)
 from apps.content.repositories.generation_state import generation_in_progress_q, generation_interrupted_q
 from apps.content.timing_coverage import timing_coverage_subqueries
 
@@ -45,6 +50,13 @@ class RecitationQualityRepository:
                 # The highest measured bitrate of the uploaded (source) tracks: lower-bitrate
                 # copies are only offered below it. Null for a generated quality or unmeasured files.
                 source_bitrate_kbps=Max("tracks__bitrate_kbps", filter=source_tracks_q("tracks__")),
+                # Which deeper timing levels the drafts hold (ayah follows timed_ayahs_count).
+                has_sentence_timings=Exists(
+                    RecitationSentenceTiming.objects.filter(track__quality=OuterRef("pk"), track__is_published=False)
+                ),
+                has_word_timings=Exists(
+                    RecitationWordTiming.objects.filter(track__quality=OuterRef("pk"), track__is_published=False)
+                ),
                 **timing_coverage_subqueries(Q(quality=OuterRef("pk"))),
             )
         return qs.order_by("-is_default", "name")
