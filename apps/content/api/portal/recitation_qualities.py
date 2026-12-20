@@ -380,6 +380,7 @@ def export_quality_timings(request: Request, recitation_slug: str, quality_slug:
     texts = RecitationTimingLevelRepository().ayah_texts({surah for _track, surah, _audio in timed})
 
     revisions: dict[int, str] = {}
+    track_audio = {track_id: str(audio or "") for track_id, _surah, audio in timed}
     sources: dict[int, TimingSourceMeta] = {}
     ayahs: dict[int, list[AyahTimingRow]] = {}
     words: dict[int, list[WordTimingRow]] = {}
@@ -394,6 +395,7 @@ def export_quality_timings(request: Request, recitation_slug: str, quality_slug:
             track_words,
             track_sentences,
             source_row,
+            track_audio[track_id],
         )
         sources[track_id] = TimingSourceMeta(
             **{f: source_row[f] for f in TimingSourceMeta.__dataclass_fields__} if source_row else {}
