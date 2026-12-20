@@ -1406,12 +1406,18 @@ changes anything turns `method` `tool` into `tool+manual`. When the timings end 
 **Timing download.** `GET /portal/recitations/{slug}/qualities/{quality_slug}/timings/export/?level=`
 (`ayah`, the default, `sentence` or `word`; read-recitation permission) returns a zip of the
 quality's draft timings in that same format v2 (`timing_file_export.py`): one `001_الفاتحة.json`
-file per surah that has ayah timings, plus a `khatmah_manifest.json`. Each level holds the ones
-above it: `ayah` writes `ayahs` with empty `words` and no `breath_groups`, `sentence` adds the
-breath groups, `word` adds each ayah's words and the words inside each breath group. The stored
-`RecitationTimingSource` fills the metadata (`audio_sha256`, `audio_file`, `made_by`, ...), and the
-riwayah comes from the recitation. Uploading the files again gives back the same timings (an empty
-level leaves the stored one alone). A quality without timings answers 404 `timings_not_found`. The portal's quality list says which levels
+file per surah that has timings at the levels asked for (a surah with sentences only appears from
+`sentence` down), plus a `khatmah_manifest.json`. Each level holds the ones above it: `ayah` writes
+`ayahs` with empty `words` and no `breath_groups`, `sentence` adds the breath groups, `word` adds
+each ayah's words and the words inside each breath group. All rows are read in one snapshot
+(`consistent_reads`). The stored `RecitationTimingSource` fills the metadata (`audio_sha256`,
+`audio_file`, `made_by`, ...); provenance that was never stored stays out rather than being made up.
+The riwayah comes from the recitation. Two keys are Fanar's own: `fanar_revision` (the surah's
+timings revision, as the timing editor uses it) and a word's `fanar_position` (its known place in
+the written ayah, which v2 otherwise leaves unknown). Uploading the files again gives back the
+same timings (an empty level leaves the stored one alone); an upload whose `fanar_revision` no
+longer matches the surah's timings is refused, so a stale download can't undo a later save.
+A quality without timings answers 404 `timings_not_found`. The portal's quality list says which levels
 each quality's drafts hold (`timing_levels`), so the download offers only those.
 Unlike the recitations JSON on the quality's published version, which holds ayah timings only,
 this reads the draft and works for every quality, generated ones included.
