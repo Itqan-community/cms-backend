@@ -7,7 +7,7 @@ import logging
 from typing import TypedDict
 
 from django.db import transaction
-from django.utils.translation import gettext_lazy as _
+from django.utils.translation import get_language, gettext_lazy as _
 from simple_history.utils import bulk_create_with_history, bulk_update_with_history
 
 from apps.content.models import (
@@ -19,6 +19,11 @@ from apps.content.models import (
     RecitationTimingSource,
     RecitationWordTiming,
 )
+from apps.content.services.admin.recitation_track_timings_service import (
+    sentence_rows,
+    timings_revision,
+    word_rows,
+)
 from apps.content.services.admin.timing_file_format import (
     NUMBERING_BY_RIWAYAH,
     TimingFileMeta,
@@ -28,6 +33,7 @@ from apps.content.services.admin.timing_file_format import (
     read_meta,
     riwayah_code_of,
 )
+from apps.core.mixins.constants import QURAN_SURAHS
 from apps.core.ninja_utils.errors import ItqanError
 
 logger = logging.getLogger(__name__)
@@ -84,6 +90,8 @@ class ParsedTimingFile:
     # Finer rows left out because a time was missing, not a number, or negative.
     words_skipped: int = 0
     sentences_skipped: int = 0
+    # A file Fanar exported: the track's timings revision it was built from (blank otherwise).
+    revision: str = ""
 
 
 # A word's text column holds one word; anything longer is cut.
@@ -128,8 +136,9 @@ def _parse_words(
     In a v1 file each entry is one written word, so its place in the text is counted, and a
     repeated word points at the earlier word it repeats. A v2 file's entries are spoken segments
     that may hold several written words ("array indexes are not Quran word positions"), so
-    ``known_positions`` is off and ``position`` stays unknown. A skipped word still takes its
-    order and position, so the others keep theirs.
+    ``known_positions`` is off and ``position`` stays unknown, unless the word carries the
+    ``fanar_position`` a Fanar export wrote for it. A skipped word still takes its order and
+    position, so the others keep theirs.
     """
     rows: list[WordRow] = []
     skipped = 0
@@ -139,7 +148,7 @@ def _parse_words(
         text = str(word.get("word") or "")[:WORD_TEXT_MAX]
         repetition = _repetition_type(word)
         if not known_positions:
-            word_position = None
+            word_position = _known_position(word.get("fanar_position"))
         elif repetition:
             word_position = position_by_text.get(text)
         else:
@@ -163,6 +172,17 @@ def _parse_words(
             )
         )
     return rows, skipped
+
+
+def _surah_name(surah_number: int) -> str:
+    """The surah's name in the request's language (Al-Mulk / الملك)."""
+    surah = QURAN_SURAHS[surah_number]
+    return surah["name"] if (get_language() or "").startswith("ar") else surah["name_en"]
+
+
+def _known_position(value) -> int | None:
+    """A word's ``fanar_position``, when it is a whole number from 1."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else None
 
 
 def _parse_sentences(groups: list[dict]) -> tuple[list[SentenceRow], int]:
@@ -268,6 +288,7 @@ def _parse_payload(payload: dict) -> ParsedTimingFile:
         sentences=sentences,
         words_skipped=words_skipped,
         sentences_skipped=sentences_skipped,
+        revision=str(payload.get("fanar_revision") or "")[:64],
     )
 
 
@@ -352,6 +373,17 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
                 # Whole rows: bulk_update_with_history copies every field into the history rows, and a deferred
                 # field would cost one query per row and field (about 9,000 for a recitation's 6,236 ayahs).
                 existing = {t.ayah_key: t for t in RecitationAyahTiming.objects.filter(track=track)}
+                # A file downloaded from Fanar replaces the timings it was built from, not ones
+                # saved since: as in the editor, a stale revision is refused (and nothing is kept).
+                if parsed.revision and parsed.revision != timings_revision(
+                    existing.values(), word_rows(track), sentence_rows(track)
+                ):
+                    raise ValueError(
+                        _(
+                            "The timings of {surah} changed after this file was downloaded. "
+                            "Download them again and redo your changes."
+                        ).format(surah=_surah_name(surah_number))
+                    )
 
                 to_create: list[RecitationAyahTiming] = []
                 to_update: list[RecitationAyahTiming] = []
