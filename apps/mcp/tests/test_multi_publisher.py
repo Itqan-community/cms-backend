@@ -285,6 +285,26 @@ class MultiPublisherToolCallTests(BaseTestCase):
         self.assertNotIn(self.publisher_b.name, refused["content"][0]["text"])
         self.assertFalse(allowed["isError"], allowed)
 
+    def test_call_tool_where_previous_release_inserted_connection_should_work(self) -> None:
+        # Arrange: the previous release's web, still serving during the deploy, approves a connection the old
+        # way: publisher_id set, no grant rows (0006's trigger adds the grant).
+        with db_connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO mcp_mcpconnection (created_at, updated_at, scope, application_id, publisher_id, user_id)"
+                " VALUES (now(), now(), %s, %s, %s, %s) RETURNING id",
+                [READ_WRITE, self.application.pk, self.publisher_a.pk, self.user.pk],
+            )
+            legacy = McpConnection.objects.get(pk=cursor.fetchone()[0])
+        McpConnection.objects.filter(pk=legacy.pk).update(last_used_at=timezone.now())
+
+        # Act
+        result = self._call("list_reciters", {"publisher_id": self.publisher_a.id}, token=self._token(legacy))
+
+        # Assert
+        self.assertFalse(legacy.all_publishers)
+        self.assertEqual([self.publisher_a.pk], list(legacy.publishers.values_list("pk", flat=True)))
+        self.assertFalse(result["isError"], result)
+
     def test_call_tool_where_success_should_echo_publisher_and_audit_it(self) -> None:
         # Act
         result = self._call("get_publisher_overview", {"publisher_id": self.publisher_b.id})
