@@ -259,6 +259,7 @@ class MultiPublisherToolCallTests(BaseTestCase):
     def test_call_tool_where_all_connection_user_lost_staff_should_refuse_non_grant_publisher(self) -> None:
         # Arrange: an "all" connection reaches what the user reaches now; they are an active member of A only.
         staff = User.objects.create_user(email="mcp-all-staff@example.com", password="pass123", name="Staff")
+        User.objects.filter(pk=staff.pk).update(is_staff=True)
         self._member(staff, self.publisher_a)
         all_connection = make_connection(
             user=staff,
@@ -269,6 +270,7 @@ class MultiPublisherToolCallTests(BaseTestCase):
             last_used_at=timezone.now(),
         )
         token = self._token(all_connection)
+        as_staff = self._call("list_reciters", {"publisher_id": self.publisher_b.id}, token=token)
         User.objects.filter(pk=staff.pk).update(is_staff=False)
 
         # Act
@@ -276,6 +278,8 @@ class MultiPublisherToolCallTests(BaseTestCase):
         allowed = self._call("list_reciters", {"publisher_id": self.publisher_a.id}, token=token)
 
         # Assert
+        # As staff, B resolved (the portal's answer carries its name); only the demotion takes it away.
+        self.assertTrue(as_staff["content"][0]["text"].startswith(f"{self.publisher_b.name}: "), as_staff)
         self.assertTrue(refused["isError"])
         self.assertEqual(NOT_IN_GRANT.format(id=self.publisher_b.id), refused["content"][0]["text"])
         self.assertNotIn(self.publisher_b.name, refused["content"][0]["text"])
