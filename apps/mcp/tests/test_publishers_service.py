@@ -110,9 +110,11 @@ class PublishersServiceTests(BaseTestCase):
         # Arrange
         connection = self._connection([self.alpha])
 
-        # Act / Assert
+        # Act
         with self.assertNumQueries(1):
             resolve_call_publisher(connection, self.alpha.id)
+
+        # Assert (the query count is asserted by the context manager above)
 
     def test_granted_reachable_publishers_where_one_membership_removed_should_leave_it_out(self) -> None:
         # Arrange
@@ -178,3 +180,80 @@ class PublishersServiceTests(BaseTestCase):
         # Assert
         self.assertEqual(ctx.exception.status, 403)
         self.assertEqual(str(ctx.exception), self._not_in_grant(self.outside.id))
+
+    def test_resolve_call_publisher_where_user_inactive_on_list_connection_should_raise_lost_access(self) -> None:
+        # Arrange
+        connection = self._connection([self.alpha])
+        self.user.is_active = False
+        self.user.save()
+
+        # Act
+        with self.assertRaises(ToolError) as ctx:
+            resolve_call_publisher(connection, self.alpha.id)
+        reachable = list(granted_reachable_publishers(connection))
+
+        # Assert
+        self.assertEqual(ctx.exception.status, 403)
+        self.assertIn("Alpha Publisher", str(ctx.exception))
+        self.assertEqual(reachable, [])
+
+    def test_resolve_call_publisher_where_membership_pending_should_raise_lost_access(self) -> None:
+        # Arrange
+        connection = self._connection([self.alpha])
+        self.alpha_member.status = PublisherMember.StatusChoice.PENDING
+        self.alpha_member.save()
+
+        # Act
+        with self.assertRaises(ToolError) as ctx:
+            resolve_call_publisher(connection, self.alpha.id)
+
+        # Assert
+        self.assertEqual(ctx.exception.status, 403)
+        self.assertEqual(
+            str(ctx.exception),
+            "You are no longer a member of Alpha Publisher. Ask its admin, or pick another publisher from "
+            "list_my_publishers.",
+        )
+
+    def test_resolve_call_publisher_where_all_and_staff_without_membership_should_return_it(self) -> None:
+        # Arrange
+        self.user.is_staff = True
+        self.user.save()
+        connection = self._connection([], all_publishers=True)
+
+        # Act
+        result = resolve_call_publisher(connection, self.outside.id)
+
+        # Assert
+        self.assertEqual(result.id, self.outside.id)
+
+    def test_resolve_call_publisher_where_all_and_inactive_staff_should_raise_not_in_grant_without_name(self) -> None:
+        # Arrange
+        self.user.is_staff = True
+        self.user.is_active = False
+        self.user.save()
+        connection = self._connection([], all_publishers=True)
+
+        # Act
+        with self.assertRaises(ToolError) as ctx:
+            resolve_call_publisher(connection, self.outside.id)
+
+        # Assert
+        self.assertEqual(ctx.exception.status, 403)
+        self.assertEqual(str(ctx.exception), self._not_in_grant(self.outside.id))
+        self.assertNotIn(self.outside.name, str(ctx.exception))
+
+    def test_resolve_call_publisher_where_granted_on_another_connection_should_raise_not_in_grant(self) -> None:
+        # Arrange
+        connection = self._connection([self.alpha])
+        self._connection([self.beta])
+
+        # Act
+        with self.assertRaises(ToolError) as ctx:
+            resolve_call_publisher(connection, self.beta.id)
+        listed = [p.id for p in granted_reachable_publishers(connection)]
+
+        # Assert
+        self.assertEqual(ctx.exception.status, 403)
+        self.assertEqual(str(ctx.exception), self._not_in_grant(self.beta.id))
+        self.assertEqual(listed, [self.alpha.id])
