@@ -52,10 +52,15 @@
         # Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
     }
 
-    # Enable access logs
+    # Enable access logs. Caddy logs request headers and redacts only standard credentials (Authorization,
+    # Cookie...), so drop the MCP timing upload's bearer token too (apps/mcp/timing_files.py); it is still
+    # forwarded to Django.
     log {
         output file /var/log/caddy/access.log
-        format json
+        format filter {
+            wrap json
+            request>headers>X-Fanar-Upload-Token delete
+        }
     }
 
     # Health check endpoints - proxy to Django for proper health checks
