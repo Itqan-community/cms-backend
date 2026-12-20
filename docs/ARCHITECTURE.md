@@ -1414,7 +1414,8 @@ each ayah's words and the words inside each breath group. All rows are read in o
 `audio_file`, `made_by`, ...); provenance that was never stored stays out rather than being made up.
 The riwayah comes from the recitation. Three keys are Fanar's own: `fanar_revision`
 (`upload_revision`, a fingerprint of everything an upload can overwrite on the surah: every
-level's rows with their text, confidence and labels, and the timing source) and a word's
+level's rows with their text, confidence and labels, and the timing source, plus the track's
+audio file, so a download made for other audio no longer fits) and a word's
 `fanar_order` and `fanar_position` (its stored order, which a skipped word can leave gapped, and
 its known place in the written ayah, which v2 otherwise leaves unknown). Uploading the files
 again gives back the same timings (an empty level leaves the stored one alone). An upload whose
