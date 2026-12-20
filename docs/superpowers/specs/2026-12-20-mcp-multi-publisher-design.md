@@ -188,6 +188,7 @@ The public API docs site is not affected (MCP is not `developers_api`).
 - `/mcp/` auth: same query count as today (the membership `Exists` changes shape, not count).
 - Each tool call: +1 query to resolve the publisher. `get_publisher_overview` and others that read the publisher
   name get it from that query, so no further reads.
+- `tools/list`: `publisher_id` on every tool adds about 170 bytes per tool; the size budget in the tool tests moves from 20 KiB to 26 KiB (about 24 KB today).
 - `list_my_publishers`: 1 query. `mcp/connections/`: +1 prefetch query for the whole list.
 - Measure against `origin/staging` with the existing query-count tests (and add one for a tool call and for
   `list_my_publishers`); no regression beyond the +1 per tool call.
