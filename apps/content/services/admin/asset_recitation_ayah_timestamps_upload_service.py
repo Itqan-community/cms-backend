@@ -346,12 +346,9 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
                     missing_tracks.append(surah_number)
                     continue
 
-                existing = {
-                    t.ayah_key: t
-                    for t in RecitationAyahTiming.objects.filter(track=track).only(
-                        "id", "ayah_key", "start_ms", "end_ms", "duration_ms", "confidence", "review_status"
-                    )
-                }
+                # Whole rows: bulk_update_with_history copies every field into the history rows, and a deferred
+                # field would cost one query per row and field (about 9,000 for a recitation's 6,236 ayahs).
+                existing = {t.ayah_key: t for t in RecitationAyahTiming.objects.filter(track=track)}
 
                 to_create: list[RecitationAyahTiming] = []
                 to_update: list[RecitationAyahTiming] = []
