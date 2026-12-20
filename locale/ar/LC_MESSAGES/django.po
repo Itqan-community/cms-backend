@@ -1453,6 +1453,14 @@ msgstr "صلاحية القراءة مطلوبة لربط أي تطبيق."
 msgid "Fanar could not verify the app that is asking to connect. Go back to the app and try again."
 msgstr "تعذّر على فنار التحقق من التطبيق الذي يطلب الربط. ارجع إلى التطبيق وحاول مرة أخرى."
 
+#, python-format
+msgid "This connection does not include publisher %(id)s. Call list_my_publishers to see the publishers it covers."
+msgstr "لا يشمل هذا الربط الناشر %(id)s. استدعِ list_my_publishers لمعرفة الناشرين الذين يشملهم."
+
+#, python-format
+msgid "You are no longer a member of %(name)s. Ask its admin, or pick another publisher from list_my_publishers."
+msgstr "لم تعد عضوًا في %(name)s. اطلب من مديره، أو اختر ناشرًا آخر من list_my_publishers."
+
 msgid "Nothing was changed: you may not reply to this publisher's issue reports."
 msgstr "لم يتغيّر شيء: لا يحق لك الرد على بلاغات هذا الناشر."
 
