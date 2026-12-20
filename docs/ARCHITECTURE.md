@@ -1394,7 +1394,7 @@ metadata takes the recitation's riwayah. A file is refused (`upload_failed`, the
 that doesn't fit its riwayah, a riwayah or numbering other than the recitation's (recognised from the
 `Riwayah` name: Hafs/حفص, Warsh/ورش), a malformed `audio_sha256`, or a surah outside 1..114. Every
 file is checked before anything is written. A batch's `khatmah_manifest.json` may be uploaded with
-the surah files: it is not imported, but each surah file must carry the `audio_sha256` it lists. Each
+the surah files (so one request takes up to 115 files, `DATA_UPLOAD_MAX_NUMBER_FILES`; more is a 400 `too_many_files`): it is not imported, but each surah file must carry the `audio_sha256` it lists. Each
 track's provenance (`audio_sha256`, `audio_file`, `reciter_code`, `riwayah`, `ayah_numbering_system`,
 `made_by`, `method`, `alignment_engine`, `format_version`) is kept in `RecitationTimingSource`
 (one per track, replaced by each upload, dropped with the quality's timings); an editor save that

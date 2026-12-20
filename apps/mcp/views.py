@@ -37,7 +37,6 @@ from apps.mcp.constants import (
     MCP_SCOPE_READ,
     MCP_SCOPE_WRITE,
     MCP_SENTRY_TAG,
-    MCP_TIMING_MAX_SURAHS,
     MCP_TIMING_UPLOAD_AUDIT_NAME,
     MCP_TIMING_UPLOAD_HEADER,
     MCP_TIMING_UPLOAD_MAX_BYTES,
@@ -247,7 +246,7 @@ def mcp_timing_upload(request: HttpRequest) -> HttpResponse:
         uploaded = request.FILES.getlist("files")
     except TooManyFilesSent:
         message = _("At most %(count)d files per request. Send the rest in another request.") % {
-            "count": MCP_TIMING_MAX_SURAHS
+            "count": settings.DATA_UPLOAD_MAX_NUMBER_FILES
         }
         return _upload_error("too_many_files", message, 400)
     except RequestDataTooBig:  # pragma: no cover - the Content-Length check above is far below Django's cap

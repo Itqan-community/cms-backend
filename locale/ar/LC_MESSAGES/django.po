@@ -1157,6 +1157,10 @@ msgstr "انتهت صلاحية مفتاح API."
 msgid "Invalid Input"
 msgstr "إدخال غير صالح"
 
+#, python-format
+msgid "At most %(count)d files can be uploaded at once."
+msgstr "يمكن رفع %(count)d ملفًا على الأكثر في المرة الواحدة."
+
 msgid "Authentication Error"
 msgstr "خطأ في المصادقة"
 

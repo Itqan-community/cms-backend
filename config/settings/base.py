@@ -682,8 +682,9 @@ if SENTRY_ENABLED and sentry_sdk:
 # Allow large admin bulk actions - used for bulk updating/deleting mushaf recitations timestamps objects data
 DATA_UPLOAD_MAX_NUMBER_FIELDS = 5000
 
-# Allow uploading many files in one request - used for bulk uploading mushaf recitations timestamps .json files
-DATA_UPLOAD_MAX_NUMBER_FILES = 114
+# Allow uploading many files in one request - used for bulk uploading mushaf recitations timestamps .json files:
+# a whole khatmah is 114 surah files plus its khatmah_manifest.json (Sentry 161471188).
+DATA_UPLOAD_MAX_NUMBER_FILES = 115
 
 LOGOUT_REDIRECT_URL = "/accounts/login"
 

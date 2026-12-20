@@ -6,6 +6,7 @@ import secrets
 from typing import Any
 from unittest.mock import patch
 
+from django.conf import settings
 from django.core import signing
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -1151,7 +1152,10 @@ class RecitationUploadToolsTests(BaseTestCase):
     def test_timing_file_upload_where_more_files_than_the_portal_takes_should_be_bad_request(self) -> None:
         # Arrange
         token = self._start_timings()["upload_token"]
-        files = [(f"{number:03}.json", self._timing(number)) for number in range(1, MCP_TIMING_MAX_SURAHS + 2)]
+        files = [
+            (f"{number:03}.json", self._timing(number % 114 + 1))
+            for number in range(settings.DATA_UPLOAD_MAX_NUMBER_FILES + 1)
+        ]
 
         # Act
         with patch.object(views, call_portal.__name__) as portal:
