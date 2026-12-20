@@ -107,7 +107,13 @@ class McpOAuthSettingsTests(BaseTestCase):
             }
         )
         redirect_to = decide_authorization(
-            self.user, query, self.publisher.id, [MCP_SCOPE_READ], allow=True, http_request=RequestFactory().get("/")
+            self.user,
+            query,
+            [self.publisher.id],
+            False,
+            [MCP_SCOPE_READ],
+            allow=True,
+            http_request=RequestFactory().get("/"),
         )
         return url_query(redirect_to)["code"][0]
 
@@ -602,7 +608,8 @@ class McpOAuthSettingsTests(BaseTestCase):
             redirect_to = decide_authorization(
                 self.user,
                 query,
-                self.publisher.id,
+                [self.publisher.id],
+                False,
                 [MCP_SCOPE_READ],
                 allow=True,
                 http_request=RequestFactory().get("/"),
