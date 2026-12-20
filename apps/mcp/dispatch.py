@@ -6,8 +6,9 @@ history attribution and error messages apply unchanged:
 
 - The user travels only in the WSGI environ key ``INPROCESS_USER_ENVIRON_KEY``. HTTP headers reach environ only as
   ``HTTP_*``, so no client can set it; ``InProcessAuth`` (first in ``internal_auth``) reads nothing else.
-- The publisher is always the connection's, sent as ``X-Tenant`` (its id, which ``get_portal_publisher`` accepts).
-  Tool arguments never choose it.
+- The publisher is always the call's resolved ``ToolContext.publisher``, sent as ``X-Tenant`` (its id, which
+  ``get_portal_publisher`` accepts): the one ``call_tool`` checked against the connection's grant and the user's
+  access. Tool arguments never set ``X-Tenant`` directly.
 - Nothing from the outer ``/mcp/`` request is carried over: no cookies, session, ``Authorization`` or other
   headers. The inner request has only ``Host`` (the API host from ``MCP_RESOURCE_URI``, so ``ALLOWED_HOSTS`` and
   ``SECURE_SSL_REDIRECT`` pass), the proxy HTTPS header when the API is served over HTTPS behind one,
@@ -26,7 +27,7 @@ from dataclasses import dataclass
 import functools
 import json
 import posixpath
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, unquote, urlsplit
 
 from django.conf import settings
@@ -42,8 +43,11 @@ from django.utils import translation
 from django.utils.translation import gettext_lazy as _
 from simple_history.models import HistoricalRecords
 
-from apps.mcp.auth import McpContext
 from apps.mcp.constants import INPROCESS_USER_ENVIRON_KEY
+
+if TYPE_CHECKING:
+    # Only for the annotation: tools.base loads the tools package, whose tools import this module.
+    from apps.mcp.tools.base import ToolContext
 
 PORTAL_PREFIX = "/portal/"
 ALLOWED_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
@@ -126,14 +130,14 @@ def _parse(response: HttpResponseBase) -> PortalResponse:
 
 
 def call_portal(
-    ctx: McpContext,
+    ctx: ToolContext,
     method: str,
     path: str,
     params: dict | None = None,
     body: dict | None = None,
     files: dict[str, list[tuple[str, bytes]]] | None = None,
 ) -> PortalResponse:
-    """Call the portal endpoint at ``path`` as ``ctx.user`` on ``ctx.connection.publisher``, in-process.
+    """Call the portal endpoint at ``path`` as ``ctx.user`` on ``ctx.publisher``, in-process.
 
     ``body`` is sent as JSON; with ``files`` (field name to ``(file name, JSON bytes)`` pairs) the request is a
     multipart form instead, with ``body``'s non-null values as its fields, as the portal's upload endpoints take.
@@ -161,7 +165,7 @@ def call_portal(
         method,
         quote(portal_path),
         query_params=params or None,
-        HTTP_X_TENANT=str(ctx.connection.publisher_id),
+        HTTP_X_TENANT=str(ctx.publisher.id),
         HTTP_ACCEPT_LANGUAGE=translation.get_language() or settings.LANGUAGE_CODE,
         **payload,
         **_environ_extras(),

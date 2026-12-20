@@ -10,8 +10,8 @@ Rules every tool follows, on top of the read tools' (``apps/mcp/tools/read.py``)
   can set it again, but the portal cannot edit or delete a comment, and an access decision is final (user
   decision 2026-12-14): ``decide_access_request`` is annotated ``destructiveHint`` and asks the client to confirm
   with the user first.
-- The publisher is the connection's (``X-Tenant``; S8). Where a portal endpoint ignores ``X-Tenant`` the tool
-  checks the object's publisher itself before calling it.
+- The publisher is the call's ``publisher_id``, checked by ``call_tool`` and sent as ``X-Tenant``. Where a portal
+  endpoint ignores ``X-Tenant`` the tool checks the object's publisher itself before calling it.
 - The result is the changed object shaped like the read tools' output, not the raw portal payload.
 """
 
@@ -24,15 +24,14 @@ from apps.content.models import ContentIssueReport
 from apps.content.repositories.access_request import AssetAccessRequestRepository
 from apps.content.services.issue_report import may_handle_issue_reports
 from apps.core.permissions import PermissionChoice
-from apps.mcp.auth import McpContext
 from apps.mcp.constants import MCP_SCOPE_WRITE, MCP_TEXT_MAX_CHARS
 from apps.mcp.dispatch import call_portal
-from apps.mcp.tools.base import Tool, ToolError, ToolInput
+from apps.mcp.tools.base import PublisherInput, Tool, ToolContext, ToolError, ToolInput
 from apps.mcp.tools.read import ReportStatus, _access_request_row, _comment_row, _report_row
 from apps.mcp.tools.shaping import portal_error_text, shape_text
 
 
-def _send(ctx: McpContext, method: str, path: str, body: dict[str, Any]) -> Any:
+def _send(ctx: ToolContext, method: str, path: str, body: dict[str, Any]) -> Any:
     response = call_portal(ctx, method, path, body=body)
     if not 200 <= response.status < 300:
         raise ToolError(portal_error_text(response), response.status)
@@ -42,7 +41,7 @@ def _send(ctx: McpContext, method: str, path: str, body: dict[str, Any]) -> Any:
 # ---- issue reports -----------------------------------------------------------------------------------------
 
 
-class UpdateIssueReportIn(ToolInput):
+class UpdateIssueReportIn(PublisherInput):
     report_id: int = Field(..., ge=1)
     status: ReportStatus | None = Field(
         None, description="Itqan staff, or a publisher member who may edit the report's asset."
@@ -61,7 +60,7 @@ class UpdateIssueReportIn(ToolInput):
         return self
 
 
-def update_issue_report(ctx: McpContext, args: UpdateIssueReportIn) -> dict[str, Any]:
+def update_issue_report(ctx: ToolContext, args: UpdateIssueReportIn) -> dict[str, Any]:
     path = f"/portal/issue-reports/{args.report_id}/"
     if args.status is not None and args.reply is not None and not _may_reply(ctx, args.report_id):
         # Refused before the status is saved: a status change left behind a refused reply is a half-done write.
@@ -99,9 +98,9 @@ def update_issue_report(ctx: McpContext, args: UpdateIssueReportIn) -> dict[str,
     }
 
 
-def _may_reply(ctx: McpContext, report_id: int) -> bool:
-    """The portal's rule for commenting: reply permission at the connection's publisher, or your own report."""
-    if may_handle_issue_reports(ctx.user, PermissionChoice.PORTAL_REPLY_ISSUE_REPORTS, ctx.connection.publisher):
+def _may_reply(ctx: ToolContext, report_id: int) -> bool:
+    """The portal's rule for commenting: reply permission at the call's publisher, or your own report."""
+    if may_handle_issue_reports(ctx.user, PermissionChoice.PORTAL_REPLY_ISSUE_REPORTS, ctx.publisher):
         return True
     return ContentIssueReport.objects.filter(pk=report_id, reporter_id=ctx.user.pk).exists()
 
@@ -109,7 +108,7 @@ def _may_reply(ctx: McpContext, report_id: int) -> bool:
 # ---- access requests ---------------------------------------------------------------------------------------
 
 
-class DecideAccessRequestIn(ToolInput):
+class DecideAccessRequestIn(PublisherInput):
     request_id: int = Field(..., ge=1)
     decision: Literal["accept", "reject"]
     reason: str | None = Field(
@@ -125,10 +124,10 @@ class DecideAccessRequestIn(ToolInput):
         return self
 
 
-def decide_access_request(ctx: McpContext, args: DecideAccessRequestIn) -> dict[str, Any]:
+def decide_access_request(ctx: ToolContext, args: DecideAccessRequestIn) -> dict[str, Any]:
     # The portal answers another publisher's request with 404 too, and decides at the asset's own publisher with
     # the asset locked, so a transfer cannot slip in. This check only gives that answer without the round trip.
-    if not AssetAccessRequestRepository().belongs_to_publisher(args.request_id, ctx.connection.publisher_id):
+    if not AssetAccessRequestRepository().belongs_to_publisher(args.request_id, ctx.publisher.id):
         raise ToolError(f"{_('Not found.')} (HTTP 404, not_found)", 404)
     path = f"/portal/access-requests/{args.request_id}/{args.decision}/"
     data = _send(ctx, "POST", path, {"rejection_reason": args.reason} if args.decision == "reject" else {})
