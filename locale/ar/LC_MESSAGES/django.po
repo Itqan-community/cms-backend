@@ -140,9 +140,6 @@ msgstr "لم يُعثر على الأصل {asset}."
 msgid "Asset with id {id} not found."
 msgstr "لم يتم العثور على المورد ذو المعرف {id}."
 
-msgid "You must be signed in to get personalized recommendations."
-msgstr "يجب تسجيل الدخول للحصول على التوصيات الشخصية."
-
 msgid "No tafsir available"
 msgstr "لا يوجد تفسير متاح"
 
@@ -2446,6 +2443,9 @@ msgstr[2] "مدخلان"
 msgstr[3] "مدخلات"
 msgstr[4] "مدخلاً"
 msgstr[5] "مدخل"
+
+#~ msgid "You must be signed in to get personalized recommendations."
+#~ msgstr "يجب تسجيل الدخول للحصول على التوصيات الشخصية."
 
 #~ msgid "The uploaded file's size could not be read. Upload the file again."
 #~ msgstr "تعذّرت قراءة حجم الملف المرفوع. ارفع الملف مرة أخرى."

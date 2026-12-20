@@ -83,7 +83,7 @@ flowchart TD
 
 ---
 
-## Tracked Models (28 Models)
+## Tracked Models (26 Models)
 
 All mutable business and content entities are tracked in the audit trail:
 
@@ -103,12 +103,12 @@ All mutable business and content entities are tracked in the audit trail:
 | `PublisherMemberInvitation` | Invitations to join publisher organizations |
 | `MemberLanguage` | Language specializations for publisher members |
 
-### `apps.content` (20 models)
+### `apps.content` (18 models)
 | Category | Models |
 |----------|--------|
 | **Core Assets & Versions** | `Asset`, `AssetColumn`, `AssetLanguage`, `AssetVersion`, `AssetVersionEntry`, `AssetVersionChange`, `AssetVersionChangeReview`, `AssetPreview`, `AssetAccessRequest`, `AssetAccess` |
 | **Recitation & Metadata** | `Reciter`, `Qiraah`, `Riwayah`, `MushafLayout`, `RecitationQuality`, `RecitationSurahTrack`, `RecitationAyahTiming` |
-| **Editorial & Reports** | `ContentIssueReport`, `EditorialRecommendation`, `EditorialRecommendationAsset` |
+| **Reports** | `ContentIssueReport` |
 
 ---
 
