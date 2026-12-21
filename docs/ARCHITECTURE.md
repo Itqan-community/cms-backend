@@ -1495,6 +1495,20 @@ have no peaks (`--all` recomputes every track, `--track <id>` one track). A stor
 fails is retried three times; a track whose audio file is missing from storage is skipped at
 once and logged as a warning, since retrying cannot bring the file back.
 
+**Worker queues.** Background jobs run on three queues by importance, each consumed by its own
+worker service, so a busy lower queue never takes a higher one's slots (`CELERY_TASK_ROUTES`):
+
+| Queue | Service | Concurrency (env, default) | Jobs |
+|---|---|---|---|
+| `celery` (default) | `celery-worker` | `CELERY_WORKER_CONCURRENCY`, 2 | emails, notifications, usage events, every beat task |
+| `media` | `celery-media-worker` | `CELERY_MEDIA_CONCURRENCY`, 1 | waveform peaks, ayah slicing |
+| `transcode` | `celery-transcode-worker` | `CELERY_TRANSCODE_CONCURRENCY`, 1 | generated lower qualities |
+
+Each worker reserves only the jobs it can start (`--prefetch-multiplier=1`). Before the media
+queue, a khatmah's slicing jobs filled the default worker until its beat tasks waited past
+RabbitMQ's 30-minute delivery timeout and missed their cron check-ins. A message already in
+the default queue when the media worker is first deployed still runs on the default worker.
+
 **Generated lower qualities.** A publisher can have the server make lower-bitrate MP3 copies
 of uploaded tracks. `Asset.generate_lower_qualities` / `generated_bitrates_kbps` are the
 recitation's default (portal `PATCH /portal/recitations/{slug}/`); the upload finish call may

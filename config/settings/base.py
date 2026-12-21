@@ -357,11 +357,20 @@ CELERY_TASK_SOFT_TIME_LIMIT = 60
 CELERY_WORKER_SEND_TASK_EVENTS = True
 CELERY_TASK_SEND_SENT_EVENT = True
 CELERY_WORKER_HIJACK_ROOT_LOGGER = False
-# Transcoding recitation audio is CPU-heavy: it runs on its own queue, consumed by the
-# celery-transcode-worker service (concurrency 1), so it never takes the slots of the
-# default worker (waveform peaks, slicing, emails) and uploads never wait on it.
+# Queues by importance, each with its own worker service, so a busy lower one never takes the
+# slots of a higher one:
+# - default ("celery", celery-worker): emails, notifications, usage events and every beat task.
+#   Short jobs that people or cron monitors wait on.
+# - media (celery-media-worker): waveform peaks and ayah slicing. ffmpeg over whole surahs,
+#   minutes each and queued by the hundred after a khatmah upload; they used to fill the
+#   default worker until its beat tasks missed their check-ins (Sentry 169601078).
+# - transcode (celery-transcode-worker): lower-bitrate copies, the lowest priority; they are
+#   drafts, served only after the next publish.
+RECITATION_MEDIA_QUEUE = "media"
 RECITATION_TRANSCODE_QUEUE = "transcode"
 CELERY_TASK_ROUTES = {
+    "apps.content.tasks.compute_track_waveform_peaks_task": {"queue": RECITATION_MEDIA_QUEUE},
+    "apps.content.tasks.slice_recitation_track_task": {"queue": RECITATION_MEDIA_QUEUE},
     "apps.content.tasks.generate_track_qualities_task": {"queue": RECITATION_TRANSCODE_QUEUE},
 }
 
