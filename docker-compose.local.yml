@@ -121,7 +121,7 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
-    command: uv run celery -A config worker -l info --concurrency=${CELERY_WORKER_CONCURRENCY:-2}
+    command: uv run celery -A config worker -l info --concurrency=${CELERY_WORKER_CONCURRENCY:-3}
 
   # Waveform peaks and ayah slicing (the "media" queue), so they never fill the default worker.
   celery-media-worker:
