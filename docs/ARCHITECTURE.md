@@ -1505,7 +1505,7 @@ worker service, so a busy lower queue never takes a higher one's slots (`CELERY_
 | `media` | `celery-media-worker` | `CELERY_MEDIA_CONCURRENCY`, 2 on production, 1 elsewhere | waveform peaks, ayah slicing |
 | `transcode` | `celery-transcode-worker` | `CELERY_TRANSCODE_CONCURRENCY`, 1 | generated lower qualities |
 
-Each worker reserves only the jobs it can start (`--prefetch-multiplier=1`). Before the media
+Each worker process reserves at most one queued job beyond the one it runs (`--prefetch-multiplier=1`). Before the media
 queue, a khatmah's slicing jobs filled the default worker until its beat tasks waited past
 RabbitMQ's 30-minute delivery timeout and missed their cron check-ins. A message already in
 the default queue when the media worker is first deployed still runs on the default worker.
