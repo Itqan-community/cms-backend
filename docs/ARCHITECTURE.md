@@ -1501,7 +1501,7 @@ worker service, so a busy lower queue never takes a higher one's slots (`CELERY_
 | Queue | Service | Concurrency (env, default) | Jobs |
 |---|---|---|---|
 | `celery` (default) | `celery-worker` | `CELERY_WORKER_CONCURRENCY`, 3 | emails, notifications, usage events, every beat task |
-| `media` | `celery-media-worker` | `CELERY_MEDIA_CONCURRENCY`, 1 | waveform peaks, ayah slicing |
+| `media` | `celery-media-worker` | `CELERY_MEDIA_CONCURRENCY`, 2 on production, 1 elsewhere | waveform peaks, ayah slicing |
 | `transcode` | `celery-transcode-worker` | `CELERY_TRANSCODE_CONCURRENCY`, 1 | generated lower qualities |
 
 Each worker reserves only the jobs it can start (`--prefetch-multiplier=1`). Before the media
