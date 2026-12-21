@@ -1479,7 +1479,8 @@ associated per-ayah audio files in storage are deleted when a timing record is r
 The public API serves these sliced files directly, falling back to proportional size estimates
 only for un-sliced records.
 The slicer refuses a track whose timings end more than 500 ms (`END_AFTER_TRACK_TOLERANCE_MS`) past its
-`duration_ms`; an end inside that tolerance (a timing file upload stores it as given) is cut where the audio ends.
+`duration_ms`, or that start at or after it; an end inside that tolerance (a timing file upload stores it as
+given) is cut where the audio ends.
 
 **Track waveform peaks.** The portal's timestamp editor draws each track's waveform from
 `RecitationSurahTrack.waveform_peaks`, computed on a worker instead of decoding the MP3 in

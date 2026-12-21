@@ -61,12 +61,16 @@ def timing_eligibility_reason(
     the slicer (which raises on rejection) and the storage sizing estimator
     (which excludes ineligible rows from its estimate and reports them
     separately). Eligibility is exactly: canonical "{surah}:{ayah}" key,
-    start_ms >= 0, end_ms > start_ms and end_ms <= track.duration_ms + END_AFTER_TRACK_TOLERANCE_MS.
+    start_ms >= 0, start_ms < track.duration_ms, end_ms > start_ms and
+    end_ms <= track.duration_ms + END_AFTER_TRACK_TOLERANCE_MS.
     """
     if not is_canonical_ayah_key(ayah_key, surah_number):
         return "invalid or non-canonical ayah key"
     if start_ms < 0:
         return "start_ms must not be negative"
+    if start_ms >= track_duration_ms:
+        # The tolerance covers an end just past the audio, never an ayah that starts after it.
+        return "start_ms must be before the end of the track"
     if end_ms <= start_ms:
         return "end_ms must be greater than start_ms"
     if end_ms > track_duration_ms + END_AFTER_TRACK_TOLERANCE_MS:

@@ -396,6 +396,22 @@ class TestRecitationAudioSlicingService(BaseTestCase):
         mock_run.assert_not_called()
         self.assertEqual([f"media/{self.track.audio_file.name}"], self._bucket_keys())
 
+    def test_slice_track_where_start_ms_past_track_end_should_fail_whole_track_with_no_objects(self):
+        # Arrange - the end is inside the 500 ms tolerance, but the ayah starts after the audio ends
+        self._upload_source_audio()
+        self._add_timing("1:1", start_ms=0, end_ms=1000)
+        self._add_timing("1:2", start_ms=5100, end_ms=5300)  # track duration_ms = 5000
+
+        # Act / Assert
+        with patch("subprocess.run") as mock_run:
+            with self.assertRaises(ItqanError) as ctx:
+                self.service.slice_track(self.track.id)
+
+        self._assert_slicing_rejected(ctx, "invalid_ayah_timing", 400)
+        self.assertIn("start_ms must be before the end of the track", ctx.exception.message)
+        mock_run.assert_not_called()
+        self.assertEqual([f"media/{self.track.audio_file.name}"], self._bucket_keys())
+
     def test_slice_track_where_end_ms_within_tolerance_past_track_should_cut_at_track_end(self):
         # Arrange - track duration_ms = 5000; a timing file upload stores an end 300 ms past it as given
         self._upload_source_audio()
