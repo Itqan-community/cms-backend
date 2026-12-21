@@ -43,7 +43,6 @@ from apps.mcp.auth import McpContext
 from apps.mcp.constants import (
     MCP_SCOPE_READ,
     MCP_SCOPE_WRITE,
-    MCP_TIMING_MAX_SURAHS,
     MCP_TIMING_UPLOAD_AUDIT_NAME,
     MCP_TIMING_UPLOAD_HEADER,
     MCP_TIMING_UPLOAD_MAX_BYTES,
@@ -954,7 +953,7 @@ class RecitationUploadToolsTests(BaseTestCase):
             read_grant(result["upload_token"]),
         )
         self.assertEqual(
-            (MCP_UPLOAD_URL_SECONDS, MCP_TIMING_MAX_SURAHS, MCP_TIMING_UPLOAD_MAX_BYTES),
+            (MCP_UPLOAD_URL_SECONDS, settings.DATA_UPLOAD_MAX_NUMBER_FILES, MCP_TIMING_UPLOAD_MAX_BYTES),
             (result["expires_in_seconds"], result["max_files_per_request"], result["max_bytes_per_request"]),
         )
         # A ready command: the model fills in file paths, never file contents.

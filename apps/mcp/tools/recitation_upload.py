@@ -19,6 +19,7 @@ import logging
 import math
 from typing import Any
 
+from django.conf import settings
 from pydantic import Field
 
 from apps.content.api.portal.recitation_tracks_upload import MAX_DB_INTEGER
@@ -328,13 +329,17 @@ def start_recitation_timings_upload(ctx: McpContext, args: StartTimingsUploadIn)
         "header": MCP_TIMING_UPLOAD_HEADER,
         "upload_token": token,
         "expires_in_seconds": MCP_UPLOAD_URL_SECONDS,
-        "max_files_per_request": MCP_TIMING_MAX_SURAHS,
+        # A whole khatmah (114 surah files) plus its khatmah_manifest.json; the manifest is checked
+        # only against the files sent with it, so they must fit in one request.
+        "max_files_per_request": settings.DATA_UPLOAD_MAX_NUMBER_FILES,
         "max_bytes_per_request": MCP_TIMING_UPLOAD_MAX_BYTES,
         "next_step": (
             "POST the timing JSON files (one per surah, the portal's timing file format) as multipart field "
             f"`files`: `curl -sS -H '{MCP_TIMING_UPLOAD_HEADER}: {token}' -F files=@001.json -F files=@002.json "
-            f"'{url}'`. Up to {MCP_TIMING_MAX_SURAHS} files and {MCP_TIMING_UPLOAD_MAX_BYTES // _MIB} MiB per "
-            "request; send more in several requests with the same token until it expires. The JSON response has "
+            f"'{url}'`. Up to {settings.DATA_UPLOAD_MAX_NUMBER_FILES} files and "
+            f"{MCP_TIMING_UPLOAD_MAX_BYTES // _MIB} MiB per request; send a khatmah_manifest.json in the same "
+            "request as the surah files it covers. Send more in several requests with the same token until it "
+            "expires. The JSON response has "
             "the same counts as upload_recitation_timings, or error_name, message and file_errors; one bad file "
             "rolls back its whole request."
         ),
