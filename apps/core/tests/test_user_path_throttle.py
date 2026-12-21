@@ -92,3 +92,15 @@ class NinjaUserPathRateThrottleTest(BaseTestCase):
 
         # Assert
         self.assertEqual([True, True], allowed)
+
+    def test_allow_request_where_page_repeats_request_with_query_should_log_without_raw_query(self):
+        # Arrange - a portal search can carry a developer's email address
+        request = _make_request(HTTP_ORIGIN="https://cms.itqan.dev", QUERY_STRING="search=dev%40example.com")
+
+        # Act
+        with self.assertLogs(throttle_module.logger, level="ERROR") as logs:
+            _burst(request)
+
+        # Assert
+        self.assertIn("/cms-api/assets/", logs.output[0])
+        self.assertNotIn("example.com", logs.output[0])
