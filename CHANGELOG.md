@@ -1,3 +1,44 @@
+## v3.9.0 (2026-12-21)
+
+### Feat
+
+- **recitations**: download a quality's timings at any level
+- **recitations**: offer lower-quality copies only below the uploaded audio
+- **mcp**: show requested publisher id in tool call admin
+- **mcp**: approve a connection for several publishers or all of them
+- **mcp**: list a connection's publishers and refuse a token that reaches none
+- **mcp**: every tool names its publisher
+- **mcp**: resolve a tool call's publisher from the connection's grant
+- **mcp**: store the publishers a connection covers
+- **mcp**: upload timing files from disk instead of tool arguments
+
+### Fix
+
+- **recitations**: count a stored 0 kbps upload as unmeasured in the bitrate cap
+- **recitations**: tie a timing download to its audio and treat blank provenance as none
+- **recitations**: guard every field a timing download writes back
+- **recitations**: leave the bitrate cap open while an uploaded file is unmeasured
+- **recitations**: make a timing download safe to upload again
+- **mcp**: grant connections approved between the copy and the trigger
+- **mcp**: grant connections the previous release approves while this one deploys
+- **mcp**: keep the old publisher column for one release so the running web survives the deploy
+- **mcp**: bind a timing upload to the publisher of its start call
+- **mcp**: strict int publisher ids and bounded list on consent decision
+- **mcp**: reversible 0005 migration so rollback past it works
+- **content**: keep the editorial recommendation tables until the old web container stops
+- **mcp**: bind a timing upload token to a concrete quality
+- **deploy**: keep the MCP upload token out of Caddy's access log
+- **content**: warn about timings past the audio only beyond 500 ms
+
+### Refactor
+
+- **mcp**: drop the single-publisher field
+
+### Perf
+
+- **mcp**: load a connection's granted publishers with their grants in the admin
+- **content**: stop querying per ayah when a timing re-upload moves ayahs
+
 ## v3.8.0 (2026-12-20)
 
 ### Feat
