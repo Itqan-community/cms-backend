@@ -201,6 +201,13 @@ class UploadPartIn(Schema):
 MAX_DB_INTEGER = 2_147_483_647
 
 
+class Mp3LengthHeaderMissingExtra(Schema):
+    """Details of a refused MP3 with no Xing/Info length header: the surah, and where to get the fix tool."""
+
+    surah_number: int
+    fix_url: str
+
+
 class UploadFinishIn(Schema):
     asset_id: int
     filename: str
@@ -244,7 +251,8 @@ class UploadFinishOut(Schema):
         | NinjaErrorResponse[Literal["invalid_surah_number"]]
         | NinjaErrorResponse[Literal["generated_quality_read_only"]]
         | NinjaErrorResponse[Literal["invalid_bitrate"]]
-        | NinjaErrorResponse[Literal["upload_key_mismatch"]],
+        | NinjaErrorResponse[Literal["upload_key_mismatch"]]
+        | NinjaErrorResponse[Literal["mp3_length_header_missing"], Mp3LengthHeaderMissingExtra],
         401: NinjaErrorResponse[Literal["authentication_error"]],
         403: NinjaErrorResponse[Literal["permission_denied"]],
         404: NinjaErrorResponse[Literal["asset_not_found"]] | NinjaErrorResponse[Literal["quality_not_found"]],

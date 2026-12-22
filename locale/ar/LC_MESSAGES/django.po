@@ -370,6 +370,10 @@ msgid "This upload was started as a replacement: finish it where it was started.
 msgstr "بدأ هذا الرفع كاستبدال: أكمله من حيث بدأته."
 
 #, python-brace-format
+msgid "{surah}: this MP3 file has no length header (Xing/Info), so players show a wrong length and the ayah timings drift from the audio. Add the header (Raqim does it without re-encoding) or export the file again with it, then upload it again."
+msgstr "{surah}: ملف MP3 هذا ليس فيه ترويسة الطول (Xing/Info)، فتعرض المشغّلات مدته خطأً ويتأخر تتبّع الآيات عن الصوت. أضف إليه الترويسة (يفعل ذلك رقيم دون إعادة ترميز) أو صدّره من جديد بها، ثم ارفعه مرة أخرى."
+
+#, python-brace-format
 msgid "A track for surah {surah_number} already exists in quality {quality_id}."
 msgstr "يوجد بالفعل مقطع للسورة {surah_number} في الجودة {quality_id}."
 

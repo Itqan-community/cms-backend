@@ -21,12 +21,17 @@ from apps.content.repositories.recitation_quality import RecitationQualityReposi
 from apps.content.repositories.recitation_track import RecitationTrackRepository
 from apps.content.repositories.recitation_version import RecitationVersionRepository
 from apps.content.repositories.storage_key_locks import lock_storage_keys
+from apps.content.services.mp3_length_header import AUDIO_HEAD_BYTES, LengthHeader, id3v2_size, length_header
 from apps.content.services.recitation import RecitationService
 from apps.content.services.recitation_quality_resolution import resolve_quality_for_asset
+from apps.content.surah_names import localized_surah_name
 from apps.content.tasks import compute_track_waveform_peaks_task
 from apps.core.ninja_utils.errors import ItqanError
 from apps.core.uploads import draft_state_digest, recitation_draft_audio_key
 from apps.mixins.recitations_helpers import extract_surah_number_from_mp3_filename, get_mp3_duration_ms
+
+# Where publishers get Raqim, which adds the missing length header without re-encoding (see _check_length_header).
+MP3_LENGTH_HEADER_FIX_URL = "https://github.com/ashamsITQAN/raqim/releases/latest"
 
 logger = logging.getLogger(__name__)
 
@@ -357,6 +362,8 @@ class AssetRecitationAudioTracksDirectUploadService:
             MultipartUpload={"Parts": [{"ETag": p["ETag"], "PartNumber": int(p["PartNumber"])} for p in parts]},
         )
         completed.append(True)
+        # Before anything else touches the database: a refused file leaves the surah's draft track as it was.
+        self._check_length_header(s3, r2_key, extract_surah_number_from_mp3_filename(filename))
 
         # Fall back to head_object if size_bytes not provided or 0
         if not size_bytes:
@@ -453,6 +460,45 @@ class AssetRecitationAudioTracksDirectUploadService:
             "replacedTrackIds": replaced_track_ids,
             "replacedQualityIds": replaced_quality_ids,
         }
+
+    def _read_range(self, s3: Any, r2_key: str, start: int, length: int) -> bytes:
+        obj = s3.get_object(
+            Bucket=settings.CLOUDFLARE_R2_BUCKET, Key=r2_key, Range=f"bytes={start}-{start + length - 1}"
+        )
+        with closing(obj["Body"]) as body:
+            return body.read()
+
+    def _check_length_header(self, s3: Any, r2_key: str, surah_number: int) -> None:
+        """Refuse an MP3 whose first audio frame is no Xing/Info/VBRI length header (B44).
+
+        Without it players reckon the length from the bitrate: for Sound Forge exports that is 0.23% short, and
+        seeking, and so the ayah highlight, drifts from the audio. Reads only the start of the stored object (two
+        small range reads at most). If storage can't be read the upload is kept: the check is worth less than the
+        file. The caller deletes the refused object, and the surah's existing track is untouched.
+        """
+        try:
+            head = self._read_range(s3, r2_key, 0, AUDIO_HEAD_BYTES)
+            audio_start = id3v2_size(head)
+            if audio_start and len(head) == AUDIO_HEAD_BYTES and len(head) < audio_start + AUDIO_HEAD_BYTES:
+                # A large tag (a cover picture) and more file after what was read: read from where the audio starts.
+                head = self._read_range(s3, r2_key, audio_start, AUDIO_HEAD_BYTES)
+            else:
+                head = head[audio_start:]
+            status = length_header(head)
+        except Exception as e:
+            logger.warning(f"Could not check the MP3 length header of {r2_key}; keeping the upload: {e}")
+            return
+        if status == LengthHeader.MISSING:
+            raise ItqanError(
+                "mp3_length_header_missing",
+                _(
+                    "{surah}: this MP3 file has no length header (Xing/Info), so players show a wrong length and "
+                    "the ayah timings drift from the audio. Add the header (Raqim does it without re-encoding) or "
+                    "export the file again with it, then upload it again."
+                ).format(surah=localized_surah_name(surah_number)),
+                status_code=400,
+                extra={"surah_number": surah_number, "fix_url": MP3_LENGTH_HEADER_FIX_URL},
+            )
 
     def abort_upload(self, key: str, upload_id: str) -> dict[str, Any]:
         """Abort a multipart upload in R2."""
