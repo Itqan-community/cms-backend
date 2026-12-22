@@ -26,7 +26,7 @@ The `cms-api` is designed for **Publishers** and **staff members** who manage th
 - **Headless Mode**: API-first authentication using JWT tokens
 - **Social Authentication**: Login with Google, GitHub, etc.
 - **Email/Password**: Traditional email-based authentication
-- **Multi-Factor Authentication (MFA)**: Optional TOTP, recovery codes, and WebAuthn
+- **Multi-Factor Authentication (MFA)**: Optional TOTP, recovery codes, and WebAuthn. Authenticator apps and passkey prompts show the account as "Fanar" (`MFA_TOTP_ISSUER`)
 - **Session Management**: Track and manage active sessions
 
 ### Authentication Flow
