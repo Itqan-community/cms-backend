@@ -12,6 +12,7 @@ from apps.content.models import (
     RecitationAyahTiming,
     RecitationQuality,
     RecitationSentenceTiming,
+    RecitationSurahTrack,
     RecitationWordTiming,
     StatusChoice,
 )
@@ -945,6 +946,11 @@ class ListAssetTest(ServeNewRecitationsMixin, BaseTestCase):
             RecitationWordTiming.objects.create(track=track, ayah_key="1:1", order=1, start_ms=0, end_ms=400)
         return asset
 
+    def _names(self, url: str) -> list[str]:
+        response = self.client.get(url, format="json")
+        self.assertEqual(200, response.status_code, response.content)
+        return sorted(row["name"] for row in response.json()["results"])
+
     def test_list_asset_where_recitation_has_every_timing_level_should_list_them_coarsest_first(self):
         # Arrange
         self._timed("All Levels", "sentence", "word")
@@ -966,3 +972,152 @@ class ListAssetTest(ServeNewRecitationsMixin, BaseTestCase):
         # Assert
         self.assertEqual(200, response.status_code, response.content)
         self.assertEqual([], response.json()["results"][0]["timing_levels"])
+
+    def test_list_asset_filter_by_timing_level_word_should_list_recitations_that_have_word_timings(self):
+        # Arrange
+        self._timed("Ayah Only")
+        self._timed("Word", "word")
+        self._timed("All Levels", "sentence", "word")
+
+        # Act
+        names = self._names("/cms-api/assets/?timing_level=word")
+
+        # Assert
+        self.assertEqual(["All Levels", "Word"], names)
+
+    def test_list_asset_filter_by_timing_level_ayah_should_include_recitations_with_finer_levels(self):
+        # Arrange
+        self._timed("Ayah Only")
+        self._timed("Word", "word")
+        self._make_recitation("Untimed")
+
+        # Act
+        names = self._names("/cms-api/assets/?timing_level=ayah")
+
+        # Assert
+        self.assertEqual(["Ayah Only", "Word"], names)
+
+    def test_list_asset_filter_by_several_timing_levels_should_match_any(self):
+        # Arrange
+        self._timed("Ayah Only")
+        self._timed("Sentence", "sentence")
+        self._timed("Word", "word")
+        self._make_recitation("Untimed")
+
+        # Act
+        names = self._names("/cms-api/assets/?timing_level=sentence&timing_level=none")
+
+        # Assert
+        self.assertEqual(["Sentence", "Untimed"], names)
+
+    def test_list_asset_filter_by_timing_level_where_word_timings_only_in_hidden_quality_should_exclude_it(self):
+        # Arrange
+        asset = self._make_recitation("Hidden Words")
+        hidden_quality = baker.make(RecitationQuality, asset=asset, name="Hidden", is_visible=False)
+        track = self._add_timing(hidden_quality)
+        RecitationWordTiming.objects.create(track=track, ayah_key="1:1", order=1, start_ms=0, end_ms=400)
+
+        # Act
+        names = self._names("/cms-api/assets/?timing_level=word")
+
+        # Assert
+        self.assertEqual([], names)
+
+    def test_list_asset_filter_by_timing_level_where_other_category_should_leave_it_listed(self):
+        # Arrange
+        self._timed("Ayah Only")
+        self._timed("Word", "word")
+        make_visible(baker.make(Asset, name="Mushaf", category=CategoryChoice.MUSHAF, status=StatusChoice.READY))
+
+        # Act
+        names = self._names("/cms-api/assets/?timing_level=word")
+
+        # Assert
+        self.assertEqual(["Mushaf", "Word"], names)
+
+    def test_list_asset_filter_by_timing_level_where_unknown_value_should_return_validation_error(self):
+        # Arrange
+        self._timed("Ayah Only")
+
+        # Act
+        response = self.client.get("/cms-api/assets/?timing_level=letter", format="json")
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("validation_error", response.json()["error_name"])
+
+    def test_list_asset_filter_by_riwayah_id_should_list_recitations_of_any_of_them(self):
+        # Arrange
+        hafs = self._make_recitation("Hafs")
+        warsh = self._make_recitation("Warsh")
+        self._make_recitation("Qalun")
+
+        # Act
+        names = self._names(f"/cms-api/assets/?riwayah_id={hafs.riwayah_id}&riwayah_id={warsh.riwayah_id}")
+
+        # Assert
+        self.assertEqual(["Hafs", "Warsh"], names)
+
+    def test_list_asset_filter_by_qiraah_id_should_list_recitations_of_that_qiraah(self):
+        # Arrange
+        asim = self._make_recitation("Asim")
+        self._make_recitation("Nafi")
+
+        # Act
+        names = self._names(f"/cms-api/assets/?qiraah_id={asim.qiraah_id}")
+
+        # Assert
+        self.assertEqual(["Asim"], names)
+
+    def _with_bitrate(self, name: str, kbps: int | None, *, visible: bool = True, published: bool = True) -> Asset:
+        asset = self._make_recitation(name)
+        quality = (
+            asset.recitation_qualities.get(is_default=True)
+            if visible
+            else baker.make(RecitationQuality, asset=asset, name="Hidden", is_visible=False)
+        )
+        track = self._add_timing(quality)
+        RecitationSurahTrack.objects.filter(pk=track.pk).update(bitrate_kbps=kbps, is_published=published)
+        return asset
+
+    def test_list_asset_filter_by_min_bitrate_should_list_recitations_with_a_visible_track_at_or_above_it(self):
+        # Arrange
+        self._with_bitrate("High", 256)
+        self._with_bitrate("Exact", 128)
+        self._with_bitrate("Low", 64)
+        self._with_bitrate("Unmeasured", None)
+        self._with_bitrate("Hidden High", 320, visible=False)
+
+        # Act
+        names = self._names("/cms-api/assets/?min_bitrate_kbps=128")
+
+        # Assert
+        self.assertEqual(["Exact", "High"], names)
+
+    def test_list_asset_filter_by_min_bitrate_where_zero_should_return_validation_error(self):
+        # Arrange
+        self._with_bitrate("High", 256)
+
+        # Act
+        response = self.client.get("/cms-api/assets/?min_bitrate_kbps=0", format="json")
+
+        # Assert
+        self.assertEqual(400, response.status_code, response.content)
+        self.assertEqual("validation_error", response.json()["error_name"])
+
+    def test_list_asset_where_recitation_filters_applied_should_not_add_queries_per_asset(self):
+        # Arrange
+        url = "/cms-api/assets/?timing_level=ayah&timing_level=word&min_bitrate_kbps=64&qiraah_id=1&qiraah_id=2"
+        self._with_bitrate("First", 128)
+        with CaptureQueriesContext(connection) as single:
+            self.client.get(url, format="json")
+        for i in range(5):
+            self._with_bitrate(f"More {i}", 128)
+
+        # Act
+        with CaptureQueriesContext(connection) as many:
+            response = self.client.get(url, format="json")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(len(single.captured_queries), len(many.captured_queries))

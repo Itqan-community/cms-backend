@@ -1492,6 +1492,13 @@ The gallery asset list and detail also return `timing_levels`, every level prese
 (`["ayah", "sentence", "word"]`; empty without timings), so a recitation with ayah, sentence and word
 timings shows all three instead of only `word`.
 
+**Gallery recitation filters.** The gallery asset list (`GET /cms-api/assets/`) narrows recitations by
+`?timing_level=` (`ayah`, `sentence`, `word` or `none`; repeated values match any; a level means "has
+that level", not "finest is"), `?riwayah_id=` / `?qiraah_id=` (match any), and `?min_bitrate_kbps=`
+(a published track of a visible quality at or above it). Like `tag` for text assets, these filters
+leave other categories listed. Timing levels reuse the list's `Exists` annotations, bitrate is one more
+`Exists`, so filtering adds no query per row.
+
 **Ayah-timing exports.** `sync_asset_recitations_json_file` writes one `AssetVersion`
 per quality, named after the quality slug, so variants do not overwrite each other's JSON.
 For a quality apps don't get (hidden or unpublished) it withdraws the export instead (see
