@@ -1,3 +1,9 @@
+## v3.9.1 (2026-12-22)
+
+### Perf
+
+- **core**: cache the cms-api assets list for 60 seconds (#689)
+
 ## v3.9.0 (2026-12-21)
 
 ### Feat
