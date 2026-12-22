@@ -433,6 +433,9 @@ MFA_PASSKEY_SIGNUP_ENABLED = True
 MFA_WEBAUTHN_ALLOW_INSECURE_ORIGIN = DEBUG
 MFA_ADAPTER = "apps.users.adapters.MFAAdapter"
 MFA_RECOVERY_CODES_SHOW_ONCE = True
+# Name of the entry an authenticator app adds when it scans the 2FA QR code, and of
+# the site in the browser's passkey prompt. Unset, allauth falls back to the Site name.
+MFA_TOTP_ISSUER = "Fanar"
 
 # WebAuthn Configuration
 WEBAUTHN_RP_ID = config("WEBAUTHN_RP_ID", default="localhost")
