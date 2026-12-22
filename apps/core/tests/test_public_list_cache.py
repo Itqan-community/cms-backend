@@ -94,6 +94,55 @@ class PublicListCacheMiddlewareTest(BaseTestCase):
         self.assertEqual("public, max-age=60", response["Cache-Control"])
         self.assertLessEqual(len(ctx.captured_queries), 3)
 
+    def test_cms_assets_list_where_anonymous_should_be_publicly_cacheable_with_etag(self):
+        # Arrange / Act
+        response = self.client.get("/cms-api/assets/?is_open_access=true&page_size=1000")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual("public, max-age=60", response["Cache-Control"])
+        self.assertTrue(response["ETag"].startswith('"'))
+
+    def test_cms_assets_list_where_anonymous_should_vary_on_tenant(self):
+        # Arrange / Act: a tenant's list is scoped by X-Tenant, so a shared cache must key on it.
+        response = self.client.get("/cms-api/assets/")
+
+        # Assert
+        self.assertIn("x-tenant", [v.strip().lower() for v in response["Vary"].split(",")])
+
+    def test_cms_assets_list_where_tenant_scoped_by_header_should_be_private(self):
+        # Arrange: the list is filtered to this publisher, so it must never be stored as the shared copy.
+        domain = baker.make("publishers.Domain", domain="tenant.example.com")
+
+        # Act
+        response = self.client.get("/cms-api/assets/", headers={"X-Tenant": domain.domain})
+
+        # Assert: an explicit non-shareable header, not a missing one a cache rule could fill with its default TTL.
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual("private, max-age=60", response["Cache-Control"])
+
+    def test_cms_assets_list_where_tenant_scoped_by_origin_only_should_be_private(self):
+        # Arrange: a tenant site that sends only its Origin (no X-Tenant) is scoped the same way.
+        domain = baker.make("publishers.Domain", domain="tenant.example.com")
+
+        # Act
+        response = self.client.get("/cms-api/assets/", headers={"Origin": f"https://{domain.domain}"})
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual("private, max-age=60", response["Cache-Control"])
+
+    def test_public_list_where_tenant_header_sent_should_stay_public_for_unscoped_lists(self):
+        # Arrange: /recitations/ never filters by tenant, so a tenant site keeps its shared cache.
+        domain = baker.make("publishers.Domain", domain="tenant.example.com")
+
+        # Act
+        response = self.client.get("/recitations/", headers={"X-Tenant": domain.domain})
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual("public, max-age=60", response["Cache-Control"])
+
     def test_non_list_endpoint_should_keep_its_own_cache_header(self):
         # Arrange / Act
         response = self.client.get("/recitations/999999/")
@@ -109,6 +158,9 @@ class PublicListCacheMiddlewareTest(BaseTestCase):
             "/reciters/": True,
             "/riwayahs/": True,
             "/packages/": True,
+            "/cms-api/assets/": True,
+            "/cms-api/assets/12/": False,
+            "/cms-api/assets/12/usage-counts/": False,
             "/recitations/12/": False,
             "/packages/me/": False,
             "/tenant/recitations/": False,
