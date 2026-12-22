@@ -7,7 +7,7 @@ import logging
 from typing import TypedDict
 
 from django.db import transaction
-from django.utils.translation import get_language, gettext_lazy as _
+from django.utils.translation import gettext_lazy as _
 from simple_history.utils import bulk_create_with_history, bulk_update_with_history
 
 from apps.content.models import (
@@ -30,7 +30,7 @@ from apps.content.services.admin.timing_file_format import (
     read_meta,
     riwayah_code_of,
 )
-from apps.core.mixins.constants import QURAN_SURAHS
+from apps.content.surah_names import localized_surah_name
 from apps.core.ninja_utils.errors import ItqanError
 
 logger = logging.getLogger(__name__)
@@ -171,12 +171,6 @@ def _parse_words(
             )
         )
     return rows, skipped
-
-
-def _surah_name(surah_number: int) -> str:
-    """The surah's name in the request's language (Al-Mulk / الملك)."""
-    surah = QURAN_SURAHS[surah_number]
-    return surah["name"] if (get_language() or "").startswith("ar") else surah["name_en"]
 
 
 def _word_orders(words: list[dict]) -> list[int]:
@@ -398,7 +392,7 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
                         _(
                             "The timings of {surah} changed after this file was downloaded. "
                             "Download them again and redo your changes."
-                        ).format(surah=_surah_name(surah_number))
+                        ).format(surah=localized_surah_name(surah_number))
                     )
 
                 to_create: list[RecitationAyahTiming] = []
@@ -470,7 +464,7 @@ def bulk_upload_recitation_ayah_timestamps(asset_id: int, files: Iterable, quali
                             _(
                                 "This file moves ayahs of {surah} but leaves out its word or sentence "
                                 "timings, which would be deleted. Download the word level and edit that."
-                            ).format(surah=_surah_name(surah_number))
+                            ).format(surah=localized_surah_name(surah_number))
                         )
                 words_total += _replace_finer_timings(track, parsed, times_changed, words=True)
                 sentences_total += _replace_finer_timings(track, parsed, times_changed, words=False)
