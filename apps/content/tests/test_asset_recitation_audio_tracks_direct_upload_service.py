@@ -7,7 +7,7 @@ from urllib.parse import unquote
 
 from django.conf import settings
 from django.db import IntegrityError
-from django.utils import timezone
+from django.utils import timezone, translation
 from model_bakery import baker
 
 from apps.content.models import (
@@ -24,7 +24,9 @@ from apps.content.services.admin import asset_recitation_audio_tracks_direct_upl
 from apps.content.services.admin.asset_recitation_audio_tracks_direct_upload_service import (
     AssetRecitationAudioTracksDirectUploadService,
 )
+from apps.content.services.mp3_length_header import AUDIO_HEAD_BYTES
 from apps.content.tasks import generate_track_qualities_task
+from apps.content.tests.mp3_bytes import mp3
 from apps.core.ninja_utils.errors import ItqanError
 from apps.core.tests.base import BaseTestCase
 from apps.core.uploads import draft_state_digest
@@ -251,7 +253,7 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
                 duration_ms=1559230,
             )
 
-        # Assert — frontend-provided values stored, no R2 reads triggered
+        # Assert — frontend-provided values stored; R2 is read only for the start of the file (length header)
         track = RecitationSurahTrack.objects.get(audio_file=key)
         self.assertEqual(5242880, track.size_bytes)
         self.assertEqual(1559230, track.duration_ms)
@@ -264,7 +266,7 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
         self.assertEqual(key, result["key"])
 
         s3.head_object.assert_not_called()
-        s3.get_object.assert_not_called()
+        self.assertTrue(all("Range" in call.kwargs for call in s3.get_object.call_args_list))
         mock_get_duration.assert_not_called()
 
     def test_finish_upload_where_track_created_should_queue_waveform_peaks_after_commit(self):
@@ -389,7 +391,9 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
         s3.head_object.return_value = {"ContentLength": 123}
         body = Mock()
         body.iter_chunks.return_value = iter([b"mp3-", b"bytes"])
-        s3.get_object.return_value = {"Body": body}
+        head_body = Mock()
+        head_body.read.return_value = mp3(length_header=b"Info")
+        s3.get_object.side_effect = lambda **kwargs: {"Body": head_body if "Range" in kwargs else body}
 
         def get_duration(audio_file: BinaryIO) -> int:
             self.assertEqual(b"mp3-bytes", audio_file.read())
@@ -423,7 +427,7 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
 
         self.assertEqual(123, result["sizeBytes"])
         s3.head_object.assert_called_once()
-        s3.get_object.assert_called_once()
+        self.assertEqual(2, s3.get_object.call_count)  # the length-header check's range read, then the whole file
         body.iter_chunks.assert_called_once_with(chunk_size=service._DOWNLOAD_CHUNK_SIZE)
         body.close.assert_called_once_with()
 
@@ -883,3 +887,145 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
         # Assert
         abort_upload.assert_called_once_with(key="media/uploads/assets/1/recitations/001.mp3", upload_id="old-1")
         self.assertEqual(1, result["abortedUploads"])
+
+    # B44: MP3s with no Xing/Info length header are refused at finish.
+
+    def _s3_serving(self, data: bytes) -> Mock:
+        """An R2 client whose object is ``data``, answering range reads the way R2 does."""
+        s3 = Mock()
+        s3.complete_multipart_upload.return_value = {}
+
+        def get_object(Bucket: str, Key: str, Range: str) -> dict:
+            start, end = (int(n) for n in Range.removeprefix("bytes=").split("-"))
+            body = Mock()
+            body.read.return_value = data[start : end + 1]
+            return {"Body": body}
+
+        s3.get_object.side_effect = get_object
+        return s3
+
+    def test_finish_upload_where_mp3_has_no_length_header_should_refuse_it_and_delete_the_object(self):
+        # Arrange
+        asset, quality = self._make_asset_with_default_quality()
+        key = f"uploads/assets/{asset.id}/recitations/{quality.id}/067-aaaaaaaaaaaa.mp3"
+        s3 = self._s3_serving(mp3())
+        service = AssetRecitationAudioTracksDirectUploadService()
+
+        # Act
+        with (
+            patch.object(service, "_get_s3_client", return_value=s3),
+            translation.override("en"),
+            self.assertRaises(ItqanError) as ctx,
+        ):
+            service.finish_upload(
+                key=key,
+                upload_id="u",
+                parts=[{"ETag": "e", "PartNumber": 1}],
+                asset_id=asset.id,
+                filename="067.mp3",
+                duration_ms=1000,
+                size_bytes=10,
+                generation_bitrates_kbps=[],
+            )
+
+        # Assert
+        error = ctx.exception
+        self.assertEqual(("mp3_length_header_missing", 400), (error.error_name, error.status_code))
+        self.assertTrue(error.message.startswith("Al-Mulk: "))
+        self.assertEqual(67, error.extra["surah_number"])
+        self.assertTrue(error.extra["fix_url"].startswith("https://"))
+        s3.delete_object.assert_called_once_with(Bucket=settings.CLOUDFLARE_R2_BUCKET, Key=f"media/{key}")
+        self.assertFalse(RecitationSurahTrack.objects.filter(asset=asset).exists())
+
+    def test_finish_upload_where_mp3_has_no_length_header_should_name_the_surah_in_arabic(self):
+        # Arrange
+        asset, quality = self._make_asset_with_default_quality()
+        key = f"uploads/assets/{asset.id}/recitations/{quality.id}/067-aaaaaaaaaaaa.mp3"
+        service = AssetRecitationAudioTracksDirectUploadService()
+
+        # Act
+        with (
+            patch.object(service, "_get_s3_client", return_value=self._s3_serving(mp3())),
+            translation.override("ar"),
+            self.assertRaises(ItqanError) as ctx,
+        ):
+            service.finish_upload(
+                key=key,
+                upload_id="u",
+                parts=[{"ETag": "e", "PartNumber": 1}],
+                asset_id=asset.id,
+                filename="067.mp3",
+                duration_ms=1000,
+                size_bytes=10,
+                generation_bitrates_kbps=[],
+            )
+
+        # Assert
+        self.assertTrue(ctx.exception.message.startswith("الملك"))
+        self.assertIn("ترويسة", ctx.exception.message)
+
+    def test_finish_upload_where_replacement_has_no_length_header_should_keep_the_draft_track(self):
+        # Arrange
+        asset, quality = self._make_asset_with_default_quality()
+        old = baker.make(RecitationSurahTrack, asset=asset, quality=quality, surah_number=1, audio_file="old/001.mp3")
+        baker.make(RecitationAyahTiming, track=old)
+        key = self._replacing_key(asset, quality, "e1e1e1e1e1e1", old.pk)
+
+        # Act
+        with self.assertRaises(ItqanError) as ctx:
+            self._finish_replacing(asset, quality, key, self._s3_serving(mp3()))
+
+        # Assert
+        self.assertEqual("mp3_length_header_missing", ctx.exception.error_name)
+        self.assertTrue(RecitationSurahTrack.objects.filter(pk=old.pk).exists())
+        self.assertTrue(RecitationAyahTiming.objects.filter(track_id=old.pk).exists())
+
+    def test_finish_upload_where_mp3_has_a_length_header_should_create_the_track_from_one_range_read(self):
+        # Arrange
+        asset, quality = self._make_asset_with_default_quality()
+        key = f"uploads/assets/{asset.id}/recitations/{quality.id}/001-aaaaaaaaaaaa.mp3"
+        s3 = self._s3_serving(mp3(length_header=b"Info", id3_payload_bytes=2000))
+
+        # Act
+        with self.captureOnCommitCallbacks(execute=False):
+            self._finish_replacing(asset, quality, key, s3, allow_replace=False)
+
+        # Assert
+        self.assertTrue(RecitationSurahTrack.objects.filter(audio_file=key).exists())
+        s3.get_object.assert_called_once_with(
+            Bucket=settings.CLOUDFLARE_R2_BUCKET, Key=f"media/{key}", Range=f"bytes=0-{AUDIO_HEAD_BYTES - 1}"
+        )
+        s3.delete_object.assert_not_called()
+
+    def test_finish_upload_where_a_large_cover_precedes_the_audio_should_read_from_where_the_audio_starts(self):
+        # Arrange (a 600 KB cover picture in the ID3 tag; the audio has no length header)
+        asset, quality = self._make_asset_with_default_quality()
+        key = f"uploads/assets/{asset.id}/recitations/{quality.id}/001-aaaaaaaaaaaa.mp3"
+        data = mp3(id3_payload_bytes=600_000, frames=400)
+        s3 = self._s3_serving(data)
+
+        # Act
+        with self.assertRaises(ItqanError) as ctx:
+            self._finish_replacing(asset, quality, key, s3, allow_replace=False)
+
+        # Assert
+        self.assertEqual("mp3_length_header_missing", ctx.exception.error_name)
+        self.assertEqual(
+            ["bytes=0-" + str(AUDIO_HEAD_BYTES - 1), f"bytes=600010-{600010 + AUDIO_HEAD_BYTES - 1}"],
+            [call.kwargs["Range"] for call in s3.get_object.call_args_list],
+        )
+
+    def test_finish_upload_where_the_start_of_the_file_cannot_be_read_should_keep_the_upload(self):
+        # Arrange
+        asset, quality = self._make_asset_with_default_quality()
+        key = f"uploads/assets/{asset.id}/recitations/{quality.id}/001-aaaaaaaaaaaa.mp3"
+        s3 = Mock()
+        s3.get_object.side_effect = RuntimeError("R2 is down")
+
+        # Act
+        with self.captureOnCommitCallbacks(execute=False):
+            self._finish_replacing(asset, quality, key, s3, allow_replace=False)
+
+        # Assert
+        self.assertTrue(RecitationSurahTrack.objects.filter(audio_file=key).exists())
+        s3.delete_object.assert_not_called()
