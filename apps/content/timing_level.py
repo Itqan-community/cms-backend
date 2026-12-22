@@ -20,6 +20,9 @@ TimingLevel = Literal["ayah", "word", "sentence"]
 TIMING_LEVEL_DESCRIPTION = (
     "Finest timing the recitation has: `word`, `sentence` (breath groups) or `ayah`; null without timings."
 )
+TIMING_LEVELS_DESCRIPTION = (
+    "Every timing level the recitation has, coarsest first (`ayah`, `sentence`, `word`); empty without timings."
+)
 
 
 def _timings_exists(model: type[Model], *, visible_qualities_only: bool) -> Exists:
@@ -66,6 +69,16 @@ def timing_level(
     if has_sentence_timings:
         return "sentence"
     return "ayah" if has_ayah_timings else None
+
+
+def timing_levels_of(obj: object) -> list[TimingLevel]:
+    """Every level of an asset annotated with `timing_level_annotations`, coarsest first."""
+    flags = (
+        ("ayah", getattr(obj, "has_ayah_timings", False)),
+        ("sentence", getattr(obj, "has_sentence_timings", False)),
+        ("word", getattr(obj, "has_word_timings", False)),
+    )
+    return [level for level, present in flags if present]
 
 
 def timing_level_of(obj: object, *, has_ayah_timings: bool | None = None) -> TimingLevel | None:
