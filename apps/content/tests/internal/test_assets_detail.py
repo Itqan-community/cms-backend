@@ -10,6 +10,7 @@ from apps.content.models import (
     MushafLayout,
     RecitationAyahTiming,
     RecitationQuality,
+    RecitationSentenceTiming,
     RecitationSurahTrack,
     RecitationWordTiming,
     StatusChoice,
@@ -669,3 +670,29 @@ class DetailAssetAvailableLanguagesTest(BaseTestCase):
         # Assert
         self.assertEqual(200, response.status_code, response.content)
         self.assertIsNone(response.json()["timing_level"])
+
+    def test_detail_assets_where_recitation_has_ayah_sentence_and_word_timings_should_list_every_level(self):
+        # Arrange
+        asset = self._timed_recitation()
+        track = RecitationSurahTrack.objects.get(asset=asset)
+        RecitationWordTiming.objects.create(track=track, ayah_key="1:1", order=1, start_ms=0, end_ms=400)
+        RecitationSentenceTiming.objects.create(track=track, index=1, start_ayah=1, end_ayah=1, start_ms=0, end_ms=1000)
+
+        # Act
+        response = self.client.get(f"/cms-api/assets/{asset.id}/", format="json")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(["ayah", "sentence", "word"], response.json()["timing_levels"])
+        self.assertEqual("word", response.json()["timing_level"])
+
+    def test_detail_assets_where_timings_only_in_hidden_quality_should_list_no_timing_levels(self):
+        # Arrange
+        asset = self._timed_recitation(visible=False)
+
+        # Act
+        response = self.client.get(f"/cms-api/assets/{asset.id}/", format="json")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual([], response.json()["timing_levels"])

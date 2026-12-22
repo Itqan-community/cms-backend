@@ -11,6 +11,7 @@ from apps.content.models import (
     MushafLayout,
     RecitationAyahTiming,
     RecitationQuality,
+    RecitationSentenceTiming,
     RecitationWordTiming,
     StatusChoice,
 )
@@ -929,3 +930,39 @@ class ListAssetTest(ServeNewRecitationsMixin, BaseTestCase):
         # Assert
         self.assertEqual(200, response.status_code, response.content)
         self.assertIsNone(response.json()["results"][0]["timing_level"])
+
+    # ── Timing levels and recitation filters (B48) ────────────
+
+    def _timed(self, name: str, *levels: str) -> Asset:
+        """A recitation with ayah timings, plus the sentence / word timings named in ``levels``."""
+        asset = self._make_recitation(name)
+        track = self._add_timing(asset.recitation_qualities.get(is_default=True))
+        if "sentence" in levels:
+            RecitationSentenceTiming.objects.create(
+                track=track, index=1, start_ayah=1, end_ayah=1, start_ms=0, end_ms=1000
+            )
+        if "word" in levels:
+            RecitationWordTiming.objects.create(track=track, ayah_key="1:1", order=1, start_ms=0, end_ms=400)
+        return asset
+
+    def test_list_asset_where_recitation_has_every_timing_level_should_list_them_coarsest_first(self):
+        # Arrange
+        self._timed("All Levels", "sentence", "word")
+
+        # Act
+        response = self.client.get("/cms-api/assets/", format="json")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(["ayah", "sentence", "word"], response.json()["results"][0]["timing_levels"])
+
+    def test_list_asset_where_no_timings_should_list_empty_timing_levels(self):
+        # Arrange
+        self._make_recitation("Untimed")
+
+        # Act
+        response = self.client.get("/cms-api/assets/", format="json")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual([], response.json()["results"][0]["timing_levels"])
