@@ -23,7 +23,7 @@ from apps.usage_tracking.middlewares.app_tagging import APP_HEADER, APP_HEADERS
 PUBLIC_LIST_MAX_AGE = 60
 
 # Anonymous-safe lists: the same body for every anonymous caller.
-_PUBLIC_LIST_PATHS = re.compile(r"^/(?:recitations|reciters|riwayahs|packages)/$")
+_PUBLIC_LIST_PATHS = re.compile(r"^/(?:recitations|reciters|riwayahs|packages|cms-api/assets)/$")
 
 
 def is_public_list_path(path: str) -> bool:
@@ -44,6 +44,8 @@ class PublicListCacheMiddleware:
             or response.status_code != 200
             or response.streaming
             or not is_public_list_path(request.path)
+            # A tenant's list is filtered to its publisher (X-Tenant or Origin), which a shared cache cannot key on.
+            or getattr(request, "publisher", None) is not None
         ):
             return response
         # Signed-in callers can get per-user fields (e.g. `access` on /packages/).
@@ -51,8 +53,8 @@ class PublicListCacheMiddleware:
         personal = response.has_header(APP_HEADER) or bool(user and user.is_authenticated)
         scope = "private" if personal else "public"
         response["Cache-Control"] = f"{scope}, max-age={PUBLIC_LIST_MAX_AGE}"
-        # The body depends on the key (app tagging, per-user fields), so shared caches key on it too.
-        patch_vary_headers(response, ("X-API-Key",))
+        # The body depends on the key (app tagging, per-user fields) and on the tenant, so shared caches key on both.
+        patch_vary_headers(response, ("X-API-Key", "X-Tenant"))
         set_response_etag(response)
         conditional = get_conditional_response(request, etag=response["ETag"], response=response)
         # A 304 is a fresh response; keep the app header Logpush attributes the call by.
