@@ -1,7 +1,7 @@
 import logging
-from typing import Annotated
+from typing import Annotated, Literal
 
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from ninja import FilterLookup, FilterSchema, Query, Schema
 from ninja.pagination import paginate
 from pydantic import Field
@@ -12,6 +12,7 @@ from apps.content.models import (
     AssetTemplateChoice,
     CategoryChoice,
     LicenseChoice,
+    RecitationSurahTrack,
     StatusChoice,
     consumer_visible_q,
 )
@@ -82,6 +83,23 @@ class ListAssetOut(Schema):
         return timing_levels_of(obj)
 
 
+TimingLevelFilter = Literal["ayah", "sentence", "word", "none"]
+
+# `?timing_level=` value -> the condition on the `timing_level_annotations` of the list.
+_TIMING_LEVEL_Q: dict[str, Q] = {
+    "ayah": Q(has_ayah_timings=True),
+    "sentence": Q(has_sentence_timings=True),
+    "word": Q(has_word_timings=True),
+    "none": Q(has_ayah_timings=False, has_sentence_timings=False, has_word_timings=False),
+}
+
+
+def _other_categories_or(recitation_q: Q) -> Q:
+    """A recitation filter narrows the recitations and leaves other categories alone, like
+    ``tag`` does for text assets."""
+    return ~Q(category=CategoryChoice.RECITATION) | (Q(category=CategoryChoice.RECITATION) & recitation_q)
+
+
 class AssetFilter(FilterSchema):
     category: Annotated[list[CategoryFilter] | None, FilterLookup(q="category__in")] = None
     tag: list[str] | None = None
@@ -89,6 +107,50 @@ class AssetFilter(FilterSchema):
     publisher_id: Annotated[int | None, FilterLookup(q="publisher")] = None
     reciter_id: Annotated[int | None, FilterLookup(q="reciter")] = None
     is_open_access: Annotated[bool | None, FilterLookup(q="is_open_access")] = None
+    timing_level: list[TimingLevelFilter] | None = Field(
+        None,
+        description="Recitations that have any of these timing levels (`none`: no timings at all). "
+        "Only published timings of visible qualities count. Other categories are not filtered.",
+    )
+    riwayah_id: list[int] | None = Field(
+        None, description="Recitations of any of these riwayahs. Other categories are not filtered."
+    )
+    qiraah_id: list[int] | None = Field(
+        None, description="Recitations of any of these qiraahs. Other categories are not filtered."
+    )
+    min_bitrate_kbps: int | None = Field(
+        None,
+        ge=1,
+        description="Recitations with a visible, published quality whose audio is at least this bitrate (kbps). "
+        "Other categories are not filtered.",
+    )
+
+    def filter_timing_level(self, value: list[str] | None) -> Q:
+        if not value:
+            return Q()
+        levels = Q()
+        for level in dict.fromkeys(value):
+            levels |= _TIMING_LEVEL_Q[level]
+        return _other_categories_or(levels)
+
+    def filter_riwayah_id(self, value: list[int] | None) -> Q:
+        if not value:
+            return Q()
+        return _other_categories_or(Q(riwayah_id__in=value))
+
+    def filter_qiraah_id(self, value: list[int] | None) -> Q:
+        if not value:
+            return Q()
+        return _other_categories_or(Q(qiraah_id__in=value))
+
+    def filter_min_bitrate_kbps(self, value: int | None) -> Q:
+        if value is None:
+            return Q()
+        # Same rows consumers are served: published tracks of visible qualities (B40).
+        tracks = RecitationSurahTrack.objects.filter(
+            asset=OuterRef("pk"), is_published=True, quality__is_visible=True, bitrate_kbps__gte=value
+        )
+        return _other_categories_or(Q(Exists(tracks)))
 
     def filter_tag(self, value: list[str] | None) -> Q:
         """Narrow the text assets to these tags and leave other categories alone, so
