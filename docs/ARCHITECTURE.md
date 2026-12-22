@@ -1488,6 +1488,9 @@ It is `word` when the recitation has any `RecitationWordTiming` row, else `sente
 the finer rows come from alignment files that carry words and breath groups.
 It is read from `Exists` annotations (`timing_level_annotations`; on the portal list the ayah part
 comes from `timed_ayahs_count`), so a list adds no query per row. Consumer surfaces count only visible qualities; the portal counts all.
+The gallery asset list and detail also return `timing_levels`, every level present, coarsest first
+(`["ayah", "sentence", "word"]`; empty without timings), so a recitation with ayah, sentence and word
+timings shows all three instead of only `word`.
 
 **Ayah-timing exports.** `sync_asset_recitations_json_file` writes one `AssetVersion`
 per quality, named after the quality slug, so variants do not overwrite each other's JSON.
