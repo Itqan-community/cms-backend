@@ -16,7 +16,14 @@ from apps.content.models import (
     consumer_visible_q,
 )
 from apps.content.shelf_schemas import AssetShelfOut
-from apps.content.timing_level import TIMING_LEVEL_DESCRIPTION, TimingLevel, timing_level_annotations, timing_level_of
+from apps.content.timing_level import (
+    TIMING_LEVEL_DESCRIPTION,
+    TIMING_LEVELS_DESCRIPTION,
+    TimingLevel,
+    timing_level_annotations,
+    timing_level_of,
+    timing_levels_of,
+)
 from apps.core.ninja_utils.ordering_base import ordering
 from apps.core.ninja_utils.request import Request
 from apps.core.ninja_utils.router import ItqanRouter
@@ -59,6 +66,7 @@ class ListAssetOut(Schema):
     mushaf_layout: AssetMushafLayoutOut | None = None
     has_ayah_timings: bool
     timing_level: TimingLevel | None = Field(None, description=TIMING_LEVEL_DESCRIPTION)
+    timing_levels: list[TimingLevel] = Field(default_factory=list, description=TIMING_LEVELS_DESCRIPTION)
     shelf: AssetShelfOut | None = Field(
         None,
         description="Set for a community package, published on a publisher's shelf without Itqan review: "
@@ -68,6 +76,10 @@ class ListAssetOut(Schema):
     @staticmethod
     def resolve_timing_level(obj: Asset) -> TimingLevel | None:
         return timing_level_of(obj)
+
+    @staticmethod
+    def resolve_timing_levels(obj: Asset) -> list[TimingLevel]:
+        return timing_levels_of(obj)
 
 
 class AssetFilter(FilterSchema):
