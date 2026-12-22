@@ -3,6 +3,7 @@ Tests for Django Allauth integration (adapters and forms)
 """
 
 import secrets
+from urllib.parse import parse_qs, unquote, urlparse
 
 from allauth.core import context as allauth_context
 from allauth.socialaccount.models import SocialAccount, SocialApp, SocialLogin
@@ -16,7 +17,7 @@ import pytest
 
 from apps.core.tests.base import BaseTestCase
 from apps.core.tests.test_email_templates import arabic_catalog_is_compiled
-from apps.users.adapters import AccountAdapter, SocialAccountAdapter
+from apps.users.adapters import AccountAdapter, MFAAdapter, SocialAccountAdapter
 from apps.users.forms import UserSignupForm, UserSocialSignupForm
 from apps.users.models import LanguageChoice, User
 
@@ -285,3 +286,33 @@ class UserSocialSignupFormTestCase(BaseTestCase):
 
         # Name should remain unchanged
         self.assertEqual(saved_user.name, "Original Name")
+
+
+class MFAAdapterTestCase(BaseTestCase):
+    """The authenticator-app entry and the passkey prompt show the product name (C22)."""
+
+    def setUp(self):
+        # A site name other than Fanar proves the adapter does not fall back to it.
+        Site.objects.filter(pk=1).update(name="Itqan CMS")
+        Site.objects.clear_cache()
+        self.adapter = MFAAdapter()
+        self.request = RequestFactory().get("/")
+
+    def tearDown(self):
+        Site.objects.clear_cache()
+
+    def test_totp_url_issuer_is_fanar(self):
+        user = User(email="totp@example.com")
+        with allauth_context.request_context(self.request):
+            url = self.adapter.build_totp_url(user, "JBSWY3DPEHPK3PXP")
+
+        parsed = urlparse(url)
+        self.assertEqual(parsed.scheme, "otpauth")
+        self.assertEqual(unquote(parsed.path), "/totp@example.com")
+        self.assertEqual(parse_qs(parsed.query)["issuer"], ["Fanar"])
+
+    def test_passkey_relying_party_name_is_fanar(self):
+        with allauth_context.request_context(self.request):
+            entity = self.adapter.get_public_key_credential_rp_entity()
+
+        self.assertEqual(entity["name"], "Fanar")
