@@ -122,5 +122,7 @@ class MFAAdapter(DefaultMFAAdapter):
     def get_public_key_credential_rp_entity(self) -> dict[str, str]:
         return {
             "id": settings.WEBAUTHN_RP_ID,
-            "name": self._get_site_name(),
+            # Display name in the passkey prompt; only the RP id binds credentials,
+            # so changing it leaves existing passkeys working.
+            "name": settings.MFA_TOTP_ISSUER,
         }
