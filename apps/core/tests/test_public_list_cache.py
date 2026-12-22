@@ -110,17 +110,38 @@ class PublicListCacheMiddlewareTest(BaseTestCase):
         # Assert
         self.assertIn("x-tenant", [v.strip().lower() for v in response["Vary"].split(",")])
 
-    def test_cms_assets_list_where_tenant_scoped_should_not_be_cached(self):
+    def test_cms_assets_list_where_tenant_scoped_by_header_should_be_private(self):
         # Arrange: the list is filtered to this publisher, so it must never be stored as the shared copy.
         domain = baker.make("publishers.Domain", domain="tenant.example.com")
 
         # Act
         response = self.client.get("/cms-api/assets/", headers={"X-Tenant": domain.domain})
 
+        # Assert: an explicit non-shareable header, not a missing one a cache rule could fill with its default TTL.
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual("private, max-age=60", response["Cache-Control"])
+
+    def test_cms_assets_list_where_tenant_scoped_by_origin_only_should_be_private(self):
+        # Arrange: a tenant site that sends only its Origin (no X-Tenant) is scoped the same way.
+        domain = baker.make("publishers.Domain", domain="tenant.example.com")
+
+        # Act
+        response = self.client.get("/cms-api/assets/", headers={"Origin": f"https://{domain.domain}"})
+
         # Assert
         self.assertEqual(200, response.status_code, response.content)
-        self.assertNotIn("public", response.get("Cache-Control", ""))
-        self.assertNotIn("ETag", response)
+        self.assertEqual("private, max-age=60", response["Cache-Control"])
+
+    def test_public_list_where_tenant_header_sent_should_stay_public_for_unscoped_lists(self):
+        # Arrange: /recitations/ never filters by tenant, so a tenant site keeps its shared cache.
+        domain = baker.make("publishers.Domain", domain="tenant.example.com")
+
+        # Act
+        response = self.client.get("/recitations/", headers={"X-Tenant": domain.domain})
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual("public, max-age=60", response["Cache-Control"])
 
     def test_non_list_endpoint_should_keep_its_own_cache_header(self):
         # Arrange / Act
