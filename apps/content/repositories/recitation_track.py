@@ -55,6 +55,20 @@ class RecitationTrackRepository:
             qs = qs.select_for_update(of=("self",))
         return list(qs)
 
+    def get_uploaded_track_audio(self, asset_ids: list[int] | None = None) -> list[tuple[int, int, int, int, str]]:
+        """(track id, asset id, quality id, surah number, audio file name) of every uploaded track with audio.
+
+        Generated lower-bitrate copies are left out: ffmpeg writes them with a length header.
+        """
+        tracks = RecitationSurahTrack.objects.filter(generated_from__isnull=True).exclude(audio_file="")
+        if asset_ids:
+            tracks = tracks.filter(asset_id__in=asset_ids)
+        return list(
+            tracks.order_by("asset_id", "quality_id", "surah_number", "id").values_list(
+                "id", "asset_id", "quality_id", "surah_number", "audio_file"
+            )
+        )
+
     def get_generated_tracks_of(self, source_ids: list[int], exclude_ids: list[int]) -> list[RecitationSurahTrack]:
         """The generated copies of ``source_ids`` (row-locked; call inside a transaction), minus ``exclude_ids``."""
         if not source_ids:

@@ -468,6 +468,17 @@ class AssetRecitationAudioTracksDirectUploadService:
         with closing(obj["Body"]) as body:
             return body.read()
 
+    def read_length_header(self, s3: Any, r2_key: str) -> LengthHeader:
+        """Whether the stored MP3 at ``r2_key`` starts with a length header, from one or two range reads."""
+        head = self._read_range(s3, r2_key, 0, AUDIO_HEAD_BYTES)
+        audio_start = id3v2_size(head)
+        if audio_start and len(head) == AUDIO_HEAD_BYTES and len(head) < audio_start + AUDIO_HEAD_BYTES:
+            # A large tag (a cover picture) and more file after what was read: read from where the audio starts.
+            head = self._read_range(s3, r2_key, audio_start, AUDIO_HEAD_BYTES)
+        else:
+            head = head[audio_start:]
+        return length_header(head)
+
     def _check_length_header(self, s3: Any, r2_key: str, surah_number: int) -> None:
         """Refuse an MP3 whose first audio frame is no Xing/Info/VBRI length header (B44).
 
@@ -477,14 +488,7 @@ class AssetRecitationAudioTracksDirectUploadService:
         file. The caller deletes the refused object, and the surah's existing track is untouched.
         """
         try:
-            head = self._read_range(s3, r2_key, 0, AUDIO_HEAD_BYTES)
-            audio_start = id3v2_size(head)
-            if audio_start and len(head) == AUDIO_HEAD_BYTES and len(head) < audio_start + AUDIO_HEAD_BYTES:
-                # A large tag (a cover picture) and more file after what was read: read from where the audio starts.
-                head = self._read_range(s3, r2_key, audio_start, AUDIO_HEAD_BYTES)
-            else:
-                head = head[audio_start:]
-            status = length_header(head)
+            status = self.read_length_header(s3, r2_key)
         except Exception as e:
             logger.warning(f"Could not check the MP3 length header of {r2_key}; keeping the upload: {e}")
             return

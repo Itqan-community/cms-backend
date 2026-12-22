@@ -1524,6 +1524,8 @@ which adds the header without re-encoding). Without the header players reckon th
 the bitrate; Sound Forge exports come out 0.23% short and seeking drifts from the ayah timings.
 The refused object is deleted and a replacement upload leaves the surah's draft track as it was.
 If storage cannot be read for the check, the upload is kept and a warning logged.
+`python manage.py report_mp3_length_headers [--asset <id>] [--all-rows]` lists the uploaded
+tracks stored before the check that have no header (CSV, read-only: range reads only).
 
 **Track waveform peaks.** The portal's timestamp editor draws each track's waveform from
 `RecitationSurahTrack.waveform_peaks`, computed on a worker instead of decoding the MP3 in
