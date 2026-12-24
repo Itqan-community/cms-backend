@@ -3,13 +3,18 @@ from __future__ import annotations
 import logging
 
 from django.conf import settings
+from django.contrib.auth.models import Permission
+from django.contrib.contenttypes.models import ContentType
 from django.utils.functional import lazy
 from django.utils.text import format_lazy
 from django.utils.translation import gettext_lazy as _
+from plain_permissions.models import Permission as CustomPermission
 
 from apps.content.models import ContentIssueReport, ContentIssueReportComment
 from apps.content.services.issue_context import format_issue_context
+from apps.core.permissions import PermissionChoice
 from apps.core.services.email import email_service
+from apps.publishers.models import PublisherMember
 
 logger = logging.getLogger(__name__)
 
@@ -99,3 +104,74 @@ class IssueReportNotificationService:
             },
         )
         logger.info(f"Issue comment notification sent [report_id={report.pk}, comment_id={comment_id}]")
+
+    def notify_reporter_replied(self, comment_id: int) -> None:
+        """Email the reporter's reply to the publisher's members who can answer issue reports.
+
+        Falls back to the publisher's contact address when no member can; the reporter's own
+        address is never sent.
+        """
+        try:
+            comment = ContentIssueReportComment.objects.select_related("report__asset__publisher").get(pk=comment_id)
+        except ContentIssueReportComment.DoesNotExist:
+            logger.warning(f"ContentIssueReportComment not found, skipping email [comment_id={comment_id}]")
+            return
+
+        report = comment.report
+        asset = report.asset
+        if asset is None:
+            logger.info(f"Report has no asset, skipping [report_id={report.pk}, comment_id={comment_id}]")
+            return
+        publisher = asset.publisher
+        recipients = self._reply_recipients(publisher.pk, report.reporter_id) or (
+            [publisher.contact_email] if publisher.contact_email else []
+        )
+        if not recipients:
+            logger.warning(
+                f"No publisher recipient for the reporter's reply, skipping [report_id={report.pk}, comment_id={comment_id}]"
+            )
+            return
+
+        portal_base = getattr(settings, "FRONTEND_BASE_URL", "").rstrip("/")
+        email_service.send_email(
+            subject=format_lazy(_("The reporter replied to the issue report for {asset_name}"), asset_name=asset.name),
+            recipients=recipients,
+            template="emails/issue_reporter_reply.html",
+            context={
+                "publisher_name": publisher.name,
+                "asset_name": asset.name,
+                "context_label": lazy(format_issue_context, str)(report.context) if report.context else "",
+                "comment_body": comment.body,
+                "issue_url": f"{portal_base}/admin/issues/{report.pk}",
+            },
+        )
+        logger.info(
+            f"Issue reporter reply notification sent [report_id={report.pk}, comment_id={comment_id}, "
+            f"recipients={len(recipients)}]"
+        )
+
+    @staticmethod
+    def _reply_recipients(publisher_id: int, reporter_id: int | None) -> list[str]:
+        """Emails of the publisher's active members whose role grants ``portal_reply_issue_reports``, in one query.
+
+        Roles store their permissions already expanded with what they imply, and nothing implies
+        the reply permission, so matching the codename is complete.
+        """
+        role_ids = Permission.objects.filter(
+            content_type=ContentType.objects.get_for_model(CustomPermission),
+            codename=PermissionChoice.PORTAL_REPLY_ISSUE_REPORTS,
+        ).values("group")
+        emails = (
+            PublisherMember.objects.filter(
+                publisher_id=publisher_id,
+                status=PublisherMember.StatusChoice.ACTIVE,
+                user__is_active=True,
+                group__in=role_ids,
+            )
+            .exclude(user_id=reporter_id)
+            .exclude(user__email="")
+            .order_by("user__email")
+            .values_list("user__email", flat=True)
+            .distinct()
+        )
+        return list(emails)

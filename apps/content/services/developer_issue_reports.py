@@ -3,10 +3,13 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 
 from apps.content.models import ContentIssueReport, ContentIssueReportComment
 from apps.content.repositories.developer_issue_reports import DeveloperIssueReportRepository
+from apps.content.repositories.issue_report import IssueReportRepository
+from apps.content.services.issue_report import IssueReportService
 from apps.core.ninja_utils.errors import ItqanError
 
 if TYPE_CHECKING:
@@ -72,3 +75,25 @@ class DeveloperIssueReportService:
                 status_code=404,
             )
         return report
+
+    def reply(self, user: User, report_id: int, body: str) -> ContentIssueReportComment:
+        """Add the reporter's comment to their own open report and email the publisher's reviewers."""
+        report = self._get(user, report_id)
+        if report.status not in OPEN_STATUSES:
+            raise ItqanError(
+                error_name="report_closed",
+                message=_("This report is closed. Report a new issue from the asset page."),
+                status_code=409,
+            )
+        # The reporter always sees and answers their own report, so no publisher rights are involved.
+        comment = IssueReportService(IssueReportRepository()).add_comment(
+            report_id, user, body, may_view=False, may_reply=False
+        )
+        comment_id = comment.pk
+        from apps.content.tasks import send_issue_reporter_reply_email
+
+        # The comment is saved by now: a broker that cannot take the email must not turn it into a 500.
+        transaction.on_commit(lambda: send_issue_reporter_reply_email.delay(comment_id), robust=True)
+        comment.is_mine = True  # type: ignore[attr-defined]
+        comment.author_label = None  # type: ignore[attr-defined]
+        return comment
