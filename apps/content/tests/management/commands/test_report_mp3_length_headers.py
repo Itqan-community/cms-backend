@@ -85,6 +85,15 @@ class ReportMp3LengthHeadersCommandTest(BaseTestCase):
             audio_file="a/64/001.mp3",
             generated_from=source,
         )
+        published_copy_quality = baker.make(RecitationQuality, asset=asset, is_default=False, generated_from=quality)
+        baker.make(  # a published generated copy: no link to its source track, only its quality's
+            RecitationSurahTrack,
+            asset=asset,
+            quality=published_copy_quality,
+            surah_number=1,
+            audio_file="a/32/001.mp3",
+            is_published=True,
+        )
         baker.make(RecitationSurahTrack, asset=other, quality=other_quality, surah_number=1, audio_file="b/001.mp3")
         s3 = self._s3_serving({"media/a/001.mp3": mp3()})
 
