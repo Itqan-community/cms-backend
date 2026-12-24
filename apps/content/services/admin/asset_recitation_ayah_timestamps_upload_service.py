@@ -134,7 +134,8 @@ def _parse_words(
     repeated word points at the earlier word it repeats. A v2 file's entries are spoken segments
     that may hold several written words ("array indexes are not Quran word positions"), so
     ``known_positions`` is off and ``position`` stays unknown, unless the word carries the
-    ``fanar_position`` a Fanar export wrote for it. A skipped word still takes its order and
+    ``fanar_position`` a Fanar export wrote for it, or the ``word_index`` some aligners (Rased)
+    write. Either is only a fallback: on read a word is placed by its text first. A skipped word still takes its order and
     position, so the others keep theirs. The order is the word's place in the array, or the
     ``fanar_order`` a Fanar export wrote when every word has one, rising.
     """
@@ -146,7 +147,7 @@ def _parse_words(
         text = str(word.get("word") or "")[:WORD_TEXT_MAX]
         repetition = _repetition_type(word)
         if not known_positions:
-            word_position = _known_position(word.get("fanar_position"))
+            word_position = _known_position(word.get("fanar_position")) or _known_position(word.get("word_index"))
         elif repetition:
             word_position = position_by_text.get(text)
         else:
@@ -187,7 +188,7 @@ def _word_orders(words: list[dict]) -> list[int]:
 
 
 def _known_position(value) -> int | None:
-    """A word's ``fanar_position``, when it is a whole number from 1."""
+    """A word's ``fanar_position`` or ``word_index``, when it is a whole number from 1."""
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else None
 
 
