@@ -540,9 +540,12 @@ class AssetRecitationAudioTracksDirectUploadService:
     ) -> dict[str, Any]:
         """Abort the multipart uploads started more than ``older_than_hours`` ago.
 
-        Stops after ``budget_seconds``, inside the task's 60 s soft time limit; the next run (every 4 hours)
-        takes the rest. Before, a long list ran into the soft limit, the broad ``except`` swallowed it and the
-        loop went on until the worker killed the task, which Sentry reported as a timed-out cron check-in.
+        Stops after ``budget_seconds``, inside the task's 60 s soft time limit. Before, a long list ran into
+        the soft limit, the broad ``except`` swallowed it and the loop went on until the worker killed the task,
+        which Sentry reported as a timed-out cron check-in.
+
+        ``complete`` is False when uploads may be left: the budget ran out, the listing was truncated (R2 lists
+        at most 1000), or the listing or an abort failed. The task runs again soon when such a run made progress.
         """
         from datetime import timedelta
 
@@ -552,6 +555,7 @@ class AssetRecitationAudioTracksDirectUploadService:
 
         aborted_count = 0
         complete = True
+        out_of_time = False
 
         try:
             # List all incomplete multipart uploads under the prefix
@@ -561,10 +565,13 @@ class AssetRecitationAudioTracksDirectUploadService:
             )
 
             uploads = response.get("Uploads", [])
+            if response.get("IsTruncated"):
+                complete = False
 
             for upload in uploads:
                 if time.monotonic() >= deadline:
                     complete = False
+                    out_of_time = True
                     break
                 initiated = upload.get("Initiated")
                 if not initiated:
@@ -582,14 +589,16 @@ class AssetRecitationAudioTracksDirectUploadService:
                     except SoftTimeLimitExceeded:
                         raise
                     except Exception as e:
+                        complete = False
                         logger.error(f"Failed to abort stuck upload {key}: {e}")
 
         except SoftTimeLimitExceeded:
             raise
         except Exception as e:
+            complete = False
             logger.error(f"Stuck upload cleanup failed: {e}")
 
-        if not complete:
+        if out_of_time:
             logger.warning(f"Stuck upload cleanup stopped at its time budget [aborted={aborted_count}]")
         return {
             "abortedUploads": aborted_count,
