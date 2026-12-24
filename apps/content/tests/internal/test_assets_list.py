@@ -1080,26 +1080,27 @@ class ListAssetTest(ServeNewRecitationsMixin, BaseTestCase):
         RecitationSurahTrack.objects.filter(pk=track.pk).update(bitrate_kbps=kbps, is_published=published)
         return asset
 
-    def test_list_asset_filter_by_min_bitrate_should_list_recitations_with_a_visible_track_at_or_above_it(self):
+    def test_list_asset_filter_by_bitrate_should_list_recitations_with_a_visible_track_at_any_of_them(self):
         # Arrange
         self._with_bitrate("High", 256)
-        self._with_bitrate("Exact", 128)
+        self._with_bitrate("Mid", 128)
         self._with_bitrate("Low", 64)
         self._with_bitrate("Unmeasured", None)
-        self._with_bitrate("Hidden High", 320, visible=False)
+        self._with_bitrate("Hidden High", 256, visible=False)
+        self._with_bitrate("Unpublished Mid", 128, published=False)
 
         # Act
-        names = self._names("/cms-api/assets/?min_bitrate_kbps=128")
+        names = self._names("/cms-api/assets/?bitrate_kbps=128&bitrate_kbps=256")
 
         # Assert
-        self.assertEqual(["Exact", "High"], names)
+        self.assertEqual(["High", "Mid"], names)
 
-    def test_list_asset_filter_by_min_bitrate_where_zero_should_return_validation_error(self):
+    def test_list_asset_filter_by_bitrate_where_zero_should_return_validation_error(self):
         # Arrange
         self._with_bitrate("High", 256)
 
         # Act
-        response = self.client.get("/cms-api/assets/?min_bitrate_kbps=0", format="json")
+        response = self.client.get("/cms-api/assets/?bitrate_kbps=0", format="json")
 
         # Assert
         self.assertEqual(400, response.status_code, response.content)
@@ -1107,7 +1108,7 @@ class ListAssetTest(ServeNewRecitationsMixin, BaseTestCase):
 
     def test_list_asset_where_recitation_filters_applied_should_not_add_queries_per_asset(self):
         # Arrange
-        url = "/cms-api/assets/?timing_level=ayah&timing_level=word&min_bitrate_kbps=64&qiraah_id=1&qiraah_id=2"
+        url = "/cms-api/assets/?timing_level=ayah&timing_level=word&bitrate_kbps=64&bitrate_kbps=128&qiraah_id=1&qiraah_id=2"
         self._with_bitrate("First", 128)
         with CaptureQueriesContext(connection) as single:
             self.client.get(url, format="json")
