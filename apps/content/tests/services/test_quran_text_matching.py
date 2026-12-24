@@ -181,6 +181,41 @@ class QuranTextMatchingTests(BaseTestCase):
         # Assert
         self.assertEqual([e["position"] for e in entries], [1, 2, 3, 4])
 
+    def test_place_words_where_file_writes_standard_spelling_of_uthmani_word_should_place_it(self):
+        # Arrange: Al-Imran 3, words 9-11, as a Rased/tazmin file spells them (التوراة for ٱلتَّوۡرَىٰةَ)
+        ayahs = {
+            3: "نَزَّلَ عَلَيۡكَ ٱلۡكِتَٰبَ بِٱلۡحَقِّ مُصَدِّقٗا لِّمَا بَيۡنَ يَدَيۡهِ وَأَنزَلَ ٱلتَّوۡرَىٰةَ وَٱلۡإِنجِيلَ"
+        }
+        entries = _words(("3:3", "وَأَنزَلَ"), ("3:3", "التَّوْرَاةَ"), ("3:3", "وَالْإِنجِيلَ"))
+
+        # Act
+        place_words(entries, ayahs)
+
+        # Assert
+        self.assertEqual(_places(entries), [(9, 9, "وَأَنزَلَ"), (10, 10, "ٱلتَّوۡرَىٰةَ"), (11, 11, "وَٱلۡإِنجِيلَ")])
+
+    def test_place_words_where_uthmani_orthography_differs_should_place_each_word(self):
+        # Arrange: (our ayah, file's word, its position) from the words the report found unplaced
+        cases = [
+            ("ٱلَّذِينَ يُؤۡمِنُونَ بِٱلۡغَيۡبِ وَيُقِيمُونَ ٱلصَّلَوٰةَ وَمِمَّا", "الصَّلَاةَ", 5),
+            ("يَٰبَنِيٓ إِسۡرَٰٓءِيلَ ٱذۡكُرُواْ نِعۡمَتِيَ", "إِسْرَائِيلَ", 2),
+            ("وَٱتَّقُواْ يَوۡمٗا لَّا تَجۡزِي نَفۡسٌ عَن نَّفۡسٖ شَيۡـٔٗا وَلَا", "شَيْئًا", 8),
+            ("فَمَا جَزَآءُ مَن يَفۡعَلُ ذَٰلِكَ مِنكُمۡ إِلَّا خِزۡيٞ فِي ٱلۡحَيَوٰةِ ٱلدُّنۡيَا", "الْحَيَاةِ", 10),
+            ("وَيَقۡتُلُونَ ٱلنَّبِيِّـۧنَ بِغَيۡرِ حَقّٖ", "النَّبِيِّينَ", 2),
+            ("خَلَقَ ٱلسَّمَٰوَٰتِ وَٱلۡأَرۡضَ", "السَّمَاوَاتِ", 2),
+            ("قَالَ يَٰبَنِيٓ ءَادَمَ", "يا بني", 2),
+            ("وَنَضَعُ ٱلۡمَوَٰزِينَ ٱلۡقِسۡطَ", "الْمَوَازِينَ", 2),
+        ]
+        for ayah, word, position in cases:
+            with self.subTest(word=word):
+                entries = _words(("2:1", word))
+
+                # Act
+                place_words(entries, {1: ayah})
+
+                # Assert
+                self.assertEqual(entries[0]["position"], position)
+
     def test_quran_words_where_ayah_has_a_lone_mark_should_not_count_it(self):
         # Arrange
         text = "۞ إِنَّ ٱللَّهَ"

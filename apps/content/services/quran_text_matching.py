@@ -21,6 +21,15 @@ import unicodedata
 _STRICT = str.maketrans({"ٱ": "ا", "أ": "ا", "إ": "ا", "آ": "ا", "ى": "ي", "ة": "ه"})
 # A second, looser pass: hamza seats and alifs often differ between orthographies.
 _LOOSE = str.maketrans({"ؤ": "و", "ئ": "ي", "ا": None, "ء": None})
+# A last pass for Uthmani spellings a file writes in standard spelling: a waw or alif maqsura that
+# carries a dagger alif is read as alif (ٱلصَّلَوٰةَ is الصلاة, ٱلتَّوۡرَىٰةَ is التوراة), a small
+# yeh is a yeh (ٱلنَّبِيِّـۧنَ is النبيين), and every alif and hamza is dropped (شَيۡـٔٗا is شيئا).
+_DAGGER_ALIF = "\u0670"
+_SMALL_YEH = "\u06e7"
+_ALIF_SEATS = frozenset("وى")
+_SKELETON = str.maketrans(
+    {"ا": None, "أ": None, "إ": None, "آ": None, "ٱ": None, "ء": None, "ئ": None, "ؤ": None, "ى": "ي", "ة": "ه"}
+)
 
 
 def quran_words(ayah_text: str) -> list[str]:
@@ -34,6 +43,20 @@ def _letters(text: str) -> str:
 
 def _loose(letters: str) -> str:
     return letters.translate(_LOOSE)
+
+
+def _skeleton(text: str) -> str:
+    """The letters of ``text`` with alifs and hamzas dropped, in either orthography (see ``_SKELETON``)."""
+    letters: list[str] = []
+    for c in text:
+        if c == _SMALL_YEH:
+            letters.append("ي")
+        elif c == _DAGGER_ALIF:
+            if letters and letters[-1] in _ALIF_SEATS:
+                letters.pop()
+        elif unicodedata.category(c) == "Lo":
+            letters.append(c)
+    return "".join(letters).translate(_SKELETON)
 
 
 def _spans(keys: Sequence[str], target: str, low: int, high: int) -> list[tuple[int, int]]:
@@ -73,6 +96,7 @@ class TextMatcher:
         self.words = list(words)
         self.strict = [_letters(word) for word in self.words]
         self.loose = [_loose(key) for key in self.strict]
+        self.skeleton = [_skeleton(word) for word in self.words]
         self.cursor = 0
         self.split_word: int | None = None  # a word whose start was matched, not yet its end
         self.split_done = ("", "")  # the letters of it matched so far, in either spelling
@@ -119,6 +143,9 @@ class TextMatcher:
         # 5. A looser spelling elsewhere.
         if span is None:
             span = _pick(loose_spans, self.cursor)
+        # 6. The Uthmani spelling of a word the file writes in standard spelling.
+        if span is None:
+            span = _pick(_spans(self.skeleton, _skeleton(text), low, high), self.cursor)
         self.split_word = split_word
         self.split_done = (target, loose) if split_word is not None else ("", "")
         if span is not None:
