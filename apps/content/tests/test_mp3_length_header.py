@@ -37,22 +37,66 @@ class TestMp3LengthHeader(BaseTestCase):
         self.assertEqual(LengthHeader.PRESENT, status)
 
     def test_length_header_where_crc_frame_has_the_tag_at_either_offset_should_be_present(self):
-        # Arrange (CRC-protected stream: protection bit clear; the tag right after the side info, or 2 bytes earlier)
-        frame = bytearray(mp3(frames=0, length_header=b"Info"))
-        frame[1] = 0xFA
-        frame[36:40] = bytes(4)
-        audio = bytearray(mp3(frames=3)[: FRAME_BYTES * 3])
-        for i in range(0, len(audio), FRAME_BYTES):
-            audio[i + 1] = 0xFA
-        after_crc, ffmpeg_style = bytearray(frame), bytearray(frame)
-        after_crc[38:42] = b"Info"
-        ffmpeg_style[36:40] = b"Xing"
+        # Arrange (CRC-protected stream: protection bit clear; the tag right after the CRC, or where it would be
+        # without one)
+        def protected(tag: bytes | None, at: int) -> bytes:
+            frames = [bytearray(FRAME_BYTES) for _ in range(4)]
+            for frame in frames:
+                frame[0:4] = bytes([0xFF, 0xFA, 0x90, 0x00])
+            if tag:
+                frames[0][at : at + 12] = tag + (1).to_bytes(4, "big") + (3).to_bytes(4, "big")
+            return b"".join(frames)
 
         # Act
-        statuses = [length_header(bytes(first + audio)) for first in (after_crc, ffmpeg_style)]
+        statuses = [length_header(protected(tag, at)) for tag, at in ((b"Info", 38), (b"Xing", 36), (None, 38))]
 
         # Assert
-        self.assertEqual([LengthHeader.PRESENT, LengthHeader.PRESENT], statuses)
+        self.assertEqual([LengthHeader.PRESENT, LengthHeader.PRESENT, LengthHeader.MISSING], statuses)
+
+    def test_length_header_where_tag_holds_no_frame_count_should_be_missing(self):
+        # Arrange (a marker alone: players still reckon the length from the bitrate)
+        markers = [mp3(length_header=b"Info", counts_frames=False), mp3(vbri=True, counts_frames=False)]
+
+        # Act
+        statuses = [length_header(data) for data in markers]
+
+        # Assert
+        self.assertEqual([LengthHeader.MISSING, LengthHeader.MISSING], statuses)
+
+    def test_length_header_where_vbri_would_lie_past_a_short_frame_should_not_count_it(self):
+        # Arrange (low-bitrate MPEG-2.5 frames are too short to hold a VBRI tag and its frame count)
+        short = bytes([0xFF, 0xE2, 0x10, 0xC0])  # MPEG-2.5, 8 kbps, 11.025 kHz, mono: 52-byte frames
+        frame = bytearray(52)
+        frame[0:4] = short
+        data = bytearray(frame * 3)
+        data[36:40] = b"VBRI"  # inside the first frame, but there is no room for its frame count (36 + 18 > 52)
+        data[36 + 14 : 36 + 18] = (3).to_bytes(4, "big")
+
+        # Act
+        status = length_header(bytes(data))
+
+        # Assert
+        self.assertEqual(LengthHeader.MISSING, status)
+
+    def test_length_header_where_a_short_file_ends_inside_a_frame_candidate_should_not_be_mp3(self):
+        # Arrange (sync-like bytes near the end of a small non-MP3 file)
+        data = bytes(200) + bytes([0xFF, 0xFB, 0x90, 0x00]) + bytes(50)
+
+        # Act
+        status = length_header(data)
+
+        # Assert
+        self.assertEqual(LengthHeader.NOT_MP3, status)
+
+    def test_length_header_where_a_file_is_one_whole_frame_should_judge_it(self):
+        # Arrange
+        data = mp3(frames=1)
+
+        # Act
+        status = length_header(data)
+
+        # Assert
+        self.assertEqual(LengthHeader.MISSING, status)
 
     def test_length_header_where_every_frame_is_audio_should_be_missing(self):
         # Arrange (a Sound Forge export)
