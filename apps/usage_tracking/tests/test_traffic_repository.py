@@ -3,6 +3,7 @@ from time import monotonic
 from unittest.mock import patch
 
 from django.db import connection
+from django.db.models import QuerySet
 from django.test.utils import CaptureQueriesContext
 from model_bakery import baker
 
@@ -358,6 +359,18 @@ class TestMaintenanceHelpers(BaseTestCase):
         # Assert
         assert R2ObjectReadsHourly.objects.get().reads == 6
         assert self.repo.get_watermark("r2_reconciliation") == H11
+
+    def test_replace_r2_reads_where_overlapping_run_wrote_hour_after_delete_should_upsert(self):
+        # Arrange - another run's row for the hour, which this run's delete does not see
+        row = {"hour": H10, "object_key": "media/x.mp3", "asset_id": 13, "reads": 5, "edge_requests": 4}
+        R2ObjectReadsHourly.objects.create(**row)
+
+        # Act
+        with patch.object(QuerySet, QuerySet.delete.__name__, return_value=(0, {})):
+            self.repo.replace_r2_reads(H10, [R2ObjectReadsHourly(**{**row, "reads": 6})])
+
+        # Assert
+        assert R2ObjectReadsHourly.objects.get().reads == 6
 
     def test_record_run_and_lock_where_used_should_store_state_and_release(self):
         # Act

@@ -6,6 +6,7 @@ import secrets
 from typing import Any
 from unittest.mock import patch
 
+from django.conf import settings
 from django.core import signing
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -41,7 +42,6 @@ from apps.mcp import views
 from apps.mcp.constants import (
     MCP_SCOPE_READ,
     MCP_SCOPE_WRITE,
-    MCP_TIMING_MAX_SURAHS,
     MCP_TIMING_UPLOAD_AUDIT_NAME,
     MCP_TIMING_UPLOAD_HEADER,
     MCP_TIMING_UPLOAD_MAX_BYTES,
@@ -995,7 +995,7 @@ class RecitationUploadToolsTests(BaseTestCase):
             read_grant(result["upload_token"]),
         )
         self.assertEqual(
-            (MCP_UPLOAD_URL_SECONDS, MCP_TIMING_MAX_SURAHS, MCP_TIMING_UPLOAD_MAX_BYTES),
+            (MCP_UPLOAD_URL_SECONDS, settings.DATA_UPLOAD_MAX_NUMBER_FILES, MCP_TIMING_UPLOAD_MAX_BYTES),
             (result["expires_in_seconds"], result["max_files_per_request"], result["max_bytes_per_request"]),
         )
         # A ready command: the model fills in file paths, never file contents.
@@ -1286,7 +1286,10 @@ class RecitationUploadToolsTests(BaseTestCase):
     def test_timing_file_upload_where_more_files_than_the_portal_takes_should_be_bad_request(self) -> None:
         # Arrange
         token = self._start_timings()["upload_token"]
-        files = [(f"{number:03}.json", self._timing(number)) for number in range(1, MCP_TIMING_MAX_SURAHS + 2)]
+        files = [
+            (f"{number:03}.json", self._timing(number % 114 + 1))
+            for number in range(settings.DATA_UPLOAD_MAX_NUMBER_FILES + 1)
+        ]
 
         # Act
         with patch.object(views, call_portal.__name__) as portal:

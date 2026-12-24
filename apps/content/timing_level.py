@@ -13,7 +13,12 @@ from typing import Literal
 
 from django.db.models import Exists, Model, OuterRef
 
-from apps.content.models import RecitationAyahTiming, RecitationSentenceTiming, RecitationWordTiming
+from apps.content.models import (
+    RecitationAyahTiming,
+    RecitationSentenceTiming,
+    RecitationSurahTrack,
+    RecitationWordTiming,
+)
 
 TimingLevel = Literal["ayah", "word", "sentence"]
 
@@ -26,11 +31,13 @@ def _timings_exists(model: type[Model], *, visible_qualities_only: bool) -> Exis
     # Consumers read the published version's rows of visible qualities; the portal reads the
     # drafts it edits (B40).
     if visible_qualities_only:
-        timings = model.objects.filter(track__asset=OuterRef("pk"), track__is_published=True)
-        timings = timings.filter(track__quality__is_visible=True)
+        tracks = RecitationSurahTrack.objects.filter(asset=OuterRef("pk"), is_published=True, quality__is_visible=True)
     else:
-        timings = model.objects.filter(track__asset=OuterRef("pk"), track__is_published=False)
-    return Exists(timings)
+        tracks = RecitationSurahTrack.objects.filter(asset=OuterRef("pk"), is_published=False)
+    # Asset -> its tracks -> one index probe per track into the timings. Joining the timings to the
+    # tracks instead let Postgres scan a timing table per asset row: up to 10 s on /cms-api/assets/
+    # in production (Sentry 169007694).
+    return Exists(tracks.filter(Exists(model.objects.filter(track=OuterRef("pk")))))
 
 
 def has_ayah_timings_exists(*, visible_qualities_only: bool) -> Exists:

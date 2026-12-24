@@ -28,6 +28,10 @@ FADE_DURATION_SECONDS = 0.02
 # the 60s CELERY_TASK_SOFT_TIME_LIMIT so a stalled slice fails as slicing_failed
 # instead of hanging the worker.
 FFMPEG_SLICE_TIMEOUT_SECONDS = 30
+# How far an ayah's end may run past the track's measured length and still be sliced (cut at the end of the
+# audio): a recording's last breath or an encoder's padding often puts the last ayah's end a little past it.
+# The timing editor clamps such ends on save, but a timing file upload stores them as given (Sentry 169609858).
+END_AFTER_TRACK_TOLERANCE_MS = 500
 
 
 def _split_ayah_key(ayah_key: str) -> tuple[str, str] | None:
@@ -57,15 +61,19 @@ def timing_eligibility_reason(
     the slicer (which raises on rejection) and the storage sizing estimator
     (which excludes ineligible rows from its estimate and reports them
     separately). Eligibility is exactly: canonical "{surah}:{ayah}" key,
-    start_ms >= 0, end_ms > start_ms and end_ms <= track.duration_ms.
+    start_ms >= 0, start_ms < track.duration_ms, end_ms > start_ms and
+    end_ms <= track.duration_ms + END_AFTER_TRACK_TOLERANCE_MS.
     """
     if not is_canonical_ayah_key(ayah_key, surah_number):
         return "invalid or non-canonical ayah key"
     if start_ms < 0:
         return "start_ms must not be negative"
+    if start_ms >= track_duration_ms:
+        # The tolerance covers an end just past the audio, never an ayah that starts after it.
+        return "start_ms must be before the end of the track"
     if end_ms <= start_ms:
         return "end_ms must be greater than start_ms"
-    if end_ms > track_duration_ms:
+    if end_ms > track_duration_ms + END_AFTER_TRACK_TOLERANCE_MS:
         return "end_ms must not exceed the track duration"
     return None
 
@@ -190,7 +198,10 @@ class RecitationAudioSlicingService:
                     timing.end_ms,
                 )
                 output_path = temp_dir / f"{track.surah_number:03}_{ayah_number:03}.mp3"
-                self._run_ffmpeg(source_path, output_path, timing.start_ms, timing.end_ms, audio_params)
+                # An end inside the tolerance past the audio is cut where the audio ends, so the fade-out
+                # lands on real audio.
+                cut_end_ms = min(timing.end_ms, track.duration_ms)
+                self._run_ffmpeg(source_path, output_path, timing.start_ms, cut_end_ms, audio_params)
                 file_size = output_path.stat().st_size
                 # Publish only if the timing is still what this job cut. The row stays locked
                 # through the upload, so a save editing it waits until the slice is stored and
@@ -330,15 +341,19 @@ class RecitationAudioSlicingService:
         fade_duration_s = min(FADE_DURATION_SECONDS, duration_s / 2)
         fade_out_start_s = duration_s - fade_duration_s
         fade_filter = f"afade=t=in:st=0:d={fade_duration_s},afade=t=out:st={fade_out_start_s:.3f}:d={fade_duration_s}"
+        # -ss goes BEFORE -i (input seeking, as RecitationRangeService does): ffmpeg jumps to the
+        # start instead of decoding everything before it. Seeking after -i decoded the track from
+        # 0:00 for every ayah, so a long surah took ~n^2 work and ran past the task's time limit
+        # (Sentry 169600303). The output then starts at 0, so -t is the slice's length.
         cmd = [
             "ffmpeg",
             "-y",
-            "-i",
-            str(source_path),
             "-ss",
             f"{start_ms / 1000:.3f}",
-            "-to",
-            f"{end_ms / 1000:.3f}",
+            "-i",
+            str(source_path),
+            "-t",
+            f"{duration_s:.3f}",
             "-af",
             fade_filter,
             "-c:a",

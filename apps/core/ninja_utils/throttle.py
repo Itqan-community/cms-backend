@@ -1,4 +1,6 @@
 import contextvars
+import hashlib
+import hmac
 import logging
 from typing import Any
 from urllib.parse import urlsplit
@@ -85,8 +87,11 @@ class NinjaUserPathRateThrottle(NinjaUserRateThrottle):
         else:
             ident = self.get_ident(request)
 
+        # The query string is part of "the same request": a dashboard asking one endpoint for several
+        # breakdowns at once (/portal/admin/usage/breakdown/?dimension=...) is not a duplicate (Sentry 139269755).
+        # Only its keyed digest goes into the key, which is logged: a query can hold a searched email address.
         return self.cache_format % {
-            "scope": f"{self.scope}-{request.path}",
+            "scope": f"{self.scope}-{request.path}-{_query_digest(request)}",
             "ident": ident,
         }
 
@@ -95,6 +100,13 @@ class NinjaUserPathRateThrottle(NinjaUserRateThrottle):
         if request is None or _is_from_our_web_page(request):
             logger.error(f"UserPathRateThrottle error for {self.key}")
         return True
+
+
+def _query_digest(request: HttpRequest) -> str:
+    query = request.META.get("QUERY_STRING", "")
+    if not query:
+        return ""
+    return hmac.new(settings.SECRET_KEY.encode(), query.encode(), hashlib.sha256).hexdigest()[:16]
 
 
 def _is_from_our_web_page(request: HttpRequest) -> bool:

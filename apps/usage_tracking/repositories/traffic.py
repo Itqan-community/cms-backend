@@ -416,7 +416,14 @@ class TrafficRepository:
         hour = floor_hour(hour)
         with transaction.atomic():
             R2ObjectReadsHourly.objects.filter(hour=hour).delete()
-            R2ObjectReadsHourly.objects.bulk_create(rows)
+            # Upsert: a run that overlaps this one (a redelivered task) may have written the same hour after
+            # the delete above; its rows hold the same counts (Sentry 168814668).
+            R2ObjectReadsHourly.objects.bulk_create(
+                rows,
+                update_conflicts=True,
+                unique_fields=["hour", "object_key"],
+                update_fields=["asset_id", "reads", "edge_requests"],
+            )
             state, _ = UsageImportState.objects.select_for_update().get_or_create(key=R2_RECONCILIATION_JOB)
             if state.watermark is None or hour + _HOUR > state.watermark:
                 state.watermark = hour + _HOUR

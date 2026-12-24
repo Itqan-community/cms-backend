@@ -82,7 +82,31 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-    command: celery -A config worker -l info --concurrency=${CELERY_WORKER_CONCURRENCY:-2}
+    # --prefetch-multiplier=1: each process reserves at most one queued task beyond the one it runs,
+    # not four. With the default (4) a beat task waited unacked behind long slicing jobs until
+    # RabbitMQ's 30-minute delivery timeout closed the channel (PreconditionFailed, Sentry 169601078)
+    # and its cron check-in was missed.
+    command: celery -A config worker -l info --prefetch-multiplier=1 --concurrency=${CELERY_WORKER_CONCURRENCY:-3}
+    restart: unless-stopped
+
+  # Waveform peaks and ayah slicing (the "media" queue): ffmpeg over whole surahs, queued by
+  # the hundred after a khatmah upload, so they never fill the default worker's slots that
+  # emails and beat tasks need. Two at a time on prod's 4 cores: with one transcode job that
+  # leaves a core for web and the default worker.
+  celery-media-worker:
+    image: ${IMAGE_REPO}:${IMAGE_TAG}
+    env_file:
+      - .env
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.production
+      PYTHONUNBUFFERED: "1"
+      PGSSLMODE: require
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: celery -A config worker -l info -Q media -n media@%h --prefetch-multiplier=1 --concurrency=${CELERY_MEDIA_CONCURRENCY:-2}
     restart: unless-stopped
 
   # Transcodes recitation audio into lower bitrates (generated qualities). Its own

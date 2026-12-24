@@ -222,7 +222,7 @@ class TestRecitationAudioSlicingService(BaseTestCase):
         moved.refresh_from_db()
         self.assertFalse(moved.audio_file)
 
-    def test_slice_track_where_timings_have_millisecond_precision_should_pass_ss_and_to_in_seconds(self):
+    def test_slice_track_where_timings_have_millisecond_precision_should_seek_input_and_pass_length_in_seconds(self):
         # Arrange
         self._upload_source_audio()
         self._add_timing("1:1", start_ms=1234, end_ms=3456)
@@ -231,12 +231,13 @@ class TestRecitationAudioSlicingService(BaseTestCase):
         with patch("subprocess.run", side_effect=self._fake_ffmpeg(b"x")) as mock_run:
             self.service.slice_track(self.track.id)
 
-        # Assert - ffmpeg receives seconds with ms precision, as output options (after -i)
+        # Assert - seconds with ms precision; -ss is an input option (before -i), so ffmpeg seeks
+        # instead of decoding from the start, and -t is the slice's length
         cmd = mock_run.call_args.args[0]
-        self.assertEqual("-ss", cmd[cmd.index("-ss") + 0])
         self.assertEqual("1.234", cmd[cmd.index("-ss") + 1])
-        self.assertEqual("3.456", cmd[cmd.index("-to") + 1])
-        self.assertGreater(cmd.index("-ss"), cmd.index("-i"))
+        self.assertEqual("2.222", cmd[cmd.index("-t") + 1])
+        self.assertLess(cmd.index("-ss"), cmd.index("-i"))
+        self.assertNotIn("-to", cmd)
 
     def test_slice_track_where_ayah_is_sliced_should_apply_short_in_and_out_fades(self):
         # Arrange - 2.224s ayah => fade-out starts at 2.224 - 0.02 = 2.204
@@ -394,6 +395,38 @@ class TestRecitationAudioSlicingService(BaseTestCase):
         self.assertIn("must not exceed the track duration", ctx.exception.message)
         mock_run.assert_not_called()
         self.assertEqual([f"media/{self.track.audio_file.name}"], self._bucket_keys())
+
+    def test_slice_track_where_start_ms_past_track_end_should_fail_whole_track_with_no_objects(self):
+        # Arrange - the end is inside the 500 ms tolerance, but the ayah starts after the audio ends
+        self._upload_source_audio()
+        self._add_timing("1:1", start_ms=0, end_ms=1000)
+        self._add_timing("1:2", start_ms=5100, end_ms=5300)  # track duration_ms = 5000
+
+        # Act / Assert
+        with patch("subprocess.run") as mock_run:
+            with self.assertRaises(ItqanError) as ctx:
+                self.service.slice_track(self.track.id)
+
+        self._assert_slicing_rejected(ctx, "invalid_ayah_timing", 400)
+        self.assertIn("start_ms must be before the end of the track", ctx.exception.message)
+        mock_run.assert_not_called()
+        self.assertEqual([f"media/{self.track.audio_file.name}"], self._bucket_keys())
+
+    def test_slice_track_where_end_ms_within_tolerance_past_track_should_cut_at_track_end(self):
+        # Arrange - track duration_ms = 5000; a timing file upload stores an end 300 ms past it as given
+        self._upload_source_audio()
+        self._add_timing("1:1", start_ms=0, end_ms=1000)
+        self._add_timing("1:2", start_ms=1000, end_ms=5300)
+
+        # Act
+        with patch("subprocess.run", side_effect=self._fake_ffmpeg(b"x")) as mock_run:
+            result = self.service.slice_track(self.track.id)
+
+        # Assert - both ayahs sliced; the last is cut where the audio ends (4 s from 1 s)
+        self.assertEqual(2, result["sliced"])
+        last_cmd = mock_run.call_args.args[0]
+        self.assertEqual("1.000", last_cmd[last_cmd.index("-ss") + 1])
+        self.assertEqual("4.000", last_cmd[last_cmd.index("-t") + 1])
 
     def test_slice_track_where_end_ms_equals_start_ms_should_fail_whole_track(self):
         # Arrange
@@ -557,7 +590,7 @@ class TestRecitationAudioSlicingService(BaseTestCase):
         # Assert - every flag the slice depends on is present, in one argv list
         cmd = mock_run.call_args.args[0]
         self.assertEqual("ffmpeg", cmd[0])
-        for flag in ("-y", "-i", "-ss", "-to", "-af", "-c:a", "libmp3lame"):
+        for flag in ("-y", "-i", "-ss", "-t", "-af", "-c:a", "libmp3lame"):
             self.assertIn(flag, cmd)
         self.assertTrue(cmd[-1].endswith("001_001.mp3"))
 

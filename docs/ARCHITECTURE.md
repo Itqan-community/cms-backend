@@ -1356,8 +1356,7 @@ state and a `revision`: an opaque token over the track's ayah, word and sentence
 never compute it. `PUT` on the same path (`portal_upload_timing`) upserts the listed ayahs after checking the
 revision (409 `timings_conflict` carries the current one) and validating each row
 (`ayah_not_in_surah` for anything but a canonical key, `duplicate_ayah`, `start_not_before_end`,
-`end_after_track` with 500 ms tolerance (a tolerated end is stored as the track end, since the
-slicer refuses anything past it), `overlap` against the stored rows), all as one 400
+`end_after_track` with 500 ms tolerance (a tolerated end is stored as the track end), `overlap` against the stored rows), all as one 400
 `validation_error` whose `extra` lists `{ayah_key, code}`; a track with no known length is
 refused with 400 `track_duration_unknown`. It locks the track row, writes history with the
 caller as `history_user`, and after commit (each step on its own, `robust=True`) queues
@@ -1395,7 +1394,7 @@ metadata takes the recitation's riwayah. A file is refused (`upload_failed`, the
 that doesn't fit its riwayah, a riwayah or numbering other than the recitation's (recognised from the
 `Riwayah` name: Hafs/حفص, Warsh/ورش), a malformed `audio_sha256`, or a surah outside 1..114. Every
 file is checked before anything is written. A batch's `khatmah_manifest.json` may be uploaded with
-the surah files: it is not imported, but each surah file must carry the `audio_sha256` it lists. Each
+the surah files (so one request takes up to 115 files, `DATA_UPLOAD_MAX_NUMBER_FILES`; more is a 400 `too_many_files`): it is not imported, but each surah file must carry the `audio_sha256` it lists. Each
 track's provenance (`audio_sha256`, `audio_file`, `reciter_code`, `riwayah`, `ayah_numbering_system`,
 `made_by`, `method`, `alignment_engine`, `format_version`) is kept in `RecitationTimingSource`
 (one per track, replaced by each upload, dropped with the quality's timings); an editor save that
@@ -1503,6 +1502,9 @@ The resulting storage key and exact byte size are recorded directly on `Recitati
 associated per-ayah audio files in storage are deleted when a timing record is removed.
 The public API serves these sliced files directly, falling back to proportional size estimates
 only for un-sliced records.
+The slicer refuses a track whose timings end more than 500 ms (`END_AFTER_TRACK_TOLERANCE_MS`) past its
+`duration_ms`, or that start at or after it; an end inside that tolerance (a timing file upload stores it as
+given) is cut where the audio ends.
 
 **Track waveform peaks.** The portal's timestamp editor draws each track's waveform from
 `RecitationSurahTrack.waveform_peaks`, computed on a worker instead of decoding the MP3 in
@@ -1517,6 +1519,20 @@ decoding in the browser. `python manage.py compute_waveform_peaks` queues the tr
 have no peaks (`--all` recomputes every track, `--track <id>` one track). A storage read that
 fails is retried three times; a track whose audio file is missing from storage is skipped at
 once and logged as a warning, since retrying cannot bring the file back.
+
+**Worker queues.** Background jobs run on three queues by importance, each consumed by its own
+worker service, so a busy lower queue never takes a higher one's slots (`CELERY_TASK_ROUTES`):
+
+| Queue | Service | Concurrency (env, default) | Jobs |
+|---|---|---|---|
+| `celery` (default) | `celery-worker` | `CELERY_WORKER_CONCURRENCY`, 3 | emails, notifications, usage events, every beat task |
+| `media` | `celery-media-worker` | `CELERY_MEDIA_CONCURRENCY`, 2 on production, 1 elsewhere | waveform peaks, ayah slicing |
+| `transcode` | `celery-transcode-worker` | `CELERY_TRANSCODE_CONCURRENCY`, 1 | generated lower qualities |
+
+Each worker process reserves at most one queued job beyond the one it runs (`--prefetch-multiplier=1`). Before the media
+queue, a khatmah's slicing jobs filled the default worker until its beat tasks waited past
+RabbitMQ's 30-minute delivery timeout and missed their cron check-ins. A message already in
+the default queue when the media worker is first deployed still runs on the default worker.
 
 **Generated lower qualities.** A publisher can have the server make lower-bitrate MP3 copies
 of uploaded tracks. `Asset.generate_lower_qualities` / `generated_bitrates_kbps` are the
