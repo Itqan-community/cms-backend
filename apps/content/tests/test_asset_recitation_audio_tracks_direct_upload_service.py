@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import timedelta
 from typing import BinaryIO
 from unittest.mock import Mock, patch
@@ -26,7 +27,11 @@ from apps.content.services.admin.asset_recitation_audio_tracks_direct_upload_ser
     AssetRecitationAudioTracksDirectUploadService,
 )
 from apps.content.services.mp3_length_header import AUDIO_HEAD_BYTES
-from apps.content.tasks import generate_track_qualities_task
+from apps.content.tasks import (
+    CLEANUP_CONTINUE_AFTER_SECONDS,
+    cleanup_stuck_multipart_uploads_task,
+    generate_track_qualities_task,
+)
 from apps.content.tests.mp3_bytes import mp3
 from apps.core.ninja_utils.errors import ItqanError
 from apps.core.tests.base import BaseTestCase
@@ -919,6 +924,64 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
         s3.abort_multipart_upload.assert_not_called()
         self.assertEqual(0, result["abortedUploads"])
         self.assertFalse(result["complete"])
+
+    def test_cleanup_stuck_uploads_where_listing_fails_or_is_truncated_should_report_incomplete(self):
+        # Arrange - R2 lists at most 1000 uploads; a failed or partial listing did not cover everything
+        old_initiated = timezone.now() - timedelta(hours=3)
+        failing = Mock()
+        failing.list_multipart_uploads.side_effect = ConnectionError("r2 down")
+        truncated = Mock()
+        truncated.list_multipart_uploads.return_value = {
+            "IsTruncated": True,
+            "Uploads": [
+                {"Key": "media/uploads/assets/1/recitations/001.mp3", "UploadId": "u-1", "Initiated": old_initiated}
+            ],
+        }
+        service = AssetRecitationAudioTracksDirectUploadService()
+
+        for s3, aborted in ((failing, 0), (truncated, 1)):
+            with self.subTest(truncated=s3 is truncated):
+                # Act
+                with (
+                    patch.object(service, "_get_s3_client", return_value=s3),
+                    (
+                        self.assertLogs(asset_recitation_audio_tracks_direct_upload_service.logger.name, "ERROR")
+                        if s3 is failing
+                        else nullcontext()
+                    ),
+                ):
+                    result = service.cleanup_stuck_uploads(older_than_hours=2)
+
+                # Assert
+                self.assertFalse(result["complete"])
+                self.assertEqual(aborted, result["abortedUploads"])
+
+    def test_cleanup_task_where_run_left_uploads_after_progress_should_continue_soon(self):
+        # Arrange - (result, whether the task queues itself again)
+        cases = [
+            ({"abortedUploads": 3, "complete": False}, True),
+            ({"abortedUploads": 0, "complete": False}, False),
+            ({"abortedUploads": 3, "complete": True}, False),
+        ]
+        for result, continues in cases:
+            with self.subTest(result=result):
+                # Act
+                with (
+                    patch.object(
+                        AssetRecitationAudioTracksDirectUploadService,
+                        AssetRecitationAudioTracksDirectUploadService.cleanup_stuck_uploads.__name__,
+                        return_value=result,
+                    ),
+                    patch.object(cleanup_stuck_multipart_uploads_task, "apply_async") as apply_async,
+                ):
+                    cleanup_stuck_multipart_uploads_task(older_than_hours=2)
+
+                # Assert
+                self.assertEqual(continues, apply_async.called)
+                if continues:
+                    apply_async.assert_called_once_with(
+                        kwargs={"older_than_hours": 2}, countdown=CLEANUP_CONTINUE_AFTER_SECONDS
+                    )
 
     def test_cleanup_stuck_uploads_where_soft_time_limit_hits_should_propagate(self):
         # Arrange - the broad except used to swallow it, so the worker killed the task instead

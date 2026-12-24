@@ -92,6 +92,10 @@ def create_usage_event_task(self, event_data):
         raise self.retry(exc=exc, countdown=60 * (self.request.retries + 1)) from exc
 
 
+# How soon a stuck-upload cleanup that stopped with uploads left (and made progress) runs again.
+CLEANUP_CONTINUE_AFTER_SECONDS = 60
+
+
 @shared_task
 def cleanup_stuck_multipart_uploads_task(older_than_hours: int = 2):
     """
@@ -117,7 +121,16 @@ def cleanup_stuck_multipart_uploads_task(older_than_hours: int = 2):
         service = AssetRecitationAudioTracksDirectUploadService()
         result = service.cleanup_stuck_uploads(older_than_hours=older_than_hours)
 
-        logger.info(f"Cleanup stuck uploads completed. aborted={result.get('abortedUploads', 0)}")
+        logger.info(
+            f"Cleanup stuck uploads completed. aborted={result.get('abortedUploads', 0)}, "
+            f"complete={result.get('complete')}"
+        )
+        if not result.get("complete", True) and result.get("abortedUploads"):
+            # Uploads may be left (time budget, truncated listing): continue soon instead of in 4 hours. Only
+            # after progress, so an abort that keeps failing cannot make the task re-queue itself forever.
+            cleanup_stuck_multipart_uploads_task.apply_async(
+                kwargs={"older_than_hours": older_than_hours}, countdown=CLEANUP_CONTINUE_AFTER_SECONDS
+            )
 
         return result
 
