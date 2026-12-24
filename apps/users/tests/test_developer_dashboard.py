@@ -4,6 +4,7 @@ from django.db import connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+from freezegun import freeze_time
 from model_bakery import baker
 
 from apps.content.models import (
@@ -16,10 +17,13 @@ from apps.content.models import (
     ContentIssueReportComment,
     LicenseChoice,
     Qiraah,
+    RecitationQuality,
     Reciter,
     StatusChoice,
     VersionStateChoice,
 )
+from apps.content.repositories.asset_content import AssetContentRepository
+from apps.content.repositories.recitation_version import RecitationVersionRepository
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
 from apps.usage_tracking.models import (
@@ -101,21 +105,30 @@ class DeveloperDashboardTest(BaseTestCase):
         )
         return self._grant(access_request, granted_at)
 
-    def _publish(self, asset: Asset, first_published_at, name="2.0") -> AssetVersion:
-        version = baker.make(
-            AssetVersion,
-            asset=asset,
-            asset_language=asset.get_or_create_source_language(),
-            state=VersionStateChoice.PUBLISHED,
-            name=name,
-            first_published_at=first_published_at,
-            file_url="versions/export.json",
-        )
-        if asset.category != CategoryChoice.RECITATION:
-            rendition = version.asset_language
-            rendition.published_version = version
-            rendition.save()
-        return version
+    def _publish(self, asset: Asset, published_at, name="2.0") -> AssetVersion:
+        """Publish a version of ``asset`` at ``published_at`` the way the portal does."""
+        with freeze_time(published_at):
+            if asset.category == CategoryChoice.RECITATION:
+                quality = RecitationQuality.objects.get(asset=asset, is_default=True)
+                version = AssetVersion.objects.create(
+                    asset=asset, recitation_quality=quality, name=name, state=VersionStateChoice.PUBLISHED
+                )
+                RecitationVersionRepository().set_published_version(quality, version, reason="")
+                # The JSON export apps download, as the sync writes it: named after the quality, never published.
+                AssetVersion.objects.get_or_create(
+                    asset=asset, name=quality.slug, defaults={"file_url": "versions/export.json"}
+                )
+                return version
+            version = baker.make(
+                AssetVersion,
+                asset=asset,
+                asset_language=asset.get_or_create_source_language(),
+                state=VersionStateChoice.PUBLISHED,
+                name=name,
+                file_url="versions/export.csv",
+            )
+            AssetContentRepository().set_published_version(version.asset_language, version)
+            return version
 
     def _report(self, user=None, status=ReportStatus.PENDING) -> ContentIssueReport:
         return ContentIssueReport.objects.create(
@@ -392,6 +405,37 @@ class DeveloperDashboardTest(BaseTestCase):
         self.assertEqual([{"id": updated.asset_id, "name": updated.asset.name}], [item["asset"] for item in items])
         self.assertEqual("3.1", items[0]["version_name"])
         self._assert_same_time(published_at, items[0]["created_at"])
+
+    def test_developer_dashboard_where_held_recitation_published_a_quality_version_should_list_asset_updated(self):
+        # Arrange
+        granted_at = timezone.now() - timedelta(days=10)
+        held = self._held(asset=self._asset(category=CategoryChoice.RECITATION), granted_at=granted_at)
+        self._publish(held.asset, granted_at - timedelta(days=1), name="1.0")
+        published_at = timezone.now() - timedelta(days=3)
+        self._publish(held.asset, published_at, name="1.1")
+
+        # Act
+        body = self._get()
+
+        # Assert
+        items = self._of_type(body, "asset_updated")
+        self.assertEqual([held.asset_id], [item["asset"]["id"] for item in items])
+        self.assertEqual("1.1", items[0]["version_name"])
+        self._assert_same_time(published_at, items[0]["created_at"])
+
+    def test_developer_dashboard_where_held_asset_not_ready_should_not_list_asset_updated(self):
+        # Arrange
+        granted_at = timezone.now() - timedelta(days=10)
+        held = self._held(asset=self._asset(category=CategoryChoice.MUSHAF), granted_at=granted_at)
+        self._publish(held.asset, timezone.now() - timedelta(days=2))
+        Asset.objects.filter(pk=held.asset_id).update(status=StatusChoice.DRAFT)
+
+        # Act
+        body = self._get()
+
+        # Assert
+        self.assertEqual([], self._of_type(body, "asset_updated"))
+        self.assertIsNone(body["recent_access"][0]["latest_version"])
 
     def test_developer_dashboard_where_many_items_need_attention_should_return_ten_newest_first(self):
         # Arrange
