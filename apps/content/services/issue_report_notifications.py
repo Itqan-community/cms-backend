@@ -108,24 +108,18 @@ class IssueReportNotificationService:
         )
         logger.info(f"Issue comment notification sent [report_id={report.pk}, comment_id={comment_id}]")
 
-    def notify_reporter_replied(self, comment_id: int) -> None:
-        """Email the reporter's reply to the publisher's members who can answer issue reports.
+    def reporter_reply_recipients(self, comment_id: int) -> list[str]:
+        """Who gets the reporter's reply: the publisher's members who can answer issue reports.
 
         Falls back to the publisher's contact address when no member can; the reporter's own
-        address is never sent.
+        address is never included. Each address is then sent on its own (``send_reporter_reply``)
+        so one bad mailbox neither blocks nor duplicates the others.
         """
-        try:
-            comment = ContentIssueReportComment.objects.select_related("report__asset__publisher").get(pk=comment_id)
-        except ContentIssueReportComment.DoesNotExist:
-            logger.warning(f"ContentIssueReportComment not found, skipping email [comment_id={comment_id}]")
-            return
-
+        comment = self._reporter_reply(comment_id)
+        if comment is None:
+            return []
         report = comment.report
-        asset = report.asset
-        if asset is None:
-            logger.info(f"Report has no asset, skipping [report_id={report.pk}, comment_id={comment_id}]")
-            return
-        publisher = asset.publisher
+        publisher = report.asset.publisher
         recipients = self._reply_recipients(publisher.pk, report.reporter_id) or (
             [publisher.contact_email] if publisher.contact_email else []
         )
@@ -133,25 +127,42 @@ class IssueReportNotificationService:
             logger.warning(
                 f"No publisher recipient for the reporter's reply, skipping [report_id={report.pk}, comment_id={comment_id}]"
             )
-            return
+        return recipients
 
+    def send_reporter_reply(self, comment_id: int, recipient: str) -> None:
+        """Email the reporter's reply to one publisher recipient."""
+        comment = self._reporter_reply(comment_id)
+        if comment is None:
+            return
+        report = comment.report
+        asset = report.asset
         portal_base = getattr(settings, "FRONTEND_BASE_URL", "").rstrip("/")
         email_service.send_email(
             subject=format_lazy(_("The reporter replied to the issue report for {asset_name}"), asset_name=asset.name),
-            recipients=recipients,
+            recipients=[recipient],
             template="emails/issue_reporter_reply.html",
             context={
-                "publisher_name": publisher.name,
+                "publisher_name": asset.publisher.name,
                 "asset_name": asset.name,
                 "context_label": lazy(format_issue_context, str)(report.context) if report.context else "",
                 "comment_body": comment.body,
                 "issue_url": f"{portal_base}/admin/issues/{report.pk}",
             },
         )
-        logger.info(
-            f"Issue reporter reply notification sent [report_id={report.pk}, comment_id={comment_id}, "
-            f"recipients={len(recipients)}]"
-        )
+        logger.info(f"Issue reporter reply notification sent [report_id={report.pk}, comment_id={comment_id}]")
+
+    @staticmethod
+    def _reporter_reply(comment_id: int) -> ContentIssueReportComment | None:
+        """The comment with its report's asset and publisher; ``None`` (logged) when gone or asset-less."""
+        try:
+            comment = ContentIssueReportComment.objects.select_related("report__asset__publisher").get(pk=comment_id)
+        except ContentIssueReportComment.DoesNotExist:
+            logger.warning(f"ContentIssueReportComment not found, skipping email [comment_id={comment_id}]")
+            return None
+        if comment.report.asset is None:
+            logger.info(f"Report has no asset, skipping [report_id={comment.report_id}, comment_id={comment_id}]")
+            return None
+        return comment
 
     @staticmethod
     def _reply_recipients(publisher_id: int, reporter_id: int | None) -> list[str]:
