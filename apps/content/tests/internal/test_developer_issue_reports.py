@@ -305,6 +305,19 @@ class DeveloperIssueReportDetailTest(DeveloperIssueReportsTestBase):
         self.assertEqual(200, response.status_code, response.content)
         self.assertEqual(["Test Publisher"] * 3, [c["author_label"] for c in response.json()["comments"]])
 
+    def test_get_developer_issue_report_where_arabic_and_staff_replied_should_label_staff_in_arabic(self):
+        # Arrange
+        report = self._report()
+        self._comment(report, baker.make(User, is_staff=True))
+
+        # Act
+        self.authenticate_user(self.user, language="ar")
+        response = self.client.get(f"{URL}{report.id}/")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual("فنار", response.json()["comments"][0]["author_label"])
+
     def test_get_developer_issue_report_where_comments_grow_should_keep_query_count_constant(self):
         # Arrange
         report = self._report()
