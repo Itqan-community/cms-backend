@@ -3,18 +3,15 @@ from __future__ import annotations
 import logging
 
 from django.conf import settings
-from django.contrib.auth.models import Permission
-from django.contrib.contenttypes.models import ContentType
 from django.utils.functional import lazy
 from django.utils.text import format_lazy
 from django.utils.translation import gettext_lazy as _
-from plain_permissions.models import Permission as CustomPermission
 
 from apps.content.models import ContentIssueReport, ContentIssueReportComment
 from apps.content.services.issue_context import format_issue_context
 from apps.core.permissions import PermissionChoice
 from apps.core.services.email import email_service
-from apps.publishers.models import PublisherMember
+from apps.publishers.services.effective_permissions import members_holding
 
 logger = logging.getLogger(__name__)
 
@@ -158,22 +155,13 @@ class IssueReportNotificationService:
 
     @staticmethod
     def _reply_recipients(publisher_id: int, reporter_id: int | None) -> list[str]:
-        """Emails of the publisher's active members whose role grants ``portal_reply_issue_reports``, in one query.
+        """Emails of the publisher's active members who hold ``portal_reply_issue_reports`` there, in one query.
 
-        Roles store their permissions already expanded with what they imply, and nothing implies
-        the reply permission, so matching the codename is complete.
+        Counts the permission however they hold it (role, direct or global grant), as the reply
+        endpoint does. Nothing implies the reply permission, so matching its codename is complete.
         """
-        role_ids = Permission.objects.filter(
-            content_type=ContentType.objects.get_for_model(CustomPermission),
-            codename=PermissionChoice.PORTAL_REPLY_ISSUE_REPORTS,
-        ).values("group")
         emails = (
-            PublisherMember.objects.filter(
-                publisher_id=publisher_id,
-                status=PublisherMember.StatusChoice.ACTIVE,
-                user__is_active=True,
-                group__in=role_ids,
-            )
+            members_holding(publisher_id, PermissionChoice.PORTAL_REPLY_ISSUE_REPORTS.value)
             .exclude(user_id=reporter_id)
             .exclude(user__email="")
             .order_by("user__email")

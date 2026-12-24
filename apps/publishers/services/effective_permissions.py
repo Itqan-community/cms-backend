@@ -16,7 +16,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
-from django.contrib.auth.models import Permission
+from django.contrib.auth.models import Group, Permission
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Q
 from plain_permissions.models import Permission as CustomPermission
@@ -25,9 +25,16 @@ from apps.core.permissions import PermissionChoice
 from apps.publishers.models import Publisher, PublisherMember
 
 if TYPE_CHECKING:
+    from django.db.models import QuerySet
+
     from apps.users.models import User
 
-__all__ = ["effective_permissions", "effective_permissions_by_publisher", "permissions_across_memberships"]
+__all__ = [
+    "effective_permissions",
+    "effective_permissions_by_publisher",
+    "members_holding",
+    "permissions_across_memberships",
+]
 
 _CACHE_ATTR = "_effective_perm_cache"
 _GLOBAL = "global"
@@ -75,6 +82,26 @@ def effective_permissions_by_publisher(user: User, publisher_ids: Iterable[int])
         for publisher_id, codenames in by_publisher.items():
             cache[publisher_id] = global_perms | frozenset(codenames)
     return {publisher_id: cache[publisher_id] for publisher_id in publisher_ids}
+
+
+def members_holding(publisher_id: int, codename: str) -> QuerySet[PublisherMember]:
+    """The publisher's ACTIVE memberships of active users who hold ``codename`` there, as one query.
+
+    The batch form of :func:`effective_permissions` for one permission: the membership's role,
+    a direct user permission, a global group (one that is not a publisher role) or superuser.
+    Like it, a codename matches only itself, so pass one that nothing else implies or that
+    roles store expanded.
+    """
+    granting = Permission.objects.filter(content_type=_content_type(), codename=codename)
+    return PublisherMember.objects.filter(
+        Q(group__permissions__in=granting)
+        | Q(user__user_permissions__in=granting)
+        | Q(user__groups__in=Group.objects.filter(publisher_group__isnull=True, permissions__in=granting))
+        | Q(user__is_superuser=True),
+        publisher_id=publisher_id,
+        status=PublisherMember.StatusChoice.ACTIVE,
+        user__is_active=True,
+    ).distinct()
 
 
 def permissions_across_memberships(user: User) -> frozenset[str]:
