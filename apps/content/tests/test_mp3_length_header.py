@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from apps.content.services.mp3_length_header import LengthHeader, id3v2_size, length_header
-from apps.content.tests.mp3_bytes import id3_tag, mp3
+from apps.content.tests.mp3_bytes import FRAME_BYTES, id3_tag, mp3
 from apps.core.tests.base import BaseTestCase
 
 
@@ -35,6 +35,24 @@ class TestMp3LengthHeader(BaseTestCase):
 
         # Assert
         self.assertEqual(LengthHeader.PRESENT, status)
+
+    def test_length_header_where_crc_frame_has_the_tag_at_either_offset_should_be_present(self):
+        # Arrange (CRC-protected stream: protection bit clear; the tag right after the side info, or 2 bytes earlier)
+        frame = bytearray(mp3(frames=0, length_header=b"Info"))
+        frame[1] = 0xFA
+        frame[36:40] = bytes(4)
+        audio = bytearray(mp3(frames=3)[: FRAME_BYTES * 3])
+        for i in range(0, len(audio), FRAME_BYTES):
+            audio[i + 1] = 0xFA
+        after_crc, ffmpeg_style = bytearray(frame), bytearray(frame)
+        after_crc[38:42] = b"Info"
+        ffmpeg_style[36:40] = b"Xing"
+
+        # Act
+        statuses = [length_header(bytes(first + audio)) for first in (after_crc, ffmpeg_style)]
+
+        # Assert
+        self.assertEqual([LengthHeader.PRESENT, LengthHeader.PRESENT], statuses)
 
     def test_length_header_where_every_frame_is_audio_should_be_missing(self):
         # Arrange (a Sound Forge export)
