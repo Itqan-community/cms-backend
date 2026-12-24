@@ -23,12 +23,14 @@ _STRICT = str.maketrans({"ٱ": "ا", "أ": "ا", "إ": "ا", "آ": "ا", "ى": "
 _LOOSE = str.maketrans({"ؤ": "و", "ئ": "ي", "ا": None, "ء": None})
 # A last pass for Uthmani spellings a file writes in standard spelling: a waw or alif maqsura that
 # carries a dagger alif is read as alif (ٱلصَّلَوٰةَ is الصلاة, ٱلتَّوۡرَىٰةَ is التوراة), a small
-# yeh is a yeh (ٱلنَّبِيِّـۧنَ is النبيين), and every alif and hamza is dropped (شَيۡـٔٗا is شيئا).
+# yeh or waw is a yeh or waw (ٱلنَّبِيِّـۧنَ is النبيين, دَاوُۥدَ is داوود), a doubled letter is
+# one (ٱلَّيۡلِ is الليل), and every alif, alif maqsura and hamza is dropped (شَيۡـٔٗا is شيئا,
+# رَءَا is رأى).
 _DAGGER_ALIF = "\u0670"
-_SMALL_YEH = "\u06e7"
+_SMALL_LETTERS = {"\u06e5": "و", "\u06e6": "ي", "\u06e7": "ي"}
 _ALIF_SEATS = frozenset("وى")
 _SKELETON = str.maketrans(
-    {"ا": None, "أ": None, "إ": None, "آ": None, "ٱ": None, "ء": None, "ئ": None, "ؤ": None, "ى": "ي", "ة": "ه"}
+    {"ا": None, "أ": None, "إ": None, "آ": None, "ٱ": None, "ء": None, "ئ": None, "ؤ": None, "ى": None, "ة": "ه"}
 )
 
 
@@ -46,17 +48,23 @@ def _loose(letters: str) -> str:
 
 
 def _skeleton(text: str) -> str:
-    """The letters of ``text`` with alifs and hamzas dropped, in either orthography (see ``_SKELETON``)."""
+    """The letters of ``text`` in either orthography, alifs and hamzas dropped (see ``_SKELETON``).
+    Each word is reduced on its own, so a doubled letter is not merged across two words."""
+    return "".join(_skeleton_word(word) for word in text.split())
+
+
+def _skeleton_word(word: str) -> str:
     letters: list[str] = []
-    for c in text:
-        if c == _SMALL_YEH:
-            letters.append("ي")
+    for c in word:
+        if c in _SMALL_LETTERS:
+            letters.append(_SMALL_LETTERS[c])
         elif c == _DAGGER_ALIF:
             if letters and letters[-1] in _ALIF_SEATS:
                 letters.pop()
         elif unicodedata.category(c) == "Lo":
             letters.append(c)
-    return "".join(letters).translate(_SKELETON)
+    reduced = "".join(letters).translate(_SKELETON)
+    return "".join(c for i, c in enumerate(reduced) if i == 0 or c != reduced[i - 1])
 
 
 def _spans(keys: Sequence[str], target: str, low: int, high: int) -> list[tuple[int, int]]:
