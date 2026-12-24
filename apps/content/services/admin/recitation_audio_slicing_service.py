@@ -28,6 +28,11 @@ FADE_DURATION_SECONDS = 0.02
 # the 60s CELERY_TASK_SOFT_TIME_LIMIT so a stalled slice fails as slicing_failed
 # instead of hanging the worker.
 FFMPEG_SLICE_TIMEOUT_SECONDS = 30
+# How far an ayah may end past the track's measured length and still be sliced (cut at the track
+# end). The timings upload keeps such ends (it warns only beyond the same 500 ms) and the timing
+# editor stores them as the track end: a recording's last breath or an encoder's padding puts the
+# last ayah a little past the length. Refusing them failed every ayah of the track.
+END_PAST_TRACK_TOLERANCE_MS = 500
 
 
 def _split_ayah_key(ayah_key: str) -> tuple[str, str] | None:
@@ -57,7 +62,8 @@ def timing_eligibility_reason(
     the slicer (which raises on rejection) and the storage sizing estimator
     (which excludes ineligible rows from its estimate and reports them
     separately). Eligibility is exactly: canonical "{surah}:{ayah}" key,
-    start_ms >= 0, end_ms > start_ms and end_ms <= track.duration_ms.
+    start_ms >= 0, end_ms > start_ms, start_ms < track.duration_ms and
+    end_ms <= track.duration_ms + END_PAST_TRACK_TOLERANCE_MS.
     """
     if not is_canonical_ayah_key(ayah_key, surah_number):
         return "invalid or non-canonical ayah key"
@@ -65,7 +71,9 @@ def timing_eligibility_reason(
         return "start_ms must not be negative"
     if end_ms <= start_ms:
         return "end_ms must be greater than start_ms"
-    if end_ms > track_duration_ms:
+    if start_ms >= track_duration_ms:
+        return "start_ms must be inside the track"
+    if end_ms > track_duration_ms + END_PAST_TRACK_TOLERANCE_MS:
         return "end_ms must not exceed the track duration"
     return None
 
@@ -190,7 +198,10 @@ class RecitationAudioSlicingService:
                     timing.end_ms,
                 )
                 output_path = temp_dir / f"{track.surah_number:03}_{ayah_number:03}.mp3"
-                self._run_ffmpeg(source_path, output_path, timing.start_ms, timing.end_ms, audio_params)
+                # An end inside the tolerance past the track is cut at the track end; the key keeps the stored times.
+                self._run_ffmpeg(
+                    source_path, output_path, timing.start_ms, min(timing.end_ms, track.duration_ms), audio_params
+                )
                 file_size = output_path.stat().st_size
                 # Publish only if the timing is still what this job cut. The row stays locked
                 # through the upload, so a save editing it waits until the slice is stored and

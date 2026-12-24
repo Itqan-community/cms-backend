@@ -619,7 +619,7 @@ class PutTrackTimingsTest(TrackTimingsBaseTest):
         self.assertEqual(10_000, self.timings[2].start_ms)
 
     def test_put_track_timings_where_end_within_tolerance_should_clamp_to_track_end(self):
-        # Arrange (the slicer refuses an end past the track, so a tolerated end is stored as the track end)
+        # Arrange (a tolerated end is stored as the track end, which the slicer always accepts)
         self.authenticate_user(self.staff_user)
 
         # Act
