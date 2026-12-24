@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from django.core.cache import cache
 from django.utils import timezone
 
 from apps.content.services.developer_access import DeveloperAccessService
@@ -26,6 +27,8 @@ NEW_VERSION_WINDOW = timedelta(days=30)
 KEY_EXPIRY_WARNING = timedelta(days=14)
 FAILED_REQUESTS_WINDOW = timedelta(days=7)
 TOP_FAILED_ENDPOINTS = 5
+FAILED_REQUESTS_CACHE_KEY = "developer-dashboard:failed-requests:{user_id}"
+FAILED_REQUESTS_CACHE_TTL = 5 * 60  # seconds
 
 COUNT_FIELDS = ("assets_with_access", "pending_requests", "open_reports", "active_keys")
 CHECKLIST_FIELDS = ("profile_completed", "has_api_key", "has_access", "made_api_call", "installed_with_cli")
@@ -98,7 +101,7 @@ class DeveloperDashboardService:
             recent_access=recent_access,
             recent_reports=list(self.reports.list(user)[:RECENT_LIMIT]),
             keys=keys,
-            failed_requests=self._failed_requests(summary["app_ids"] or [], now),
+            failed_requests=self._failed_requests(user, summary["app_ids"] or [], now),
         )
 
     def _rejections(self, user: User, now: datetime) -> list[AttentionItem]:
@@ -149,7 +152,16 @@ class DeveloperDashboardService:
             items.append(AttentionItem("asset_updated", published_at, asset=grant.asset, version_name=version.name))
         return items
 
-    def _failed_requests(self, app_ids: list[int], now: datetime) -> dict[str, Any]:
+    def _failed_requests(self, user: User, app_ids: list[int], now: datetime) -> dict[str, Any]:
         # No apps, no events to read: skip the query.
-        rows = self.failed_requests.by_endpoint(app_ids, now - FAILED_REQUESTS_WINDOW) if app_ids else []
-        return {"total": sum(row["count"] for row in rows), "top": rows[:TOP_FAILED_ENDPOINTS]}
+        if not app_ids:
+            return {"total": 0, "top": []}
+        # Reading a week of raw events is the dashboard's heaviest query: computed at most
+        # once per user every few minutes.
+        key = FAILED_REQUESTS_CACHE_KEY.format(user_id=user.pk)
+        block = cache.get(key)
+        if block is None:
+            rows = self.failed_requests.by_endpoint(app_ids, now - FAILED_REQUESTS_WINDOW)
+            block = {"total": sum(row["count"] for row in rows), "top": rows[:TOP_FAILED_ENDPOINTS]}
+            cache.set(key, block, FAILED_REQUESTS_CACHE_TTL)
+        return block
