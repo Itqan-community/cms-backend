@@ -37,8 +37,8 @@ def id3v2_size(head: bytes) -> int:
     return 10 + size + footer
 
 
-def _frame_at(data: bytes, offset: int) -> tuple[int, int] | None:
-    """(frame length, side-info end) of the MPEG Layer III frame header at ``offset``, or None."""
+def _frame_at(data: bytes, offset: int) -> tuple[int, int, int] | None:
+    """(frame length, side-info end, CRC bytes) of the MPEG Layer III frame header at ``offset``, or None."""
     if offset + 4 > len(data) or data[offset] != 0xFF or (data[offset + 1] & 0xE0) != 0xE0:
         return None
     version = (data[offset + 1] >> 3) & 3
@@ -55,7 +55,7 @@ def _frame_at(data: bytes, offset: int) -> tuple[int, int] | None:
     side_end = 4 + crc + ((17 if mono else 32) if mpeg1 else (9 if mono else 17))
     padding = (data[offset + 2] >> 1) & 1
     length = (144 if mpeg1 else 72) * kbps * 1000 // rate + padding
-    return length, side_end
+    return length, side_end, crc
 
 
 def length_header(audio_head: bytes) -> LengthHeader:
@@ -69,11 +69,12 @@ def length_header(audio_head: bytes) -> LengthHeader:
         frame = _frame_at(audio_head, offset)
         if frame is None:
             continue
-        length, side_end = frame
+        length, side_end, crc = frame
         if offset + length + 4 <= len(audio_head) and _frame_at(audio_head, offset + length) is None:
             continue
-        tag_at = offset + side_end
-        if audio_head[tag_at : tag_at + 4] in (b"Xing", b"Info") or audio_head[offset + 36 : offset + 40] == b"VBRI":
+        # Writers disagree on whether a CRC moves the tag (ffmpeg's reader ignores the CRC): accept either place.
+        tags = {bytes(audio_head[offset + at : offset + at + 4]) for at in (side_end, side_end - crc)}
+        if tags & {b"Xing", b"Info"} or audio_head[offset + 36 : offset + 40] == b"VBRI":
             return LengthHeader.PRESENT
         return LengthHeader.MISSING
     return LengthHeader.NOT_MP3
