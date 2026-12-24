@@ -118,11 +118,10 @@ class AssetFilter(FilterSchema):
     qiraah_id: list[int] | None = Field(
         None, description="Recitations of any of these qiraahs. Other categories are not filtered."
     )
-    min_bitrate_kbps: int | None = Field(
+    bitrate_kbps: list[Annotated[int, Field(ge=1)]] | None = Field(
         None,
-        ge=1,
-        description="Recitations with a visible, published quality whose audio is at least this bitrate (kbps). "
-        "Other categories are not filtered.",
+        description="Recitations with a visible, published track at any of these bitrates (kbps); "
+        "`recitation-filters/` lists the bitrates in use. Other categories are not filtered.",
     )
 
     def filter_timing_level(self, value: list[str] | None) -> Q:
@@ -143,12 +142,12 @@ class AssetFilter(FilterSchema):
             return Q()
         return _other_categories_or(Q(qiraah_id__in=value))
 
-    def filter_min_bitrate_kbps(self, value: int | None) -> Q:
-        if value is None:
+    def filter_bitrate_kbps(self, value: list[int] | None) -> Q:
+        if not value:
             return Q()
         # Same rows consumers are served: published tracks of visible qualities (B40).
         tracks = RecitationSurahTrack.objects.filter(
-            asset=OuterRef("pk"), is_published=True, quality__is_visible=True, bitrate_kbps__gte=value
+            asset=OuterRef("pk"), is_published=True, quality__is_visible=True, bitrate_kbps__in=value
         )
         return _other_categories_or(Q(Exists(tracks)))
 
