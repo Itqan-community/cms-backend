@@ -279,6 +279,32 @@ class DeveloperIssueReportDetailTest(DeveloperIssueReportsTestBase):
         self.assertTrue(body["awaiting_reply"])
         self.assertEqual(3, body["comment_count"])
 
+    def test_get_developer_issue_report_where_author_left_or_pending_member_should_label_publisher(self):
+        # Arrange
+        report = self._report()
+        former = self._member()
+        PublisherMember.objects.filter(user=former).delete()  # removed from the publisher
+        pending = self._member()
+        PublisherMember.objects.filter(user=pending).update(status=PublisherMember.StatusChoice.PENDING)
+        staff_member = baker.make(User, is_staff=True)
+        PublisherMember.objects.create(
+            user=staff_member,
+            publisher=self.publisher,
+            group=member_group(),
+            status=PublisherMember.StatusChoice.PENDING,
+        )
+        now = timezone.now()
+        for i, author in enumerate((former, pending, staff_member)):
+            self._comment(report, author, at=now - timedelta(hours=3 - i))
+
+        # Act
+        self.authenticate_user(self.user)
+        response = self.client.get(f"{URL}{report.id}/")
+
+        # Assert
+        self.assertEqual(200, response.status_code, response.content)
+        self.assertEqual(["Test Publisher"] * 3, [c["author_label"] for c in response.json()["comments"]])
+
     def test_get_developer_issue_report_where_comments_grow_should_keep_query_count_constant(self):
         # Arrange
         report = self._report()
