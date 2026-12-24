@@ -122,8 +122,11 @@ description (truncated), context_label, created_at, last_activity_at, comment_co
 awaiting_reply, asset {id, name, category, publisher name}}`.
 
 `GET developers/issue-reports/{id}/`: the report plus `comments [{id, body, created_at,
-is_mine, author_label}]`, where `author_label` is "You" for the reporter and the publisher's name
-otherwise (staff replies show "Fanar"). 404 `report_not_found` for anyone else's report.
+is_mine, author_label}]`. `author_label` is nullable: `null` for the reporter's own comments
+(`is_mine` true; the UI shows "You"), "Fanar" (translated, "فنار") for staff who are not members
+of the asset's publisher in any status, and the publisher's name for everyone else, staff members
+of the publisher included. A staff account that has left the publisher shows "Fanar", since
+removal deletes the membership. 404 `report_not_found` for anyone else's report.
 
 `POST developers/issue-reports/{id}/comments/` `{body}`: reuses `IssueReportService.add_comment`
 (same `comment_empty` / `comment_too_long` errors); 409 `report_closed` when the report is
