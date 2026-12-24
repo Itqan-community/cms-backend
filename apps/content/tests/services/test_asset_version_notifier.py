@@ -1,10 +1,15 @@
+from datetime import date, timedelta
+
 from django.core import mail
+from django.utils import timezone
 from model_bakery import baker
 
 from apps.content.models import Asset, AssetAccess, AssetAccessRequest, AssetVersion, StatusChoice
 from apps.content.services.asset_version_notifier import AssetVersionNotifier
 from apps.core.tests.base import BaseTestCase
-from apps.users.models import LanguageChoice, User
+from apps.usage_tracking.models import TrafficDaily, TrafficHourly, TrafficKind
+from apps.usage_tracking.services.usage_apps import app_for_key
+from apps.users.models import APIKey, LanguageChoice, User
 
 
 class TestAssetVersionNotifier(BaseTestCase):
@@ -117,3 +122,77 @@ class TestAssetVersionNotifier(BaseTestCase):
         # Assert
         bodies = " ".join(m.body + " ".join(str(a[0]) for a in getattr(m, "alternatives", [])) for m in mail.outbox)
         self.assertIn("1.1 (With echo)", bodies)
+
+
+class TestAssetVersionNotifierAppUsers(BaseTestCase):
+    def _asset(self, is_open_access=True) -> Asset:
+        return baker.make(
+            Asset,
+            name="Open Asset",
+            category="mushaf",
+            status=StatusChoice.READY,
+            is_open_access=is_open_access,
+            reciter=None,
+            riwayah=None,
+            qiraah=None,
+        )
+
+    def _used_by(self, user, asset, daily=True) -> None:
+        api_key, _raw = APIKey.objects.create_key(name="App", user=user)
+        app = app_for_key(api_key)
+        dims = {"app_id": app.id, "asset_id": asset.pk, "kind": TrafficKind.API_CALL, "country": "QA"}
+        dims |= {"channel": "app_identified", "platform": "server", "requests": 1}
+        if daily:
+            TrafficDaily.objects.create(day=date.today() - timedelta(days=30), **dims)
+        else:
+            TrafficHourly.objects.create(hour=timezone.now().replace(minute=0, second=0, microsecond=0), **dims)
+
+    def _new_version(self, asset) -> AssetVersion:
+        baker.make(AssetVersion, asset=asset, name="1.0.0")
+        return baker.make(AssetVersion, asset=asset, name="2.0.0")
+
+    def test_notify_new_version_where_open_asset_used_by_an_app_should_email_its_owner(self):
+        # Arrange
+        asset = self._asset()
+        self._used_by(baker.make(User, email="old-user@example.com", preferred_language=LanguageChoice.ENGLISH), asset)
+        self._used_by(
+            baker.make(User, email="new-user@example.com", preferred_language=LanguageChoice.ENGLISH),
+            asset,
+            daily=False,
+        )
+        version = self._new_version(asset)
+
+        # Act
+        AssetVersionNotifier().notify_new_version(version.pk)
+
+        # Assert
+        self.assertEqual(["new-user@example.com", "old-user@example.com"], sorted(m.to[0] for m in mail.outbox))
+        self.assertIn("one of your apps uses this asset", mail.outbox[0].body)
+
+    def test_notify_new_version_where_restricted_asset_used_without_grant_should_not_email(self):
+        # Arrange
+        asset = self._asset(is_open_access=False)
+        self._used_by(baker.make(User, email="revoked@example.com", preferred_language=LanguageChoice.ENGLISH), asset)
+        version = self._new_version(asset)
+
+        # Act
+        AssetVersionNotifier().notify_new_version(version.pk)
+
+        # Assert
+        self.assertEqual([], mail.outbox)
+
+    def test_notify_new_version_where_holder_also_used_it_should_email_once_as_holder(self):
+        # Arrange
+        asset = self._asset()
+        user = baker.make(User, email="both@example.com", preferred_language=LanguageChoice.ENGLISH)
+        request = baker.make(AssetAccessRequest, developer_user=user, asset=asset, status="approved")
+        baker.make(AssetAccess, asset_access_request=request, user=user, asset=asset, effective_license="CC0")
+        self._used_by(user, asset)
+        version = self._new_version(asset)
+
+        # Act
+        AssetVersionNotifier().notify_new_version(version.pk)
+
+        # Assert
+        self.assertEqual(["both@example.com"], [m.to[0] for m in mail.outbox])
+        self.assertIn("you have access to this asset", mail.outbox[0].body)
