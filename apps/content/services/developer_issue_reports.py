@@ -49,8 +49,9 @@ class DeveloperIssueReportService:
     def label_comments(
         self, report: ContentIssueReport, comments: list[ContentIssueReportComment], user: User
     ) -> list[ContentIssueReportComment]:
-        """Set ``is_mine`` and ``author_label`` on each comment: ``None`` for the user, the publisher's
-        name for its members, ``"Fanar"`` for everyone else (staff)."""
+        """Set ``is_mine`` and ``author_label`` on each comment: ``None`` for the user, ``"Fanar"`` for
+        staff who are not members of the publisher (in any status), the publisher's name for everyone
+        else — its members, pending or not, and people who have since left it."""
         author_ids = [c.author_id for c in comments if c.author_id not in (None, user.pk)]
         members = (
             self.repo.member_user_ids(report.asset.publisher_id, author_ids) if report.asset and author_ids else set()
@@ -59,10 +60,10 @@ class DeveloperIssueReportService:
             comment.is_mine = comment.author_id == user.pk  # type: ignore[attr-defined]
             if comment.is_mine:
                 label = None
-            elif comment.author_id in members:
-                label = report.asset.publisher.name
-            else:
+            elif comment.author is not None and comment.author.is_staff and comment.author_id not in members:
                 label = STAFF_LABEL
+            else:
+                label = report.asset.publisher.name if report.asset else STAFF_LABEL
             comment.author_label = label  # type: ignore[attr-defined]
         return comments
 

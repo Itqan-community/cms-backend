@@ -61,7 +61,10 @@ class DeveloperIssueReportCommentOut(Schema):
     created_at: AwareDatetime
     is_mine: bool
     author_label: str | None = Field(
-        description="Null for your own comments; the publisher's name for its members; Fanar for staff"
+        description=(
+            "Null for your own comments; Fanar for staff who are not members of the publisher; "
+            "the publisher's name for everyone else, former members included"
+        )
     )
 
 
