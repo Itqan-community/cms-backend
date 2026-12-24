@@ -94,6 +94,22 @@ class NotifyReporterRepliedTest(BaseTestCase):
         self.assertEqual("Quran Asset", context["asset_name"])
         self.assertEqual("More detail here", context["comment_body"])
 
+    def test_notify_reporter_replied_where_member_holds_reply_directly_should_email_them(self):
+        # Arrange
+        direct = self._member(self.viewer, email="direct@example.com")
+        direct.user_permissions.add(Permission.objects.get(codename=PermissionChoice.PORTAL_REPLY_ISSUE_REPORTS.value))
+        global_group = Group.objects.create(name="global-replier")
+        global_group.permissions.add(Permission.objects.get(codename=PermissionChoice.PORTAL_REPLY_ISSUE_REPORTS.value))
+        via_global = self._member(self.viewer, email="global@example.com")
+        via_global.groups.add(global_group)
+        self._member(self.viewer, email="viewer@example.com")
+
+        # Act
+        calls = self._notify()
+
+        # Assert
+        self.assertEqual([direct.email, via_global.email], calls[0].kwargs["recipients"])
+
     def test_notify_reporter_replied_where_reporter_is_a_member_should_not_email_them(self):
         # Arrange
         PublisherMember.objects.create(
