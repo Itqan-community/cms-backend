@@ -782,10 +782,17 @@ Nothing here is in `developers_api`, so `docs-website/` is unaffected.
 | `POST /cms-api/developers/issue-reports/{id}/comments/` | The reporter replies on their own report (400 `comment_empty` / `comment_too_long`; 409 `report_closed` once resolved or dismissed) |
 | `GET /cms-api/api-keys/` | Also returns `last_used_at` per key (the newest traffic of the key's app, null if never used) |
 
-The reporter's reply emails the active members of the asset's publisher who hold
-`portal_reply_issue_reports` (`emails/issue_reporter_reply.html`, after commit, the reporter
-excluded), falling back to the publisher's `contact_email`, and logging a warning when neither
-exists. Emails to a reporter (status change, comment) link to `{FRONTEND_BASE_URL}/account/reports/{id}`;
+The reply checks that the report is still open under a row lock (`select_for_update`) in the same
+transaction as the insert, so a publisher closing it meanwhile yields 409 `report_closed`. The
+reporter's reply emails the active members of the asset's publisher who hold
+`portal_reply_issue_reports` by any grant (role, direct or global, as `effective_permissions`
+counts it; `members_holding` does it in one query) (`emails/issue_reporter_reply.html`, after
+commit, the reporter excluded), falling back to the publisher's `contact_email`, and logging a
+warning when neither exists. `send_issue_reporter_reply_email` fans out one
+`send_issue_reporter_reply_email_to` task per address, each retried on its own (3 times, linear
+back-off), so a rejected mailbox neither resends to nor blocks the others. Like the other issue
+emails, delivery is best effort: queued on commit, never failing the request, and dropped after
+the last retry. Emails to a reporter (status change, comment) link to `{FRONTEND_BASE_URL}/account/reports/{id}`;
 an app's end user has no account, so those emails carry no link. Query counts do not grow with
 the number of rows: access list 8, report list 5, report detail 6, api-keys list 4, dashboard 11
 beyond the session lookups (10 while the failed-requests block is cached).
