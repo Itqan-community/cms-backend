@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 OPEN_STATUSES = (ContentIssueReport.StatusChoice.PENDING, ContentIssueReport.StatusChoice.UNDER_REVIEW)
-STAFF_LABEL = "Fanar"
+STAFF_LABEL = _("Fanar")
 
 
 def is_awaiting_reply(report: ContentIssueReport) -> bool:
@@ -61,9 +61,9 @@ class DeveloperIssueReportService:
             if comment.is_mine:
                 label = None
             elif comment.author is not None and comment.author.is_staff and comment.author_id not in members:
-                label = STAFF_LABEL
+                label = str(STAFF_LABEL)
             else:
-                label = report.asset.publisher.name if report.asset else STAFF_LABEL
+                label = report.asset.publisher.name if report.asset else str(STAFF_LABEL)
             comment.author_label = label  # type: ignore[attr-defined]
         return comments
 
