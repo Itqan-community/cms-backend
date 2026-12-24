@@ -84,8 +84,7 @@ class DeveloperDashboardService:
         followed = self._followed_assets(user, summary["app_ids"] or [], now)
         # One served-version lookup for both the recent rows and the followed assets.
         versions = self.access.latest_versions([row.asset_id for row in recent_access] + list(followed))
-        for row in recent_access:
-            row.latest_version = versions.get(row.asset_id)  # type: ignore[attr-defined]
+        self.access.attach_latest_versions(recent_access, versions)
 
         attention = [
             *self._rejections(user, now),

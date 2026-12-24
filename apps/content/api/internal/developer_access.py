@@ -1,7 +1,7 @@
 from typing import Any
 
 from django.core.exceptions import ObjectDoesNotExist
-from ninja import Query, Schema
+from ninja import Field, Query, Schema
 from ninja.pagination import paginate
 from pydantic import AwareDatetime
 
@@ -69,6 +69,11 @@ class DeveloperAccessOut(Schema):
     access: DeveloperAccessGrantOut | None
     latest_version: DeveloperAccessVersionOut | None
     updated_since_grant: bool
+    install_name: str | None = Field(
+        None,
+        description="The asset's name for the quran-pm CLI, as in `quran-pm add <install_name>`; "
+        "null when the CLI can't install it.",
+    )
 
     @staticmethod
     def resolve_purpose(obj: AssetAccessRequest) -> str:
@@ -91,6 +96,10 @@ class DeveloperAccessOut(Schema):
     @staticmethod
     def resolve_latest_version(obj: AssetAccessRequest) -> Any:
         return getattr(obj, "latest_version", None)
+
+    @staticmethod
+    def resolve_install_name(obj: AssetAccessRequest) -> str | None:
+        return getattr(obj, "install_name", None)
 
     @staticmethod
     def resolve_updated_since_grant(obj: AssetAccessRequest) -> bool:
