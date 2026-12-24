@@ -26,6 +26,14 @@ def _app_name(report: ContentIssueReport) -> str:
     return report.source_app.name
 
 
+def reporter_report_url(report: ContentIssueReport) -> str:
+    """The reporter's own report page; empty for an app's end user, who has no Fanar account."""
+    if report.reporter_id is None:
+        return ""
+    portal_base = getattr(settings, "FRONTEND_BASE_URL", "").rstrip("/")
+    return f"{portal_base}/account/reports/{report.pk}"
+
+
 class IssueReportNotificationService:
     def notify_status_changed(self, report_id: int, old_status: str, new_status: str) -> None:
         try:
@@ -42,9 +50,6 @@ class IssueReportNotificationService:
         old_label = ContentIssueReport.StatusChoice(old_status).label
         new_label = ContentIssueReport.StatusChoice(new_status).label
         asset_name = report.asset.name if report.asset else f"Issue #{report_id}"
-        portal_base = getattr(settings, "FRONTEND_BASE_URL", "").rstrip("/")
-        # An app's end user has no Fanar account, so there is no issue page to send them to.
-        issue_url = f"{portal_base}/issues/{report_id}" if report.reporter_id is not None else ""
 
         email_service.send_email(
             subject=format_lazy(
@@ -61,7 +66,7 @@ class IssueReportNotificationService:
                 "context_label": lazy(format_issue_context, str)(report.context) if report.context else "",
                 "old_status": old_label,
                 "new_status": new_label,
-                "issue_url": issue_url,
+                "issue_url": reporter_report_url(report),
                 "app_name": _app_name(report),
             },
         )
@@ -100,6 +105,7 @@ class IssueReportNotificationService:
                 "context_label": lazy(format_issue_context, str)(report.context) if report.context else "",
                 "comment_body": comment.body,
                 "asset_url": f"{portal_base}/gallery/asset/{asset.pk}" if asset else portal_base,
+                "report_url": reporter_report_url(report),
                 "app_name": _app_name(report),
             },
         )

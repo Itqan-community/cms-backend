@@ -2319,6 +2319,9 @@ msgstr "تغيير الحالة:"
 msgid "View your issue"
 msgstr "عرض البلاغ"
 
+msgid "View your report"
+msgstr "عرض بلاغك"
+
 msgid "Pending Access Requests"
 msgstr "طلبات الوصول المعلقة"
 
