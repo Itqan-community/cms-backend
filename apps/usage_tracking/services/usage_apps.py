@@ -1,13 +1,13 @@
 """Public app slugs used to attribute traffic to the API key that produced it."""
 
 from collections.abc import Iterable
-from datetime import UTC, datetime, time
+from datetime import UTC, date, datetime, time
 import re
 import secrets
 
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
-from django.db.models import Max
+from django.db.models import OuterRef, Subquery
 from django.utils.text import slugify
 from django.utils.translation import gettext as _
 
@@ -87,15 +87,32 @@ def slug_ids(slugs: Iterable[str]) -> dict[str, int]:
     return dict(UsageApp.objects.filter(slug__in=set(slugs)).values_list("slug", "id"))
 
 
+def last_traffic_annotations(app_id_ref: str) -> dict[str, Subquery]:
+    """Newest hourly and daily rollup row of the app whose id is `app_id_ref` (an outer field name).
+
+    Each is an ordered LIMIT 1, one backward probe on the (app_id, hour|day) index, so the cost does
+    not grow with the rollup size.
+    """
+    return {
+        "last_hourly": Subquery(
+            TrafficHourly.objects.filter(app_id=OuterRef(app_id_ref)).order_by("-hour").values("hour")[:1]
+        ),
+        "last_daily": Subquery(
+            TrafficDaily.objects.filter(app_id=OuterRef(app_id_ref)).order_by("-day").values("day")[:1]
+        ),
+    }
+
+
+def combine_last_used(last_hourly: datetime | None, last_daily: date | None) -> datetime | None:
+    """The later of the newest hourly row and the newest daily row (taken as midnight UTC)."""
+    midnight = datetime.combine(last_daily, time.min, tzinfo=UTC) if last_daily else None
+    return max((value for value in (last_hourly, midnight) if value), default=None)
+
+
 def last_used_by_app(app_ids: list[int]) -> dict[int, datetime]:
-    """Latest traffic per app: one grouped query per rollup table, apps without traffic are absent."""
+    """Latest traffic per app in one query; apps without traffic are absent."""
     if not app_ids:
         return {}
-    latest: dict[int, datetime] = dict(
-        TrafficHourly.objects.filter(app_id__in=app_ids).values_list("app_id").annotate(last=Max("hour"))
-    )
-    for app_id, day in TrafficDaily.objects.filter(app_id__in=app_ids).values_list("app_id").annotate(last=Max("day")):
-        midnight = datetime.combine(day, time.min, tzinfo=UTC)
-        if app_id not in latest or midnight > latest[app_id]:
-            latest[app_id] = midnight
-    return latest
+    apps = UsageApp.objects.filter(id__in=app_ids).annotate(**last_traffic_annotations("id"))
+    result = {app.id: combine_last_used(app.last_hourly, app.last_daily) for app in apps}
+    return {app_id: value for app_id, value in result.items() if value is not None}
