@@ -2287,12 +2287,11 @@ msgstr "أصبح إصدار جديد (%(version)s) من الأصل \"%(asset_nam
 msgid "Summary of changes:"
 msgstr "ملخص التغييرات:"
 
-msgid "You are receiving this email because you have access to this asset."
-msgstr "تصلك هذه الرسالة لأن لديك صلاحية الوصول إلى هذا الأصل."
-
-#: templates/emails/asset_update.html
 msgid "You are receiving this email because one of your apps uses this asset."
 msgstr "تصلك هذه الرسالة لأن أحد تطبيقاتك يستخدم هذا الأصل."
+
+msgid "You are receiving this email because you have access to this asset."
+msgstr "تصلك هذه الرسالة لأن لديك صلاحية الوصول إلى هذا الأصل."
 
 msgid "Thank you for using Fanar!"
 msgstr "شكرًا لاستخدامك فنار!"
