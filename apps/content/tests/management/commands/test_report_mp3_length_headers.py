@@ -103,3 +103,32 @@ class ReportMp3LengthHeadersCommandTest(BaseTestCase):
         # Assert
         self.assertEqual([f"{source.id},{asset.id},{quality.id},1,a/001.mp3,missing"], rows[1:])
         self.assertEqual(1, s3.get_object.call_count)
+
+    def test_handle_where_draft_and_published_rows_share_a_file_should_read_it_once(self):
+        # Arrange
+        asset, quality = self._recitation()
+        draft = baker.make(RecitationSurahTrack, asset=asset, quality=quality, surah_number=1, audio_file="a/001.mp3")
+        published = baker.make(
+            RecitationSurahTrack,
+            asset=asset,
+            quality=quality,
+            surah_number=1,
+            audio_file="a/001.mp3",
+            is_published=True,
+        )
+        s3 = self._s3_serving({"media/a/001.mp3": mp3()})
+
+        # Act
+        rows, _summary = self._run(s3)
+
+        # Assert
+        self.assertEqual(
+            sorted(
+                [
+                    f"{draft.id},{asset.id},{quality.id},1,a/001.mp3,missing",
+                    f"{published.id},{asset.id},{quality.id},1,a/001.mp3,missing",
+                ]
+            ),
+            sorted(rows[1:]),
+        )
+        self.assertEqual(1, s3.get_object.call_count)
