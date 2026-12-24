@@ -2342,9 +2342,6 @@ msgstr "تغيّرت حالة بلاغك بخصوص <strong>%(asset_name)s</stro
 msgid "Status change:"
 msgstr "تغيير الحالة:"
 
-msgid "View your issue"
-msgstr "عرض البلاغ"
-
 msgid "Pending Access Requests"
 msgstr "طلبات الوصول المعلقة"
 
@@ -2499,6 +2496,9 @@ msgstr[2] "مدخلان"
 msgstr[3] "مدخلات"
 msgstr[4] "مدخلاً"
 msgstr[5] "مدخل"
+
+#~ msgid "View your issue"
+#~ msgstr "عرض البلاغ"
 
 #~ msgid "You must be signed in to get personalized recommendations."
 #~ msgstr "يجب تسجيل الدخول للحصول على التوصيات الشخصية."
