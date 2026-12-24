@@ -340,7 +340,24 @@ class IssueReportCommentPortalApiTests(BaseTestCase):
         # Assert
         html = mail.outbox[0].alternatives[0][0]
         self.assertIn(f"https://fanar.example/account/reports/{self.report.pk}", html)
+        self.assertIn("View your report", html)
         self.assertNotIn("https://fanar.example/issues/", html)
+
+    @override_settings(FRONTEND_BASE_URL="https://fanar.example")
+    def test_notify_status_changed_where_reporter_reads_arabic_should_label_the_link_like_the_comment_email(self):
+        # Arrange
+        self.reporter.preferred_language = "ar"
+        self.reporter.save(update_fields=["preferred_language"])
+        comment = ContentIssueReportComment.objects.create(report=self.report, author=self.member, body="Fixed.")
+
+        # Act
+        IssueReportNotificationService().notify_status_changed(self.report.id, "pending", "resolved")
+        IssueReportNotificationService().notify_comment_added(comment.id)
+
+        # Assert
+        status_html, comment_html = (message.alternatives[0][0] for message in mail.outbox)
+        self.assertIn("عرض بلاغك", status_html)
+        self.assertIn("عرض بلاغك", comment_html)
 
     @override_settings(FRONTEND_BASE_URL="https://fanar.example")
     def test_reporter_report_url_where_reporter_is_an_app_end_user_should_be_empty(self):
