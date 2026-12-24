@@ -1,10 +1,12 @@
 """
-List the uploaded recitation tracks whose MP3 has no Xing/Info length header (B44).
+List the uploaded recitation tracks whose MP3 has no Xing/Info length header with a frame count (B44).
 
 New uploads without one are refused at finish; this finds the ones stored before that, so they can
-be fixed with the same procedure as on 2026-12-09 (insert the Info frame in place on R2, update
-duration_ms/size_bytes, re-sync the JSON export, purge the CDN). It only reads, the start of each
-file (one or two range reads of about 136 KB), so it is safe to run on production:
+be fixed with the same procedure as on 2026-12-09: insert the Info frame in place on R2, update
+duration_ms/size_bytes, then refresh the measured audio fields (sha256 changes with the bytes) of
+every row sharing the file with `compute_waveform_peaks --audio-fields --track <id>`, which also
+rebuilds the JSON export, and purge the CDN. It only reads, the start of each file (one or two
+range reads of about 136 KB), so it is safe to run on production:
 
     python manage.py report_mp3_length_headers                 # every uploaded track
     python manage.py report_mp3_length_headers --asset 38      # one recitation (repeatable)
