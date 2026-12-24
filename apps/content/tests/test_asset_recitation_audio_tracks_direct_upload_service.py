@@ -984,7 +984,7 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
         # Arrange
         asset, quality = self._make_asset_with_default_quality()
         key = f"uploads/assets/{asset.id}/recitations/{quality.id}/001-aaaaaaaaaaaa.mp3"
-        s3 = self._s3_serving(mp3(length_header=b"Info", id3_payload_bytes=2000))
+        s3 = self._s3_serving(mp3(length_header=b"Info", id3_payload_bytes=2000, frames=400))  # past the read
 
         # Act
         with self.captureOnCommitCallbacks(execute=False):
