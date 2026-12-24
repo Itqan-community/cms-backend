@@ -27,6 +27,7 @@ from apps.content.repositories.asset_content import AssetContentRepository
 from apps.content.repositories.recitation_version import RecitationVersionRepository
 from apps.content.services.developer_access import DeveloperAccessService
 from apps.core.tests.base import BaseTestCase
+from apps.package_manager.models import Shelf
 from apps.publishers.models import Publisher
 from apps.users.models import User
 
@@ -380,3 +381,36 @@ class DeveloperAccessListTest(BaseTestCase):
         # Assert
         thumbnail = response.json()["results"][0]["asset"]["thumbnail_url"]
         self.assertTrue(thumbnail.startswith("https://storage.example.test/media/"), thumbnail)
+
+    def test_list_developer_access_where_asset_is_installable_should_return_its_quran_pm_name(self):
+        # Arrange
+        shelf = Shelf.objects.create(publisher=self.publisher, owner="tafsir-house", slug="main", name="Main")
+        suspended = Shelf.objects.create(
+            publisher=self.publisher, owner="old-house", slug="main", name="Old", suspended_at=timezone.now()
+        )
+        official = self._asset(category=CategoryChoice.MUSHAF, slug="hafs-mushaf")
+        community = self._asset(category=CategoryChoice.MUSHAF, slug="warsh-mushaf", shelf=shelf)
+        on_suspended = self._asset(category=CategoryChoice.MUSHAF, slug="qalun-mushaf", shelf=suspended)
+        unpublished = self._asset(category=CategoryChoice.MUSHAF, slug="draft-mushaf")
+        recitation = self._asset(category=CategoryChoice.RECITATION)
+        for asset in (official, community, on_suspended, recitation):
+            self._publish(asset, timezone.now() - timedelta(days=1))
+        for asset in (official, community, on_suspended, unpublished, recitation):
+            self._request(asset=asset, status=Status.APPROVED)
+
+        # Act
+        self.authenticate_user(self.user)
+        response = self.client.get(URL)
+
+        # Assert
+        names = {row["asset"]["id"]: row["install_name"] for row in response.json()["results"]}
+        self.assertEqual(
+            {
+                official.pk: "hafs-mushaf",
+                community.pk: "tafsir-house/main/warsh-mushaf",
+                on_suspended.pk: None,
+                unpublished.pk: None,
+                recitation.pk: None,
+            },
+            names,
+        )

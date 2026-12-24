@@ -42,11 +42,11 @@ URL = "/cms-api/developers/dashboard/"
 AccessStatus = AssetAccessRequest.StatusChoice
 ReportStatus = ContentIssueReport.StatusChoice
 
-# 3 session/user lookups + 13 dashboard queries (summary, keys, recent access, updated grants,
+# 3 session/user lookups + 14 dashboard queries (summary, keys, recent access, install names, updated grants,
 # assets the apps used, 3 served-version lookups, rejections, report replies, recent reports,
 # failed requests) + which used assets are open, for a user whose apps used assets, with a mix
 # of served-version categories.
-EXPECTED_QUERIES = 16
+EXPECTED_QUERIES = 17
 
 
 class DeveloperDashboardTest(BaseTestCase):
