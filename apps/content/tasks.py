@@ -287,11 +287,12 @@ def slice_recitation_track_task(self, track_id: int, ayah_keys: list[str] | None
     permanent and never retried. Backoff follows the linear pattern used by
     send_issue_status_update_email (countdown=60s * (retries + 1)).
 
-    Time limits: slicing runs ffmpeg once per ayah with its own 30s timeout,
-    so the repository-wide 60s soft limit does not apply. The longest surah
-    (Al-Baqarah, 286 ayahs) at a generous ~5s per slice takes ~24 minutes;
-    soft_time_limit=1500 (25 min) / time_limit=1800 (30 min) keep the same
-    20% headroom convention.
+    Time limits: slicing runs ffmpeg once per batch of ayahs (30s per ayah in
+    it), so the repository-wide 60s soft limit does not apply. Each batch
+    decodes the surah once up to its last ayah, so the longest surah
+    (Al-Baqarah, 286 ayahs, 12 batches) takes a few minutes;
+    soft_time_limit=1500 (25 min) / time_limit=1800 (30 min) leave room for
+    slow storage.
 
     Args:
         track_id: RecitationSurahTrack primary key.
