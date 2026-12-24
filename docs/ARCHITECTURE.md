@@ -1519,7 +1519,7 @@ only for un-sliced records.
 **MP3 length header.** Finishing a track upload (portal, Django admin, MCP) reads the start of
 the stored object (one range read of about 136 KB, a second one when a large ID3 tag such as a
 cover comes first) and refuses an MP3 whose first audio frame is not a Xing/Info or VBRI length
-header: 400 `mp3_length_header_missing`, with `extra.surah_number` and `extra.fix_url` (Raqim,
+header holding a frame count (a bare marker says no length): 400 `mp3_length_header_missing`, with `extra.surah_number` and `extra.fix_url` (Raqim,
 which adds the header without re-encoding). Without the header players reckon the length from
 the bitrate; Sound Forge exports come out 0.23% short and seeking drifts from the ayah timings.
 The refused object is deleted and a replacement upload leaves the surah's draft track as it was.
