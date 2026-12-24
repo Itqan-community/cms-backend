@@ -149,6 +149,24 @@ python manage.py shell -c "from apps.mcp.models import McpConnection
 for c in McpConnection.objects.filter(revoked_at__isnull=True): c.revoke()"
 ```
 
+### Sentry
+
+Every MCP request that passes authentication, the protocol-version check, the scope check and the rate limit gets an `mcp.server` span, so it shows in Sentry's MCP monitoring (Insights → AI → MCP). The server is our own JSON-RPC code rather than the official `mcp` package, so Sentry's `MCPIntegration` cannot see it and the span is added by hand (`apps/mcp/views.py`).
+
+| Attribute | Value |
+|---|---|
+| span name | `tools/call <tool>` for a tool call, otherwise the method (`initialize`, `tools/list`, `ping`, ...) |
+| `mcp.method.name` | The method. Methods we don't serve are `other`. |
+| `mcp.tool.name` | The tool. Names that are not registered are `unknown`, so clients cannot create new span or transaction names. |
+| `mcp.request.id` | The JSON-RPC id. |
+| `mcp.session.id` | The connection id. The server is stateless, so the connection (one per sign-in and app) stands in for a session. |
+| `mcp.transport` / `network.transport` | `http` / `tcp` |
+| `mcp.protocol.version` | The negotiated `MCP-Protocol-Version`. |
+| `mcp.tool.result.is_error` | Whether the tool call failed, including unknown tools, invalid arguments and malformed params. |
+| `mcp.tool.result.content_count` | How many content blocks the tool returned. |
+
+The span never carries the tool arguments or the result content: we do not set `mcp.request.argument.*` or `mcp.tool.result.content`, the same rule that strips the request body from MCP error events. The transaction is named `mcp:<method>` or `mcp:tools/call:<tool>`, and every event from an MCP request is tagged `fanar.mcp`. Spans follow `SENTRY_TRACES_SAMPLE_RATE`.
+
 ### Icon
 
 The server names the Fanar icon in `initialize` (`serverInfo.icons`, MCP 2025-11-25), with the title "Fanar" and the web app as `websiteUrl`. The icon is `https://<api host>/mcp/icon.png`, a 192×192 PNG served by the backend on the server's own origin, as the spec asks. The API host also serves `/favicon.ico`. Both are public, cached for a day, and served even while `MCP_ENABLED` is off. The source is `apps/mcp/icons/fanar-icon.svg`, made from the web app's logo.
