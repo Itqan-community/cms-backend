@@ -1,6 +1,7 @@
 from datetime import timedelta
 from unittest.mock import patch
 
+from django.core.cache import cache
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -342,8 +343,52 @@ class DeveloperIssueReportDetailTest(DeveloperIssueReportsTestBase):
 
 
 class DeveloperIssueReportReplyTest(DeveloperIssueReportsTestBase):
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+
     def _url(self, report) -> str:
         return f"{URL}{report.id}/comments/"
+
+    def _post_reply(self, report, body):
+        with (
+            patch.object(send_issue_reporter_reply_email, "delay") as delay,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self.client.post(self._url(report), {"body": body}, format="json")
+        self.assertEqual(201, response.status_code, response.content)
+        return delay
+
+    def test_create_developer_issue_report_comment_where_replied_twice_within_10_minutes_should_email_once(self):
+        # Arrange
+        report = self._report(status=Status.UNDER_REVIEW)
+        other_report = self._report(status=Status.PENDING)
+        self.authenticate_user(self.user)
+
+        # Act
+        first = self._post_reply(report, "First detail")
+        second = self._post_reply(report, "Second detail")
+        other = self._post_reply(other_report, "About another asset")
+
+        # Assert
+        first_comment, second_comment = ContentIssueReportComment.objects.filter(report=report).order_by("id")
+        self.assertEqual("Second detail", second_comment.body)
+        first.assert_called_once_with(first_comment.pk)
+        second.assert_not_called()
+        other.assert_called_once()
+
+    def test_create_developer_issue_report_comment_where_10_minutes_passed_should_email_again(self):
+        # Arrange
+        report = self._report(status=Status.UNDER_REVIEW)
+        self.authenticate_user(self.user)
+        self._post_reply(report, "First detail")
+        cache.delete(f"developer-issue-reports:reply-email:{report.id}")  # what the 10-minute expiry does
+
+        # Act
+        delay = self._post_reply(report, "Second detail")
+
+        # Assert
+        delay.assert_called_once_with(ContentIssueReportComment.objects.filter(report=report).latest("id").pk)
 
     def test_create_developer_issue_report_comment_where_report_is_open_should_store_it_and_enqueue_email(self):
         # Arrange

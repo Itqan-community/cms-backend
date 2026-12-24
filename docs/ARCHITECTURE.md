@@ -792,7 +792,9 @@ warning when neither exists. `send_issue_reporter_reply_email` fans out one
 `send_issue_reporter_reply_email_to` task per address, each retried on its own (3 times, linear
 back-off), so a rejected mailbox neither resends to nor blocks the others. Like the other issue
 emails, delivery is best effort: queued on commit, never failing the request, and dropped after
-the last retry. Emails to a reporter (status change, comment) link to `{FRONTEND_BASE_URL}/account/reports/{id}`;
+the last retry. A report emails at most one reply per 10 minutes (`cache.add` on
+`developer-issue-reports:reply-email:{report_id}`); later replies in that window are only shown in
+the portal, so a reporter cannot flood a publisher's inbox. Emails to a reporter (status change, comment) link to `{FRONTEND_BASE_URL}/account/reports/{id}`;
 an app's end user has no account, so those emails carry no link. Query counts do not grow with
 the number of rows: access list 8, report list 5, report detail 6, api-keys list 4, dashboard 11
 beyond the session lookups (10 while the failed-requests block is cached).

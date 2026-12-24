@@ -191,6 +191,7 @@ explain that reports are filed from an asset page.
 - Reporter's view shows the publisher's name, not member names.
 - Replies are blocked on resolved/dismissed reports (409 `report_closed`).
 - Reply emails go to publisher members with `portal_reply_issue_reports`, fallback contact email.
+- At most one reply email per report every 10 minutes; later replies in that window are only shown in the portal.
 - "Last used" is hourly precision from rollups, not exact.
 - Failed requests use the raw events, 7 days, top 5 endpoints; status class only (the events do
   not keep the exact code).

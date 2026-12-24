@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from django.core.cache import cache
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 
@@ -21,6 +22,13 @@ logger = logging.getLogger(__name__)
 
 OPEN_STATUSES = (ContentIssueReport.StatusChoice.PENDING, ContentIssueReport.StatusChoice.UNDER_REVIEW)
 STAFF_LABEL = _("Fanar")
+# A reporter's replies email the publisher at most once per report in this window; later replies
+# in it are only shown in the portal, so one reporter cannot flood a publisher's inbox.
+REPLY_EMAIL_WINDOW_SECONDS = 10 * 60
+
+
+def reply_email_cache_key(report_id: int) -> str:
+    return f"developer-issue-reports:reply-email:{report_id}"
 
 
 def is_awaiting_reply(report: ContentIssueReport) -> bool:
@@ -95,10 +103,19 @@ class DeveloperIssueReportService:
                 report_id, user, body, may_view=False, may_reply=False
             )
         comment_id = comment.pk
-        from apps.content.tasks import send_issue_reporter_reply_email
-
         # The comment is saved by now: a broker that cannot take the email must not turn it into a 500.
-        transaction.on_commit(lambda: send_issue_reporter_reply_email.delay(comment_id), robust=True)
+        transaction.on_commit(lambda: self._email_reply(report_id, comment_id), robust=True)
         comment.is_mine = True  # type: ignore[attr-defined]
         comment.author_label = None  # type: ignore[attr-defined]
         return comment
+
+    @staticmethod
+    def _email_reply(report_id: int, comment_id: int) -> None:
+        """Email the reply unless another reply on this report was emailed within the window."""
+        from apps.content.tasks import send_issue_reporter_reply_email
+
+        # cache.add is atomic: of two replies racing in the same window, only one claims it.
+        if not cache.add(reply_email_cache_key(report_id), comment_id, REPLY_EMAIL_WINDOW_SECONDS):
+            logger.info(f"Reply email skipped, one was sent recently [report_id={report_id}, comment_id={comment_id}]")
+            return
+        send_issue_reporter_reply_email.delay(comment_id)
