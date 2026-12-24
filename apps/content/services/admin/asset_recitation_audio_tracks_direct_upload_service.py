@@ -5,12 +5,14 @@ from dataclasses import dataclass
 import logging
 import re
 from tempfile import TemporaryFile
+import time
 from typing import Any
 from urllib.parse import quote
 
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
+from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Q
@@ -40,6 +42,9 @@ from apps.mixins.recitations_helpers import extract_surah_number_from_mp3_filena
 MP3_LENGTH_HEADER_FIX_URL = "https://github.com/ashamsITQAN/raqim/releases/latest"
 
 logger = logging.getLogger(__name__)
+
+# How long one stuck-upload cleanup run may abort uploads: under the task's 60 s soft time limit.
+CLEANUP_BUDGET_SECONDS = 45
 
 
 @dataclass(frozen=True)
@@ -511,9 +516,9 @@ class AssetRecitationAudioTracksDirectUploadService:
                 extra={"surah_number": surah_number, "fix_url": MP3_LENGTH_HEADER_FIX_URL},
             )
 
-    def abort_upload(self, key: str, upload_id: str) -> dict[str, Any]:
-        """Abort a multipart upload in R2."""
-        s3 = self._get_s3_client()
+    def abort_upload(self, key: str, upload_id: str, s3: Any | None = None) -> dict[str, Any]:
+        """Abort a multipart upload in R2 (with ``s3``, a client the caller already holds)."""
+        s3 = s3 or self._get_s3_client()
         r2_key = self._to_r2_key(key)
 
         try:
@@ -530,14 +535,23 @@ class AssetRecitationAudioTracksDirectUploadService:
 
         return {"aborted": True}
 
-    def cleanup_stuck_uploads(self, older_than_hours: int = 2) -> dict[str, Any]:
-        """Find and abort stuck multipart uploads older than threshold"""
+    def cleanup_stuck_uploads(
+        self, older_than_hours: int = 2, budget_seconds: float = CLEANUP_BUDGET_SECONDS
+    ) -> dict[str, Any]:
+        """Abort the multipart uploads started more than ``older_than_hours`` ago.
+
+        Stops after ``budget_seconds``, inside the task's 60 s soft time limit; the next run (every 4 hours)
+        takes the rest. Before, a long list ran into the soft limit, the broad ``except`` swallowed it and the
+        loop went on until the worker killed the task, which Sentry reported as a timed-out cron check-in.
+        """
         from datetime import timedelta
 
         s3 = self._get_s3_client()
         cutoff_time = timezone.now() - timedelta(hours=older_than_hours)
+        deadline = time.monotonic() + budget_seconds
 
         aborted_count = 0
+        complete = True
 
         try:
             # List all incomplete multipart uploads under the prefix
@@ -549,6 +563,9 @@ class AssetRecitationAudioTracksDirectUploadService:
             uploads = response.get("Uploads", [])
 
             for upload in uploads:
+                if time.monotonic() >= deadline:
+                    complete = False
+                    break
                 initiated = upload.get("Initiated")
                 if not initiated:
                     continue
@@ -560,17 +577,24 @@ class AssetRecitationAudioTracksDirectUploadService:
                     upload_id = upload.get("UploadId")
 
                     try:
-                        self.abort_upload(key=key, upload_id=upload_id)
+                        self.abort_upload(key=key, upload_id=upload_id, s3=s3)
                         aborted_count += 1
+                    except SoftTimeLimitExceeded:
+                        raise
                     except Exception as e:
                         logger.error(f"Failed to abort stuck upload {key}: {e}")
 
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as e:
             logger.error(f"Stuck upload cleanup failed: {e}")
 
+        if not complete:
+            logger.warning(f"Stuck upload cleanup stopped at its time budget [aborted={aborted_count}]")
         return {
             "abortedUploads": aborted_count,
             "cutoffTime": cutoff_time.isoformat(),
+            "complete": complete,
         }
 
 
