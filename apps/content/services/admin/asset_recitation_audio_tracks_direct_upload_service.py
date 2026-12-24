@@ -21,7 +21,13 @@ from apps.content.repositories.recitation_quality import RecitationQualityReposi
 from apps.content.repositories.recitation_track import RecitationTrackRepository
 from apps.content.repositories.recitation_version import RecitationVersionRepository
 from apps.content.repositories.storage_key_locks import lock_storage_keys
-from apps.content.services.mp3_length_header import AUDIO_HEAD_BYTES, LengthHeader, id3v2_size, length_header
+from apps.content.services.mp3_length_header import (
+    AUDIO_HEAD_BYTES,
+    MIN_AUDIO_BYTES,
+    LengthHeader,
+    id3v2_size,
+    length_header,
+)
 from apps.content.services.recitation import RecitationService
 from apps.content.services.recitation_quality_resolution import resolve_quality_for_asset
 from apps.content.surah_names import localized_surah_name
@@ -472,8 +478,9 @@ class AssetRecitationAudioTracksDirectUploadService:
         """Whether the stored MP3 at ``r2_key`` starts with a length header, from one or two range reads."""
         head = self._read_range(s3, r2_key, 0, AUDIO_HEAD_BYTES)
         audio_start = id3v2_size(head)
-        if audio_start and len(head) == AUDIO_HEAD_BYTES and len(head) < audio_start + AUDIO_HEAD_BYTES:
-            # A large tag (a cover picture) and more file after what was read: read from where the audio starts.
+        if audio_start and len(head) == AUDIO_HEAD_BYTES and len(head) - audio_start < MIN_AUDIO_BYTES:
+            # A large tag (a cover picture) left too little audio in what was read, and the file goes on:
+            # read from where the audio starts.
             head = self._read_range(s3, r2_key, audio_start, AUDIO_HEAD_BYTES)
         else:
             head = head[audio_start:]
