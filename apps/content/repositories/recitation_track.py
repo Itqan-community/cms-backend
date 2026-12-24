@@ -58,9 +58,12 @@ class RecitationTrackRepository:
     def get_uploaded_track_audio(self, asset_ids: list[int] | None = None) -> list[tuple[int, int, int, int, str]]:
         """(track id, asset id, quality id, surah number, audio file name) of every uploaded track with audio.
 
-        Generated lower-bitrate copies are left out: ffmpeg writes them with a length header.
+        Generated lower-bitrate copies are left out: ffmpeg writes them with a length header. Their published rows
+        lose the link to the source track, so they are told by their quality.
         """
-        tracks = RecitationSurahTrack.objects.filter(generated_from__isnull=True).exclude(audio_file="")
+        tracks = RecitationSurahTrack.objects.filter(
+            generated_from__isnull=True, quality__generated_from__isnull=True
+        ).exclude(audio_file="")
         if asset_ids:
             tracks = tracks.filter(asset_id__in=asset_ids)
         return list(
