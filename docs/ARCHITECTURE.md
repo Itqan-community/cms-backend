@@ -1512,7 +1512,8 @@ pipeline (`RecitationAudioSlicingService`) and stored under the content-addresse
 (`recitation_ayah_slice_key`). An ayah may end up to 500 ms past the track's measured length
 (`END_PAST_TRACK_TOLERANCE_MS`, the same tolerance the timings upload and editor allow) and is then cut at
 the track end; anything further, or an ayah starting at or after the end, fails the whole track as
-`invalid_ayah_timing`.
+`invalid_ayah_timing`. One ffmpeg run cuts up to `FFMPEG_SLICES_PER_RUN` (25) ayahs from a single decode,
+since output seeking decodes from the start of the file.
 The resulting storage key and exact byte size are recorded directly on `RecitationAyahTiming`
 (`audio_file` and `size_bytes`). The model uses `DeleteFilesOnDeleteMixin` to ensure that
 associated per-ayah audio files in storage are deleted when a timing record is removed.

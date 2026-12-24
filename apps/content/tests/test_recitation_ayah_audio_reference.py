@@ -32,6 +32,7 @@ from apps.content.models import (
 )
 from apps.content.services.admin.recitation_audio_slicing_service import RecitationAudioSlicingService
 from apps.content.services.recitation import RecitationService
+from apps.content.tests.ffmpeg import slice_outputs
 from apps.content.tests.served_tracks import served_track
 from apps.core.mixins.storage import DeleteFilesOnDeleteMixin
 from apps.core.tests.base import BaseTestCase
@@ -73,7 +74,8 @@ class TestSlicingServicePersistsAyahAudioReference(BaseTestCase):
 
     def _fake_ffmpeg(self, output_body: bytes = b"ayah-mp3-bytes"):
         def fake_run(cmd, **kwargs):
-            Path(cmd[-1]).write_bytes(output_body)
+            for output in slice_outputs(cmd):
+                Path(output).write_bytes(output_body)
             return subprocess.CompletedProcess(args=cmd, returncode=0)
 
         return fake_run
@@ -105,13 +107,10 @@ class TestSlicingServicePersistsAyahAudioReference(BaseTestCase):
         timing2 = RecitationAyahTiming.objects.create(track=self.track, ayah_key="1:2", start_ms=2000, end_ms=4000)
         ayah1_bytes = b"ayah1" * 100
         ayah2_bytes = b"ayah2" * 200
-        call_count = 0
 
         def _fake_ffmpeg_multi(cmd, **kwargs):
-            nonlocal call_count
-            content = ayah1_bytes if call_count == 0 else ayah2_bytes
-            call_count += 1
-            Path(cmd[-1]).write_bytes(content)
+            for output in slice_outputs(cmd):
+                Path(output).write_bytes(ayah2_bytes if output.endswith("001_002.mp3") else ayah1_bytes)
             return subprocess.CompletedProcess(args=cmd, returncode=0)
 
         # Act
