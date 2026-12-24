@@ -49,10 +49,6 @@ class DeveloperAccessVersionOut(Schema):
     name: str
     published_at: AwareDatetime | None
 
-    @staticmethod
-    def resolve_published_at(obj: Any) -> Any:
-        return obj.first_published_at
-
 
 def _grant_of(obj: AssetAccessRequest) -> AssetAccess | None:
     try:
@@ -100,9 +96,9 @@ class DeveloperAccessOut(Schema):
     def resolve_updated_since_grant(obj: AssetAccessRequest) -> bool:
         grant = _grant_of(obj)
         version = getattr(obj, "latest_version", None)
-        if grant is None or version is None or version.first_published_at is None:
+        if grant is None or version is None:
             return False
-        return version.first_published_at > grant.granted_at
+        return version.published_at > grant.granted_at
 
 
 class DeveloperAccessPagination(NinjaPagination):

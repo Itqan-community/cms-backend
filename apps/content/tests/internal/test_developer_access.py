@@ -1,24 +1,30 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from django.db import connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+from freezegun import freeze_time
 from model_bakery import baker
 
 from apps.content.models import (
+    PUBLISHED_VERSION_CATEGORIES,
     Asset,
     AssetAccess,
     AssetAccessRequest,
+    AssetLanguage,
     AssetTemplateChoice,
     AssetVersion,
     CategoryChoice,
     LicenseChoice,
     Qiraah,
+    RecitationQuality,
     Reciter,
     StatusChoice,
     VersionStateChoice,
 )
+from apps.content.repositories.asset_content import AssetContentRepository
+from apps.content.repositories.recitation_version import RecitationVersionRepository
 from apps.content.services.developer_access import DeveloperAccessService
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
@@ -75,16 +81,31 @@ class DeveloperAccessListTest(BaseTestCase):
             grant.refresh_from_db()
         return grant
 
-    def _version(self, asset: Asset, first_published_at, name="1.0") -> AssetVersion:
-        return baker.make(
-            AssetVersion,
-            asset=asset,
-            asset_language=asset.get_or_create_source_language(),
-            state=VersionStateChoice.PUBLISHED,
-            name=name,
-            first_published_at=first_published_at,
-            file_url="versions/export.json",
-        )
+    def _publish(self, asset: Asset, published_at, name="1.0") -> AssetVersion:
+        """Publish a version of ``asset`` at ``published_at`` the way the portal does."""
+        with freeze_time(published_at):
+            if asset.category == CategoryChoice.RECITATION:
+                quality = RecitationQuality.objects.get(asset=asset, is_default=True)
+                version = AssetVersion.objects.create(
+                    asset=asset, recitation_quality=quality, name=name, state=VersionStateChoice.PUBLISHED
+                )
+                RecitationVersionRepository().set_published_version(quality, version, reason="")
+                # The JSON export apps download, as the sync writes it: named after the quality, never published.
+                AssetVersion.objects.get_or_create(
+                    asset=asset, name=quality.slug, defaults={"file_url": "versions/export.json"}
+                )
+                return version
+            version = baker.make(
+                AssetVersion,
+                asset=asset,
+                asset_language=asset.get_or_create_source_language(),
+                state=VersionStateChoice.PUBLISHED,
+                name=name,
+                file_url="versions/export.csv",
+            )
+            if asset.category in PUBLISHED_VERSION_CATEGORIES:
+                AssetContentRepository().set_published_version(version.asset_language, version)
+            return version
 
     def test_list_developer_access_where_user_has_requests_should_return_only_own_newest_first(self):
         # Arrange
@@ -154,14 +175,8 @@ class DeveloperAccessListTest(BaseTestCase):
         older_request = self._request(asset=older_asset, status=Status.APPROVED, approved_at=granted_at)
         self._grant(newer_request, granted_at)
         self._grant(older_request, granted_at)
-        for asset, published_at in (
-            (newer_asset, granted_at + timedelta(days=1)),
-            (older_asset, granted_at - timedelta(days=1)),
-        ):
-            version = self._version(asset, published_at, name="2.0")
-            rendition = version.asset_language
-            rendition.published_version = version
-            rendition.save()
+        self._publish(newer_asset, granted_at + timedelta(days=1), name="2.0")
+        self._publish(older_asset, granted_at - timedelta(days=1), name="2.0")
 
         # Act
         self.authenticate_user(self.user)
@@ -218,10 +233,7 @@ class DeveloperAccessListTest(BaseTestCase):
                 asset = self._asset(category=categories[i % len(categories)])
                 access_request = self._request(asset=asset, status=Status.APPROVED, approved_at=timezone.now())
                 self._grant(access_request)
-                version = self._version(asset, timezone.now())
-                if asset.category in (CategoryChoice.MUSHAF, CategoryChoice.TEXT, CategoryChoice.FONT):
-                    version.asset_language.published_version = version
-                    version.asset_language.save()
+                self._publish(asset, timezone.now())
 
         self.authenticate_user(self.user)
         make_rows(3)
@@ -238,27 +250,122 @@ class DeveloperAccessListTest(BaseTestCase):
         self.assertEqual(10, large_response.json()["count"])
         self.assertEqual(len(small), len(large))
 
-    def test_latest_versions_where_categories_mixed_should_mirror_get_published_version(self):
+    def test_list_developer_access_where_recitation_quality_published_after_grant_should_flag_updated_since_grant(
+        self,
+    ):
+        # Arrange
+        granted_at = timezone.now() - timedelta(days=10)
+        asset = self._asset(category=CategoryChoice.RECITATION)
+        access_request = self._request(asset=asset, status=Status.APPROVED, approved_at=granted_at)
+        self._grant(access_request, granted_at)
+        self._publish(asset, granted_at - timedelta(days=1), name="1.0")
+        published_at = granted_at + timedelta(days=2)
+        self._publish(asset, published_at, name="1.1")
+
+        # Act
+        self.authenticate_user(self.user)
+        response = self.client.get(URL)
+
+        # Assert
+        row = response.json()["results"][0]
+        self.assertTrue(row["updated_since_grant"])
+        self.assertEqual("1.1", row["latest_version"]["name"])
+        self.assertAlmostEqual(
+            published_at,
+            datetime.fromisoformat(row["latest_version"]["published_at"]),
+            delta=timedelta(milliseconds=1),
+        )
+
+    def test_list_developer_access_where_newest_wins_version_never_published_should_date_it_by_creation(self):
+        # Arrange
+        granted_at = timezone.now() - timedelta(days=10)
+        asset = self._asset(category=CategoryChoice.PROGRAM)
+        access_request = self._request(asset=asset, status=Status.APPROVED, approved_at=granted_at)
+        self._grant(access_request, granted_at)
+        created_at = granted_at + timedelta(days=3)
+        self._publish(asset, created_at, name="2.0")
+
+        # Act
+        self.authenticate_user(self.user)
+        response = self.client.get(URL)
+
+        # Assert
+        row = response.json()["results"][0]
+        self.assertTrue(row["updated_since_grant"])
+        self.assertEqual("2.0", row["latest_version"]["name"])
+        self.assertAlmostEqual(
+            created_at, datetime.fromisoformat(row["latest_version"]["published_at"]), delta=timedelta(milliseconds=1)
+        )
+
+    def test_list_developer_access_where_asset_not_ready_should_not_show_latest_version(self):
+        # Arrange
+        granted_at = timezone.now() - timedelta(days=10)
+        asset = self._asset(category=CategoryChoice.MUSHAF)
+        access_request = self._request(asset=asset, status=Status.APPROVED, approved_at=granted_at)
+        self._grant(access_request, granted_at)
+        self._publish(asset, granted_at + timedelta(days=1))
+        Asset.objects.filter(pk=asset.pk).update(status=StatusChoice.DRAFT)
+
+        # Act
+        self.authenticate_user(self.user)
+        response = self.client.get(URL)
+
+        # Assert
+        row = response.json()["results"][0]
+        self.assertIsNone(row["latest_version"])
+        self.assertFalse(row["updated_since_grant"])
+
+    def test_list_developer_access_where_default_language_hidden_should_not_show_latest_version(self):
+        # Arrange
+        granted_at = timezone.now() - timedelta(days=10)
+        asset = self._asset(category=CategoryChoice.TEXT)
+        access_request = self._request(asset=asset, status=Status.APPROVED, approved_at=granted_at)
+        self._grant(access_request, granted_at)
+        version = self._publish(asset, granted_at + timedelta(days=1))
+        AssetLanguage.objects.filter(pk=version.asset_language_id).update(status=StatusChoice.DRAFT)
+
+        # Act
+        self.authenticate_user(self.user)
+        response = self.client.get(URL)
+
+        # Assert
+        row = response.json()["results"][0]
+        self.assertIsNone(row["latest_version"])
+        self.assertFalse(row["updated_since_grant"])
+
+    def test_latest_versions_where_categories_mixed_should_return_served_version_per_asset(self):
         # Arrange
         now = timezone.now()
-        assets = [
-            self._asset(category=c) for c in (CategoryChoice.RECITATION, CategoryChoice.MUSHAF, CategoryChoice.TEXT)
-        ]
-        for asset in assets:
-            old = self._version(asset, now - timedelta(days=3), name="1.0")
-            self._version(asset, now - timedelta(days=1), name="2.0")
-            if asset.category != CategoryChoice.RECITATION:
-                old.asset_language.published_version = old
-                old.asset_language.save()
+        mushaf, text, program, recitation = (
+            self._asset(category=c)
+            for c in (CategoryChoice.MUSHAF, CategoryChoice.TEXT, CategoryChoice.PROGRAM, CategoryChoice.RECITATION)
+        )
+        expected = {}
+        for asset in (mushaf, text):
+            expected[asset.id] = self._publish(asset, now - timedelta(days=3), name="1.0")
+            baker.make(  # committed later, never published: not served
+                AssetVersion,
+                asset=asset,
+                asset_language=asset.get_or_create_source_language(),
+                state=VersionStateChoice.PUBLISHED,
+                name="2.0",
+            )
+        self._publish(program, now - timedelta(days=3), name="1.0")
+        expected[program.id] = self._publish(program, now - timedelta(days=1), name="2.0")
+        self._publish(recitation, now - timedelta(days=3), name="1.0")
+        expected[recitation.id] = self._publish(recitation, now - timedelta(days=1), name="1.1")
         unserved = self._asset(category=CategoryChoice.MUSHAF)
 
         # Act
-        result = DeveloperAccessService().latest_versions([a.id for a in assets] + [unserved.id])
+        result = DeveloperAccessService().latest_versions([*expected, unserved.id])
 
         # Assert
-        for asset in assets:
-            self.assertEqual(asset.get_published_version().id, result[asset.id].id)
-        self.assertNotIn(unserved.id, result)
+        self.assertEqual(
+            {asset_id: version.id for asset_id, version in expected.items()},
+            {asset_id: served.version_id for asset_id, served in result.items()},
+        )
+        for asset_id in (mushaf.id, text.id, program.id):
+            self.assertEqual(Asset.objects.get(pk=asset_id).get_published_version().id, result[asset_id].version_id)
 
     @override_settings(CLOUDFLARE_R2_PUBLIC_BASE_URL="https://storage.example.test")
     def test_list_developer_access_where_open_asset_has_thumbnail_should_use_cdn_url(self):
