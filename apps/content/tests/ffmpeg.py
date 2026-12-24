@@ -15,3 +15,8 @@ def ffmpeg_failing_with_non_utf8_stderr(cmd: list[str], **kwargs) -> subprocess.
     It keeps the caller's keyword arguments, so the caller's decoding settings are what is tested.
     """
     return _real_run([sys.executable, "-c", _NON_UTF8_STDERR_SCRIPT], **kwargs)
+
+
+def slice_outputs(cmd: list[str]) -> list[str]:
+    """The output files of an ayah-slicing ffmpeg command, in order: one run cuts several ayahs."""
+    return [arg for i, arg in enumerate(cmd) if arg.endswith(".mp3") and i > 0 and cmd[i - 1] != "-i"]
