@@ -818,6 +818,9 @@ msgstr "يمكن طلب الأصول النصية فقط (مثل التفاسي�
 msgid "These assets are not organised by ayah or word, so they can't be read per ayah: {slugs}."
 msgstr "هذه الأصول غير مرتّبة بالآية أو الكلمة، فلا يمكن قراءتها لكل آية: {slugs}."
 
+msgid "Fanar"
+msgstr "فنار"
+
 #, python-brace-format
 msgid "Issue report with ID {report_id} not found."
 msgstr "تقرير المشكلة ذو المعرف {report_id} غير موجود."
