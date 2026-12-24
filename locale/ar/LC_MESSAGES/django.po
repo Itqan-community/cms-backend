@@ -819,6 +819,13 @@ msgid "These assets are not organised by ayah or word, so they can't be read per
 msgstr "هذه الأصول غير مرتّبة بالآية أو الكلمة، فلا يمكن قراءتها لكل آية: {slugs}."
 
 #, python-brace-format
+msgid "Issue report with ID {report_id} not found."
+msgstr "تقرير المشكلة ذو المعرف {report_id} غير موجود."
+
+msgid "This report is closed. Report a new issue from the asset page."
+msgstr "هذا البلاغ مغلق. أبلغ عن مشكلة جديدة من صفحة المورد."
+
+#, python-brace-format
 msgid "Publisher with id {id} not found."
 msgstr "لم يتم العثور على الناشر بالمعرّف {id}."
 
@@ -894,10 +901,6 @@ msgstr "المورد ذو المعرف {asset_id} غير موجود."
 msgid "Enter a valid contact email address."
 msgstr "أدخل بريدًا إلكترونيًا صحيحًا للتواصل."
 
-#, python-brace-format
-msgid "Issue report with ID {report_id} not found."
-msgstr "تقرير المشكلة ذو المعرف {report_id} غير موجود."
-
 msgid "You can only update your own issue reports."
 msgstr "يمكنك فقط تعديل تقارير المشكلات الخاصة بك."
 
@@ -926,6 +929,10 @@ msgstr "تم تحديث حالة بلاغك: {old_status} ← {new_status}"
 #, python-brace-format
 msgid "New reply on your issue report for {asset_name}"
 msgstr "رد جديد على بلاغك عن {asset_name}"
+
+#, python-brace-format
+msgid "The reporter replied to the issue report for {asset_name}"
+msgstr "ردّ صاحب البلاغ على بلاغ المشكلة الخاص بـ {asset_name}"
 
 msgid "Mushaf name (Arabic or English) is required."
 msgstr "اسم المصحف (بالعربية أو الإنجليزية) مطلوب."
@@ -2296,12 +2303,28 @@ msgstr "الموضع:"
 msgid "View the asset"
 msgstr "عرض المورد"
 
+msgid "View your report"
+msgstr "عرض بلاغك"
+
 #, python-format
 msgid "You are receiving this email because you reported this issue in %(app_name)s and left this address for replies."
 msgstr "وصلتك هذه الرسالة لأنك أبلغت عن هذه المشكلة في %(app_name)s وتركت هذا العنوان لتلقي الردود."
 
 msgid "You are receiving this email because you opened this issue report."
 msgstr "تصلك هذه الرسالة لأنك من قام بفتح هذا البلاغ."
+
+msgid "The reporter replied to an issue report"
+msgstr "ردّ صاحب البلاغ على بلاغ مشكلة"
+
+#, python-format
+msgid "The reporter replied to the issue report for <strong>%(asset_name)s</strong> from <strong>%(publisher_name)s</strong>."
+msgstr "ردّ صاحب البلاغ على بلاغ المشكلة الخاص بـ <strong>%(asset_name)s</strong> من <strong>%(publisher_name)s</strong>."
+
+msgid "Open the issue report"
+msgstr "فتح بلاغ المشكلة"
+
+msgid "You are receiving this email because you can reply to issue reports for this publisher."
+msgstr "تصلك هذه الرسالة لأنك تستطيع الرد على بلاغات المشكلات الخاصة بهذا الناشر."
 
 msgid "Issue Status Updated"
 msgstr "تم تحديث حالة البلاغ"
@@ -2318,9 +2341,6 @@ msgstr "تغيير الحالة:"
 
 msgid "View your issue"
 msgstr "عرض البلاغ"
-
-msgid "View your report"
-msgstr "عرض بلاغك"
 
 msgid "Pending Access Requests"
 msgstr "طلبات الوصول المعلقة"
