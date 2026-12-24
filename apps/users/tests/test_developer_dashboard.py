@@ -1,5 +1,6 @@
 from datetime import date, datetime, timedelta
 
+from django.core.cache import cache
 from django.db import connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
@@ -53,6 +54,7 @@ class DeveloperDashboardTest(BaseTestCase):
         self.user = baker.make(User, email="dev@example.com")
         self.other = baker.make(User, email="other@example.com")
         self._event_seq = 0
+        cache.clear()  # the failed-requests block is cached per user
 
     # -- fixtures -------------------------------------------------------------------------
 
@@ -499,6 +501,36 @@ class DeveloperDashboardTest(BaseTestCase):
         )
         self._assert_same_time(latest.occurred_at, failed["top"][0]["last_seen_at"])
 
+    def test_developer_dashboard_where_loaded_again_within_five_minutes_should_not_read_traffic_events(self):
+        # Arrange
+        _key, app = self._key()
+        self._event(app.id)
+        first = self._get()
+        self._event(app.id)
+
+        # Act
+        with CaptureQueriesContext(connection) as queries:
+            second = self._get()
+
+        # Assert
+        self.assertEqual(1, first["failed_requests"]["total"])
+        self.assertEqual(first["failed_requests"], second["failed_requests"])
+        self.assertFalse(any("usage_tracking_trafficevent" in q["sql"] for q in queries.captured_queries))
+
+    def test_developer_dashboard_where_cache_expired_should_read_traffic_events_again(self):
+        # Arrange
+        _key, app = self._key()
+        self._event(app.id)
+        self._get()
+        self._event(app.id)
+
+        # Act
+        with freeze_time(timezone.now() + timedelta(minutes=6)):
+            body = self._get()
+
+        # Assert
+        self.assertEqual(2, body["failed_requests"]["total"])
+
     def test_developer_dashboard_where_many_endpoints_failed_should_return_top_five(self):
         # Arrange
         _key, app = self._key()
@@ -565,6 +597,7 @@ class DeveloperDashboardTest(BaseTestCase):
         with CaptureQueriesContext(connection) as small:
             small_response = self.client.get(URL)
         make_rows(2)
+        cache.clear()  # read the grown traffic, not the first call's cached block
 
         # Act
         with CaptureQueriesContext(connection) as large:
