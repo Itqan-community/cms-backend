@@ -107,6 +107,10 @@ class DeveloperAccessRepository:
             .select_related("asset")
         )
 
+    def open_assets(self, asset_ids: list[int]) -> QuerySet[Asset]:
+        """The open-access assets among ``asset_ids`` that consumers can see (READY)."""
+        return Asset.objects.filter(id__in=asset_ids, is_open_access=True, status=StatusChoice.READY)
+
     def asset_categories_and_languages(self, asset_ids: list[int]) -> dict[int, tuple[str, str]]:
         """``{asset_id: (category, default language)}`` of the assets consumers can see (READY)."""
         return {

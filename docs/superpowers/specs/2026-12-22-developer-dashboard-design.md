@@ -104,7 +104,10 @@ All under a new module in `apps/users/api/internal/` (dashboard) and `apps/conte
   - `report_reply`: an open report whose latest comment is not the reporter's.
   - `key_expiring`: an active key expiring within 14 days; `key_expired`: expired, not revoked.
   - `asset_updated`: an asset the user holds whose published version was published after the
-    grant and within the last 30 days (from `AssetVersion` publish dates).
+    grant and within the last 30 days (from `AssetVersion` publish dates). Open-access assets need
+    no grant: one the user's apps requested through their key (API or quran-pm, from the hourly
+    rollup) counts from that first request; with both, the earlier date wins. The new-version
+    email goes to the same people: grant holders, plus, on open assets, owners of apps that used it.
 - `recent_access`: latest 5 requests (same shape as the access list).
 - `recent_reports`: latest 5 reports (same shape as the report list).
 - `keys`: the user's keys `{id, name, revoked, expiry_date, created, app_slug, last_used_at}`.

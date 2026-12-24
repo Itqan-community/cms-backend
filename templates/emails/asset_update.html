@@ -13,5 +13,5 @@
 <p style="margin:0 0 24px;">{{ summary }}</p>
 {% endif %}
 
-<p style="margin:0; color:#6e8782; font-size:14px;">{% trans "You are receiving this email because you have access to this asset." %}</p>
+<p style="margin:0; color:#6e8782; font-size:14px;">{% if via_usage %}{% trans "You are receiving this email because one of your apps uses this asset." %}{% else %}{% trans "You are receiving this email because you have access to this asset." %}{% endif %}</p>
 {% endblock content %}

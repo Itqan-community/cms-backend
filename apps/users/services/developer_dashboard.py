@@ -11,12 +11,13 @@ from django.utils import timezone
 
 from apps.content.services.developer_access import DeveloperAccessService
 from apps.content.services.developer_issue_reports import OPEN_STATUSES, DeveloperIssueReportService
+from apps.usage_tracking.repositories.app_asset_usage import AppAssetUsageRepository
 from apps.usage_tracking.repositories.failed_requests import FailedRequestsRepository
 from apps.users.repositories.developer_dashboard import DeveloperDashboardRepository
 from apps.users.services.api_key import ApiKeyService
 
 if TYPE_CHECKING:
-    from apps.content.models import Asset, AssetAccess, AssetAccessRequest, ContentIssueReport
+    from apps.content.models import Asset, AssetAccessRequest, ContentIssueReport
     from apps.content.services.developer_access import ServedVersion
     from apps.users.models import APIKey, User
 
@@ -65,12 +66,14 @@ class DeveloperDashboardService:
         reports: DeveloperIssueReportService | None = None,
         keys: ApiKeyService | None = None,
         failed_requests: FailedRequestsRepository | None = None,
+        asset_usage: AppAssetUsageRepository | None = None,
     ) -> None:
         self.repo = repo or DeveloperDashboardRepository()
         self.access = access or DeveloperAccessService()
         self.reports = reports or DeveloperIssueReportService()
         self.keys = keys or ApiKeyService()
         self.failed_requests = failed_requests or FailedRequestsRepository()
+        self.asset_usage = asset_usage or AppAssetUsageRepository()
 
     def get(self, user: User) -> DeveloperDashboard:
         now = timezone.now()
@@ -78,11 +81,9 @@ class DeveloperDashboardService:
         keys = self.keys.list(user)
 
         recent_access = list(self.access.list(user)[:RECENT_LIMIT])
-        updated_grants = list(self.access.repo.grants_with_versions_since(user, now - NEW_VERSION_WINDOW, now))
-        # One served-version lookup for both the recent rows and the held assets.
-        versions = self.access.latest_versions(
-            [row.asset_id for row in recent_access] + [grant.asset_id for grant in updated_grants]
-        )
+        followed = self._followed_assets(user, summary["app_ids"] or [], now)
+        # One served-version lookup for both the recent rows and the followed assets.
+        versions = self.access.latest_versions([row.asset_id for row in recent_access] + list(followed))
         for row in recent_access:
             row.latest_version = versions.get(row.asset_id)  # type: ignore[attr-defined]
 
@@ -90,7 +91,7 @@ class DeveloperDashboardService:
             *self._rejections(user, now),
             *self._report_replies(user),
             *self._key_items(keys, now),
-            *self._asset_updates(updated_grants, versions, now),
+            *self._asset_updates(followed, versions, now),
         ]
         attention.sort(key=lambda item: item.created_at, reverse=True)
 
@@ -137,19 +138,40 @@ class DeveloperDashboardService:
                 items.append(AttentionItem("key_expiring", since, key=key, expires_at=key.expiry_date))
         return items
 
+    def _followed_assets(self, user: User, app_ids: list[int], now: datetime) -> dict[int, tuple[Asset, datetime]]:
+        """``{asset_id: (asset, since)}`` of the assets whose new versions the developer hears about.
+
+        Held assets count from the grant (pre-filtered to those with a version since). Open
+        assets need no grant: they count from the first request one of the developer's apps
+        made for them through its key, on the API or with quran-pm. When both apply, the
+        earlier date wins.
+        """
+        followed = {
+            grant.asset_id: (grant.asset, grant.granted_at)
+            for grant in self.access.repo.grants_with_versions_since(user, now - NEW_VERSION_WINDOW, now)
+        }
+        first_use = self.asset_usage.first_use_by_asset(app_ids)
+        if first_use:
+            for asset in self.access.repo.open_assets(list(first_use)):
+                since = first_use[asset.pk]
+                if asset.pk in followed:
+                    since = min(since, followed[asset.pk][1])
+                followed[asset.pk] = (asset, since)
+        return followed
+
     @staticmethod
     def _asset_updates(
-        grants: list[AssetAccess], versions: dict[int, ServedVersion], now: datetime
+        followed: dict[int, tuple[Asset, datetime]], versions: dict[int, ServedVersion], now: datetime
     ) -> list[AttentionItem]:
         items = []
-        for grant in grants:
-            version = versions.get(grant.asset_id)
+        for asset_id, (asset, since) in followed.items():
+            version = versions.get(asset_id)
             if version is None:
                 continue
             published_at = version.published_at
-            if published_at <= grant.granted_at or published_at < now - NEW_VERSION_WINDOW:
+            if published_at <= since or published_at < now - NEW_VERSION_WINDOW:
                 continue
-            items.append(AttentionItem("asset_updated", published_at, asset=grant.asset, version_name=version.name))
+            items.append(AttentionItem("asset_updated", published_at, asset=asset, version_name=version.name))
         return items
 
     def _failed_requests(self, user: User, app_ids: list[int], now: datetime) -> dict[str, Any]:

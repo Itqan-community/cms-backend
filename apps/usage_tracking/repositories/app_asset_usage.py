@@ -1,0 +1,44 @@
+"""Which assets a developer's apps used (through their API key, on the API or with quran-pm), read from the rollups."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from django.db.models import Min
+
+from apps.usage_tracking.models import TrafficDaily, TrafficHourly, UsageApp
+
+if TYPE_CHECKING:
+    from datetime import datetime
+
+
+class AppAssetUsageRepository:
+    def first_use_by_asset(self, app_ids: list[int]) -> dict[int, datetime]:
+        """``{asset_id: hour of the apps' first request for it}``, bounded by the ``(app_id, hour)`` index."""
+        if not app_ids:
+            return {}
+        rows = (
+            TrafficHourly.objects.filter(app_id__in=app_ids, asset_id__isnull=False)
+            .values("asset_id")
+            .annotate(first_used_at=Min("hour"))
+        )
+        return {row["asset_id"]: row["first_used_at"] for row in rows}
+
+    def user_emails_of_apps_using(self, asset_id: int, recent_since: datetime) -> list[str]:
+        """Emails of the people whose apps ever used the asset.
+
+        Reads the daily rollup (far fewer rows than the hourly one) plus the hours since
+        ``recent_since``, which the daily rollup may not hold yet.
+        """
+        app_ids = set(
+            TrafficDaily.objects.filter(asset_id=asset_id, app_id__isnull=False).values_list("app_id", flat=True)
+        ) | set(
+            TrafficHourly.objects.filter(asset_id=asset_id, app_id__isnull=False, hour__gte=recent_since).values_list(
+                "app_id", flat=True
+            )
+        )
+        if not app_ids:
+            return []
+        return list(
+            UsageApp.objects.filter(pk__in=app_ids, user__isnull=False).values_list("user__email", flat=True).distinct()
+        )
