@@ -594,6 +594,82 @@ class ReadToolsTests(BaseTestCase):
         # Assert
         sentry.set_tag.assert_called_with(MCP_SENTRY_TAG, "true")
 
+    def test_mcp_server_span_where_tool_call_should_carry_mcp_attributes_without_arguments(self) -> None:
+        # Arrange
+        sentry = MagicMock()
+        span = sentry.start_span.return_value.__enter__.return_value
+
+        # Act
+        with patch.object(views, "sentry_sdk", sentry):
+            self._call("get_publisher_overview")
+
+        # Assert
+        sentry.start_span.assert_called_once_with(op="mcp.server", name="tools/call get_publisher_overview")
+        data = {call.args[0]: call.args[1] for call in span.set_data.call_args_list}
+        self.assertEqual(
+            {
+                "mcp.method.name": "tools/call",
+                "mcp.tool.name": "get_publisher_overview",
+                "mcp.request.id": "1",
+                "mcp.session.id": str(self.connection.pk),
+                "mcp.transport": "http",
+                "network.transport": "tcp",
+                "mcp.protocol.version": "2025-11-25",
+                "mcp.tool.result.is_error": False,
+                "mcp.tool.result.content_count": 1,
+            },
+            data,
+        )
+
+    def test_mcp_server_span_where_unknown_tool_should_name_it_unknown_and_mark_error(self) -> None:
+        # Arrange
+        sentry = MagicMock()
+        span = sentry.start_span.return_value.__enter__.return_value
+
+        # Act
+        with patch.object(views, "sentry_sdk", sentry):
+            self._call("not_a_tool")
+
+        # Assert: a client cannot mint span names; the failure shows as an MCP error.
+        sentry.start_span.assert_called_once_with(op="mcp.server", name="tools/call unknown")
+        data = {call.args[0]: call.args[1] for call in span.set_data.call_args_list}
+        self.assertEqual("unknown", data["mcp.tool.name"])
+        self.assertIs(True, data["mcp.tool.result.is_error"])
+
+    def test_mcp_server_span_where_malformed_params_should_mark_error_without_content_count(self) -> None:
+        # Arrange
+        sentry = MagicMock()
+        span = sentry.start_span.return_value.__enter__.return_value
+        message = {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": ""}}
+
+        # Act
+        with patch.object(views, "sentry_sdk", sentry):
+            response = self._post(message)
+
+        # Assert
+        self.assertEqual(200, response.status_code)
+        data = {call.args[0]: call.args[1] for call in span.set_data.call_args_list}
+        self.assertIs(True, data["mcp.tool.result.is_error"])
+        self.assertNotIn("mcp.tool.result.content_count", data)
+        span.set_status.assert_called_once_with("invalid_argument")
+
+    def test_mcp_server_span_where_tools_list_should_name_the_method_only(self) -> None:
+        # Arrange
+        sentry = MagicMock()
+        span = sentry.start_span.return_value.__enter__.return_value
+
+        # Act
+        with patch.object(views, "sentry_sdk", sentry):
+            response = self._post({"jsonrpc": "2.0", "id": "a", "method": "tools/list"})
+
+        # Assert
+        self.assertEqual(200, response.status_code)
+        sentry.start_span.assert_called_once_with(op="mcp.server", name="tools/list")
+        data = {call.args[0]: call.args[1] for call in span.set_data.call_args_list}
+        self.assertEqual("tools/list", data["mcp.method.name"])
+        self.assertNotIn("mcp.tool.name", data)
+        self.assertNotIn("mcp.tool.result.is_error", data)
+
     def test_sentry_absent_does_not_break_calls(self) -> None:
         # Act
         with patch.object(views, "sentry_sdk", None):
