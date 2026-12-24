@@ -24,14 +24,21 @@ class RecitationFilterRiwayahOut(Schema):
     count: int
 
 
+class RecitationFilterBitrateOut(Schema):
+    kbps: int
+    count: int
+
+
 class RecitationFiltersOut(Schema):
     riwayahs: list[RecitationFilterRiwayahOut]
     qiraahs: list[RecitationFilterQiraahOut]
+    bitrates: list[RecitationFilterBitrateOut]
 
 
 @router.get("recitation-filters/", response=RecitationFiltersOut, auth=None)
 def recitation_filters(request: Request):
-    """Riwayahs and qiraahs used by the gallery's recitations, each with the number of
-    recitations `assets/?riwayah_id=` / `?qiraah_id=` would list. Only used values are returned."""
+    """Riwayahs, qiraahs and track bitrates (highest first) used by the gallery's recitations, each
+    with the number of recitations `assets/?riwayah_id=` / `?qiraah_id=` / `?bitrate_kbps=` would
+    list. Only used values are returned."""
     logger.info("Gallery recitation filter options requested")
     return GalleryRecitationFilterService().options(request.publisher_q("publisher"))
