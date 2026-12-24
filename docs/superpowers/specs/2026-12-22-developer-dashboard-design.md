@@ -108,7 +108,8 @@ All under a new module in `apps/users/api/internal/` (dashboard) and `apps/conte
     no grant: one the user's apps requested through their key (API or quran-pm, from the hourly
     rollup) counts from that first request; with both, the earlier date wins. The new-version
     email goes to the same people: grant holders, plus, on open assets, owners of apps that used it.
-- `recent_access`: latest 5 requests (same shape as the access list).
+- `recent_access`: latest 5 requests (same shape as the access list). Each access row carries
+  `install_name`, so an approved row shows `quran-pm add <install_name>` when the CLI can install it.
 - `recent_reports`: latest 5 reports (same shape as the report list).
 - `keys`: the user's keys `{id, name, revoked, expiry_date, created, app_slug, last_used_at}`.
 - `failed_requests`: last 7 days from `TrafficEvent` for the user's apps, `status_class` in
