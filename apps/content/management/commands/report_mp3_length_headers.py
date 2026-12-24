@@ -53,8 +53,11 @@ class Command(BaseCommand):
                 self.stderr.write(f"{audio_file}: {e}")
                 return READ_FAILED
 
+        # Draft and published rows share files (B40): read each file once.
+        files = list(dict.fromkeys(track[4] for track in tracks))
         with ThreadPoolExecutor(max_workers=max(1, options["workers"])) as pool:
-            statuses = list(pool.map(status_of, [track[4] for track in tracks]))
+            status_by_file = dict(zip(files, pool.map(status_of, files), strict=True))
+        statuses = [status_by_file[track[4]] for track in tracks]
 
         writer = csv.writer(self.stdout)
         writer.writerow(["track_id", "asset_id", "quality_id", "surah_number", "audio_file", "status"])
