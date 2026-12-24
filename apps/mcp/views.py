@@ -13,7 +13,8 @@ write it is logged, never turned into an error for a call that worked.
 ``start_recitation_timings_upload`` instead of a bearer token: see ``apps/mcp/timing_files.py``.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 import functools
 import hashlib
 import json
@@ -134,13 +135,15 @@ def mcp_endpoint(request: HttpRequest) -> HttpResponse:
         response["Retry-After"] = str(retry_after)
         return response
 
-    if protocol.is_tool_call(message):
-        started = time.monotonic()
-        reply, result = protocol.handle_tool_call(ctx, message)
-        if result is not None:
-            _record_tool_call(ctx, message["params"]["name"], result, started)
-    else:
-        reply = protocol.handle_jsonrpc(ctx, message, protocol_version)
+    with _mcp_server_span(ctx, message, protocol_version) as span:
+        if protocol.is_tool_call(message):
+            started = time.monotonic()
+            reply, result = protocol.handle_tool_call(ctx, message)
+            if result is not None:
+                _record_tool_call(ctx, message["params"]["name"], result, started)
+            _set_tool_result_data(span, reply, result)
+        else:
+            reply = protocol.handle_jsonrpc(ctx, message, protocol_version)
     _name_sentry_transaction(message)
     if reply is None:
         return _no_store(HttpResponse(status=202))
@@ -194,6 +197,17 @@ def _record_call(
         )
 
 
+def _sentry_operation(message: dict) -> tuple[str, str | None]:
+    """The MCP method and, for ``tools/call``, the tool, as Sentry names them: bounded, so clients cannot mint
+    transaction or span names. Unregistered tools are "unknown", unlisted methods "other"."""
+    method = message.get("method")
+    if method == "tools/call":
+        params = message.get("params")
+        name = params.get("name") if isinstance(params, dict) else None
+        return method, name if isinstance(name, str) and name in tools.REGISTRY else "unknown"
+    return (method if method in _NAMED_METHODS else "other"), None
+
+
 def _name_sentry_transaction(message: dict) -> None:
     """Name the Sentry transaction after the MCP method (and tool), once the call is done.
 
@@ -202,15 +216,47 @@ def _name_sentry_transaction(message: dict) -> None:
     """
     if sentry_sdk is None:
         return
-    method = message.get("method")
-    if method == "tools/call":
-        params = message.get("params")
-        name = params.get("name") if isinstance(params, dict) else None
-        # Only registered names, so the transaction list stays bounded whatever clients send.
-        transaction = f"mcp:tools/call:{name if isinstance(name, str) and name in tools.REGISTRY else 'unknown'}"
-    else:
-        transaction = f"mcp:{method}" if method in _NAMED_METHODS else "mcp:other"
+    method, tool = _sentry_operation(message)
+    transaction = f"mcp:{method}:{tool}" if tool is not None else f"mcp:{method}"
     sentry_sdk.get_current_scope().set_transaction_name(transaction, source="custom")
+
+
+@contextmanager
+def _mcp_server_span(ctx: McpContext, message: dict, protocol_version: str) -> Iterator[Any]:
+    """An ``mcp.server`` span around the method, with the attributes Sentry's MCP monitoring reads; None
+    without sentry-sdk.
+
+    Never the tool arguments or the result content (S13): Sentry offers ``mcp.request.argument.*`` and
+    ``mcp.tool.result.content``, and we set neither. The endpoint is stateless, so the session is the
+    connection (one per sign-in and client), which groups a client's calls the way a session would.
+    """
+    if sentry_sdk is None:
+        yield None
+        return
+    method, tool = _sentry_operation(message)
+    with sentry_sdk.start_span(op="mcp.server", name=f"{method} {tool}" if tool is not None else method) as span:
+        span.set_data("mcp.method.name", method)
+        if tool is not None:
+            span.set_data("mcp.tool.name", tool)
+        if "id" in message:
+            span.set_data("mcp.request.id", str(message["id"]))
+        span.set_data("mcp.session.id", str(ctx.connection.pk))
+        span.set_data("mcp.transport", "http")
+        span.set_data("network.transport", "tcp")
+        span.set_data("mcp.protocol.version", protocol_version)
+        yield span
+
+
+def _set_tool_result_data(span: Any, reply: dict, result: ToolResult | None) -> None:
+    """Whether the tool call failed and how many content blocks it returned (never the blocks themselves).
+    ``result`` is None when the params were malformed and no tool ran: an error too."""
+    if span is None:
+        return
+    span.set_data("mcp.tool.result.is_error", result.is_error if result is not None else True)
+    if result is not None:
+        span.set_data("mcp.tool.result.content_count", len(result.content))
+    elif "error" in reply:
+        span.set_status("invalid_argument")
 
 
 # ---- timing files (start_recitation_timings_upload) --------------------------------------------------------
