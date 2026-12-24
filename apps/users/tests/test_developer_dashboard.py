@@ -30,6 +30,7 @@ from apps.publishers.models import Publisher
 from apps.usage_tracking.models import (
     TrafficDaily,
     TrafficEvent,
+    TrafficHourly,
     TrafficKind,
     TrafficStatusClass,
     UsageApp,
@@ -41,10 +42,11 @@ URL = "/cms-api/developers/dashboard/"
 AccessStatus = AssetAccessRequest.StatusChoice
 ReportStatus = ContentIssueReport.StatusChoice
 
-# 3 session/user lookups + 11 dashboard queries (summary, keys, recent access, updated grants,
-# 3 served-version lookups, rejections, report replies, recent reports, failed requests) for a
-# user with apps and a mix of served-version categories.
-EXPECTED_QUERIES = 14
+# 3 session/user lookups + 13 dashboard queries (summary, keys, recent access, updated grants,
+# assets the apps used, 3 served-version lookups, rejections, report replies, recent reports,
+# failed requests) + which used assets are open, for a user whose apps used assets, with a mix
+# of served-version categories.
+EXPECTED_QUERIES = 16
 
 
 class DeveloperDashboardTest(BaseTestCase):
@@ -167,6 +169,18 @@ class DeveloperDashboardTest(BaseTestCase):
     def _daily(self, app_id, kind=TrafficKind.API_CALL) -> TrafficDaily:
         return TrafficDaily.objects.create(
             app_id=app_id, kind=kind, day=date.today(), country="QA", channel="app_identified", platform="server"
+        )
+
+    def _used(self, app_id, asset, at) -> TrafficHourly:
+        return TrafficHourly.objects.create(
+            app_id=app_id,
+            asset_id=asset.pk,
+            kind=TrafficKind.CLI_INSTALL,
+            hour=at.replace(minute=0, second=0, microsecond=0),
+            country="QA",
+            channel="app_identified",
+            platform="server",
+            requests=1,
         )
 
     def _get(self) -> dict:
@@ -439,6 +453,49 @@ class DeveloperDashboardTest(BaseTestCase):
         self.assertEqual([], self._of_type(body, "asset_updated"))
         self.assertIsNone(body["recent_access"][0]["latest_version"])
 
+    def test_developer_dashboard_where_used_open_asset_has_new_version_should_list_asset_updated(self):
+        # Arrange
+        _key, app = self._key()
+        used = self._asset(category=CategoryChoice.MUSHAF, is_open_access=True)
+        self._used(app.id, used, timezone.now() - timedelta(days=10))
+        published_at = timezone.now() - timedelta(days=2)
+        self._publish(used, published_at, name="4.0")
+        used_after = self._asset(category=CategoryChoice.MUSHAF, is_open_access=True)
+        self._publish(used_after, timezone.now() - timedelta(days=5))
+        self._used(app.id, used_after, timezone.now() - timedelta(days=1))
+        restricted = self._asset(category=CategoryChoice.MUSHAF, is_open_access=False)
+        self._used(app.id, restricted, timezone.now() - timedelta(days=10))
+        self._publish(restricted, published_at)
+        _other_key, other_app = self._key(user=self.other)
+        others = self._asset(category=CategoryChoice.MUSHAF, is_open_access=True)
+        self._used(other_app.id, others, timezone.now() - timedelta(days=10))
+        self._publish(others, published_at)
+
+        # Act
+        body = self._get()
+
+        # Assert
+        items = self._of_type(body, "asset_updated")
+        self.assertEqual([used.pk], [item["asset"]["id"] for item in items])
+        self.assertEqual("4.0", items[0]["version_name"])
+        self._assert_same_time(published_at, items[0]["created_at"])
+
+    def test_developer_dashboard_where_open_asset_used_before_the_grant_should_count_from_first_use(self):
+        # Arrange
+        _key, app = self._key()
+        asset = self._asset(category=CategoryChoice.MUSHAF, is_open_access=True)
+        self._used(app.id, asset, timezone.now() - timedelta(days=20))
+        published_at = timezone.now() - timedelta(days=15)
+        self._publish(asset, published_at)
+        self._held(asset=asset, granted_at=timezone.now() - timedelta(days=10))
+
+        # Act
+        body = self._get()
+
+        # Assert
+        items = self._of_type(body, "asset_updated")
+        self.assertEqual([asset.pk], [item["asset"]["id"] for item in items])
+
     def test_developer_dashboard_where_many_items_need_attention_should_return_ten_newest_first(self):
         # Arrange
         now = timezone.now()
@@ -591,6 +648,9 @@ class DeveloperDashboardTest(BaseTestCase):
                 _key, app = self._key(f"k{factor}-{i}", expiry_date=now + timedelta(days=3))
                 self._event(app.id, endpoint=f"/e{i}/")
                 self._daily(app.id)
+                used = self._asset(category=CategoryChoice.MUSHAF, is_open_access=True)
+                self._used(app.id, used, now - timedelta(days=5))
+                self._publish(used, now - timedelta(days=1))
 
         self.authenticate_user(self.user)
         make_rows(1)
