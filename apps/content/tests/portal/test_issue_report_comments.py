@@ -360,6 +360,20 @@ class IssueReportCommentPortalApiTests(BaseTestCase):
         self.assertIn("عرض بلاغك", comment_html)
 
     @override_settings(FRONTEND_BASE_URL="https://fanar.example")
+    def test_notify_comment_added_where_reporter_is_an_app_end_user_should_not_link_to_a_report_page(self):
+        # Arrange
+        report = self._app_report(contact_email="listener@example.com")
+        comment = ContentIssueReportComment.objects.create(report=report, author=self.member, body="Fixed, thanks.")
+
+        # Act
+        IssueReportNotificationService().notify_comment_added(comment.id)
+
+        # Assert
+        html = mail.outbox[0].alternatives[0][0]
+        self.assertNotIn("/account/reports/", html)
+        self.assertNotIn("View your report", html)
+
+    @override_settings(FRONTEND_BASE_URL="https://fanar.example")
     def test_reporter_report_url_where_reporter_is_an_app_end_user_should_be_empty(self):
         # Arrange
         app_report = self._app_report(contact_email="listener@example.com")
