@@ -4,7 +4,7 @@ from ninja import Field, Query, Schema
 from ninja.pagination import paginate
 from pydantic import AwareDatetime
 
-from apps.content.models import ContentIssueReport
+from apps.content.models import ContentIssueReport, ContentIssueReportComment
 from apps.content.services.developer_issue_reports import DeveloperIssueReportService, is_awaiting_reply
 from apps.content.services.issue_context import format_issue_context
 from apps.core.ninja_utils.errors import NinjaErrorResponse
@@ -92,3 +92,22 @@ def list_developer_issue_reports(request: Request, status: ContentIssueReport.St
 def get_developer_issue_report(request: Request, report_id: int):
     """One of the developer's own reports with its whole thread, oldest comment first."""
     return DeveloperIssueReportService().get_thread(request.user, report_id)
+
+
+class DeveloperIssueReportCommentIn(Schema):
+    body: str = Field(description="The reply, 1 to 2000 characters")
+
+
+@router.post(
+    "developers/issue-reports/{report_id}/comments/",
+    response={
+        201: DeveloperIssueReportCommentOut,
+        400: NinjaErrorResponse[Literal["comment_empty"]] | NinjaErrorResponse[Literal["comment_too_long"]],
+        404: NinjaErrorResponse[Literal["report_not_found"]],
+        409: NinjaErrorResponse[Literal["report_closed"]],
+    },
+)
+def create_developer_issue_report_comment(request: Request, report_id: int, data: DeveloperIssueReportCommentIn):
+    """Reply on your own open report; the publisher's reviewers are emailed. Resolved and dismissed reports are closed."""
+    comment: ContentIssueReportComment = DeveloperIssueReportService().reply(request.user, report_id, data.body)
+    return 201, comment
