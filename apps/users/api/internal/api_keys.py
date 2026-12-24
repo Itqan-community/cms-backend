@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, time
+from datetime import datetime
 from typing import Literal
 
 from django.conf import settings
@@ -11,7 +11,7 @@ from apps.core.ninja_utils.request import Request
 from apps.core.ninja_utils.router import ItqanRouter
 from apps.core.ninja_utils.tags import NinjaTag
 from apps.usage_tracking.models import UsageApp
-from apps.usage_tracking.services.usage_apps import app_for_key, last_used_by_app, set_app_slug
+from apps.usage_tracking.services.usage_apps import app_for_key, combine_last_used, last_used_by_app, set_app_slug
 from apps.users.services.api_key import ApiKeyService
 
 router = ItqanRouter(tags=[NinjaTag.AUTH])
@@ -44,8 +44,7 @@ class ApiKeyOutSchema(Schema):
         if isinstance(obj, dict):
             return obj.get("last_used_at")
         if hasattr(obj, "last_hourly"):  # annotated by the list query
-            daily = obj.last_daily and datetime.combine(obj.last_daily, time.min, tzinfo=UTC)
-            return max((value for value in (obj.last_hourly, daily) if value), default=None)
+            return combine_last_used(obj.last_hourly, obj.last_daily)
         app_id = UsageApp.objects.filter(api_key_id=obj.id).values_list("id", flat=True).first()
         return last_used_by_app([app_id]).get(app_id) if app_id else None
 

@@ -3,9 +3,10 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from django.db.models import Max, OuterRef, Subquery
+from django.db.models import OuterRef, Subquery
 
-from apps.usage_tracking.models import TrafficDaily, TrafficHourly, UsageApp
+from apps.usage_tracking.models import UsageApp
+from apps.usage_tracking.services.usage_apps import last_traffic_annotations
 from apps.users.models import APIKey
 
 if TYPE_CHECKING:
@@ -20,15 +21,9 @@ class ApiKeyRepository:
     def _with_app_info(queryset: QuerySet[APIKey]) -> QuerySet[APIKey]:
         """Annotate each key with its app slug and latest rollup rows, so a list needs no per-key query."""
         app = UsageApp.objects.filter(api_key_id=OuterRef("pk"))
-        app_id = Subquery(app.values("id")[:1])
-
-        def latest(model, column: str) -> Subquery:
-            rows = model.objects.filter(app_id=OuterRef("_app_id")).values("app_id").annotate(m=Max(column))
-            return Subquery(rows.values("m")[:1])
-
-        return queryset.annotate(_app_id=app_id, app_slug_value=Subquery(app.values("slug")[:1])).annotate(
-            last_hourly=latest(TrafficHourly, "hour"), last_daily=latest(TrafficDaily, "day")
-        )
+        return queryset.annotate(
+            _app_id=Subquery(app.values("id")[:1]), app_slug_value=Subquery(app.values("slug")[:1])
+        ).annotate(**last_traffic_annotations("_app_id"))
 
     def get_for_user(self, user, key_id: str) -> APIKey | None:
         return APIKey.objects.filter(id=key_id, user=user).first()
