@@ -124,5 +124,5 @@ class MFAAdapter(DefaultMFAAdapter):
             "id": settings.WEBAUTHN_RP_ID,
             # Display name in the passkey prompt; only the RP id binds credentials,
             # so changing it leaves existing passkeys working.
-            "name": settings.MFA_TOTP_ISSUER,
+            "name": self.get_totp_issuer(),
         }
