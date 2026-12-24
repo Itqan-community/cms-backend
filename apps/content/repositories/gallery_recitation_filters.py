@@ -4,7 +4,15 @@ from typing import Any
 
 from django.db.models import Count, Q, QuerySet
 
-from apps.content.models import Asset, CategoryChoice, Qiraah, Riwayah, StatusChoice, consumer_visible_q
+from apps.content.models import (
+    Asset,
+    CategoryChoice,
+    Qiraah,
+    RecitationSurahTrack,
+    Riwayah,
+    StatusChoice,
+    consumer_visible_q,
+)
 
 
 class GalleryRecitationFilterRepository:
@@ -32,4 +40,17 @@ class GalleryRecitationFilterRepository:
             .annotate(count=Count("assets", distinct=True))
             .order_by("name", "id")
             .values("id", "name", "count")
+        )
+
+    def bitrates(self, recitations: QuerySet[Asset]) -> list[dict[str, Any]]:
+        """Bitrates of the tracks consumers are served (published, visible quality; B40), highest
+        first, each with how many recitations have a track at it."""
+        return list(
+            RecitationSurahTrack.objects.filter(
+                asset__in=recitations, is_published=True, quality__is_visible=True, bitrate_kbps__isnull=False
+            )
+            .values("bitrate_kbps")
+            .annotate(count=Count("asset", distinct=True))
+            .order_by("-bitrate_kbps")
+            .values("bitrate_kbps", "count")
         )
