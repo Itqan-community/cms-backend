@@ -169,6 +169,20 @@ def send_issue_comment_email(self, comment_id: int) -> None:
         raise self.retry(exc=exc, countdown=60 * (self.request.retries + 1)) from exc
 
 
+@shared_task(bind=True, max_retries=3)
+def send_issue_reporter_reply_email(self, comment_id: int) -> None:
+    """Email a reporter's reply to the publisher's reviewers; retries like send_issue_comment_email."""
+    logger.info(f"Task started [task=send_issue_reporter_reply_email, comment_id={comment_id}]")
+    try:
+        from apps.content.services.issue_report_notifications import IssueReportNotificationService
+
+        IssueReportNotificationService().notify_reporter_replied(comment_id)
+        logger.info(f"Task completed [task=send_issue_reporter_reply_email, comment_id={comment_id}]")
+    except Exception as exc:
+        logger.error(f"Task failed [task=send_issue_reporter_reply_email, comment_id={comment_id}]: {exc}")
+        raise self.retry(exc=exc, countdown=60 * (self.request.retries + 1)) from exc
+
+
 @shared_task
 def send_access_request_outcome_email(request_id: int) -> None:
     logger.info(f"Task started [task=send_access_request_outcome_email, request_id={request_id}]")
