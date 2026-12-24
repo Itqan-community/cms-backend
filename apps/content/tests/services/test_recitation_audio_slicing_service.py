@@ -21,7 +21,10 @@ from apps.content.models import (
     Riwayah,
     StorageDeletion,
 )
-from apps.content.services.admin.recitation_audio_slicing_service import RecitationAudioSlicingService
+from apps.content.services.admin.recitation_audio_slicing_service import (
+    END_PAST_TRACK_TOLERANCE_MS,
+    RecitationAudioSlicingService,
+)
 from apps.content.tests.ffmpeg import ffmpeg_failing_with_non_utf8_stderr
 from apps.content.tests.served_tracks import served_track
 from apps.core.ninja_utils.errors import ItqanError
@@ -394,6 +397,41 @@ class TestRecitationAudioSlicingService(BaseTestCase):
         self.assertIn("must not exceed the track duration", ctx.exception.message)
         mock_run.assert_not_called()
         self.assertEqual([f"media/{self.track.audio_file.name}"], self._bucket_keys())
+
+    def test_slice_track_where_last_ayah_ends_inside_tolerance_past_track_should_cut_at_track_end(self):
+        # Arrange - uploads keep an end a little past the measured length (Sentry: every surah's last ayah failed)
+        self._upload_source_audio()
+        self._add_timing("1:1", start_ms=0, end_ms=1000)
+        self._add_timing("1:2", start_ms=1000, end_ms=5000 + END_PAST_TRACK_TOLERANCE_MS)  # duration_ms = 5000
+
+        # Act
+        with patch("subprocess.run", side_effect=self._fake_ffmpeg(b"x")) as mock_run:
+            result = self.service.slice_track(self.track.id)
+
+        # Assert - sliced, ffmpeg cut at the track end, key built from the stored times
+        self.assertEqual(2, result["sliced"])
+        cmd = mock_run.call_args.args[0]
+        self.assertEqual("5.000", cmd[len(cmd) - 1 - cmd[::-1].index("-to") + 1])
+        self.assertIn(
+            recitation_ayah_slice_key(
+                self.asset.id, self.default_quality.id, 1, 2, self.track.audio_file.name, 1000, 5500
+            ),
+            result["keys"],
+        )
+
+    def test_slice_track_where_ayah_starts_at_track_end_should_fail_whole_track(self):
+        # Arrange - the tolerance covers an end only: an ayah starting at the track end has no audio
+        self._upload_source_audio()
+        self._add_timing("1:1", start_ms=5000, end_ms=5400)  # duration_ms = 5000
+
+        # Act / Assert
+        with patch("subprocess.run") as mock_run:
+            with self.assertRaises(ItqanError) as ctx:
+                self.service.slice_track(self.track.id)
+
+        self._assert_slicing_rejected(ctx, "invalid_ayah_timing", 400)
+        self.assertIn("start_ms must be inside the track", ctx.exception.message)
+        mock_run.assert_not_called()
 
     def test_slice_track_where_end_ms_equals_start_ms_should_fail_whole_track(self):
         # Arrange

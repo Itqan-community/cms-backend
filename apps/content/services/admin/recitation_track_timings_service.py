@@ -27,7 +27,7 @@ from apps.quran.models import Ayah
 logger = logging.getLogger(__name__)
 
 # A saved ayah may end slightly past the measured track length (MP3 duration estimates drift);
-# such an end is stored as the track end, since the slicer refuses anything past it.
+# such an end is stored as the track end. The slicer accepts the same 500 ms past the end.
 END_AFTER_TRACK_TOLERANCE_MS = 500
 
 
