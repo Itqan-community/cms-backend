@@ -53,9 +53,9 @@ class DeveloperIssueReportRepository:
         return list(ContentIssueReportComment.objects.filter(report=report).select_related("author"))
 
     def member_user_ids(self, publisher_id: int, user_ids: list[int]) -> set[int]:
-        """Which of ``user_ids`` are active members of the publisher."""
+        """Which of ``user_ids`` are members of the publisher, in any status."""
         return set(
-            PublisherMember.objects.filter(
-                publisher_id=publisher_id, user_id__in=user_ids, status=PublisherMember.StatusChoice.ACTIVE
-            ).values_list("user_id", flat=True)
+            PublisherMember.objects.filter(publisher_id=publisher_id, user_id__in=user_ids).values_list(
+                "user_id", flat=True
+            )
         )
