@@ -34,7 +34,7 @@ class ApiKeyLastUsedTests(BaseTestCase):
 
     def test_list_api_keys_where_key_has_hourly_traffic_should_return_latest_hour(self):
         # Arrange
-        api_key, app = self._make_key("hourly")
+        _key, app = self._make_key("hourly")
         _traffic(TrafficHourly, app.id, hour=datetime(2026, 12, 1, 8, tzinfo=UTC))
         _traffic(TrafficHourly, app.id, hour=datetime(2026, 12, 3, 14, tzinfo=UTC), endpoint="/x")
 
@@ -46,7 +46,7 @@ class ApiKeyLastUsedTests(BaseTestCase):
 
     def test_list_api_keys_where_key_has_only_daily_traffic_should_return_midnight_utc(self):
         # Arrange
-        api_key, app = self._make_key("daily")
+        _key, app = self._make_key("daily")
         _traffic(TrafficDaily, app.id, day=date(2026, 11, 20))
         _traffic(TrafficDaily, app.id, day=date(2026, 11, 25), endpoint="/x")
 
@@ -58,7 +58,7 @@ class ApiKeyLastUsedTests(BaseTestCase):
 
     def test_list_api_keys_where_hourly_is_newer_than_daily_should_return_the_hourly(self):
         # Arrange
-        api_key, app = self._make_key("both")
+        _key, app = self._make_key("both")
         _traffic(TrafficDaily, app.id, day=date(2026, 11, 25))
         _traffic(TrafficHourly, app.id, hour=datetime(2026, 12, 3, 14, tzinfo=UTC))
 
@@ -108,6 +108,7 @@ class ApiKeyLastUsedTests(BaseTestCase):
 
         # Assert
         self.assertEqual(len(few), len(many))
+        self.assertEqual(4, len(many))
 
     def test_get_api_key_where_single_key_should_return_slug_and_last_used(self):
         # Arrange
