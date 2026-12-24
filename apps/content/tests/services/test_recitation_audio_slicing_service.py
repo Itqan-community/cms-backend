@@ -23,9 +23,11 @@ from apps.content.models import (
 )
 from apps.content.services.admin.recitation_audio_slicing_service import (
     END_PAST_TRACK_TOLERANCE_MS,
+    FFMPEG_SLICE_TIMEOUT_SECONDS,
+    FFMPEG_SLICES_PER_RUN,
     RecitationAudioSlicingService,
 )
-from apps.content.tests.ffmpeg import ffmpeg_failing_with_non_utf8_stderr
+from apps.content.tests.ffmpeg import ffmpeg_failing_with_non_utf8_stderr, slice_outputs
 from apps.content.tests.served_tracks import served_track
 from apps.core.ninja_utils.errors import ItqanError
 from apps.core.tests.base import BaseTestCase
@@ -86,10 +88,11 @@ class TestRecitationAudioSlicingService(BaseTestCase):
             self.s3.delete_objects(Bucket=self.bucket_name, Delete={"Objects": [{"Key": key} for key in keys]})
 
     def _fake_ffmpeg(self, output_body: bytes):
-        """Stand-in for the ffmpeg binary: writes bytes to the output path and exits 0."""
+        """Stand-in for the ffmpeg binary: writes bytes to every output path and exits 0."""
 
         def fake_run(cmd, **kwargs):
-            Path(cmd[-1]).write_bytes(output_body)
+            for output in slice_outputs(cmd):
+                Path(output).write_bytes(output_body)
             return subprocess.CompletedProcess(args=cmd, returncode=0)
 
         return fake_run
@@ -209,7 +212,7 @@ class TestRecitationAudioSlicingService(BaseTestCase):
         encode = self._fake_ffmpeg(b"x")
 
         def encode_while_a_save_lands(cmd, **kwargs):
-            if str(cmd[-1]).endswith("001_002.mp3"):
+            if any(output.endswith("001_002.mp3") for output in slice_outputs(cmd)):
                 RecitationAyahTiming.objects.filter(pk=moved.pk).update(start_ms=1_100)
             return encode(cmd, **kwargs)
 
@@ -433,6 +436,32 @@ class TestRecitationAudioSlicingService(BaseTestCase):
         self.assertIn("start_ms must be inside the track", ctx.exception.message)
         mock_run.assert_not_called()
 
+    def test_slice_track_where_more_ayahs_than_one_run_should_cut_them_in_batches(self):
+        # Arrange - output seeking decodes from the file start, so one run per ayah was quadratic
+        self.track.duration_ms = 600_000
+        self.track.save(update_fields=["duration_ms"])
+        self._upload_source_audio()
+        count = FFMPEG_SLICES_PER_RUN + 3
+        for n in range(1, count + 1):
+            self._add_timing(f"1:{n}", start_ms=(n - 1) * 1000, end_ms=n * 1000)
+
+        # Act
+        with patch("subprocess.run", side_effect=self._fake_ffmpeg(b"x")) as mock_run:
+            result = self.service.slice_track(self.track.id)
+
+        # Assert - two runs, each output with its own -ss/-to, a deadline per ayah in the run
+        self.assertEqual(2, mock_run.call_count)
+        first, second = (call.args[0] for call in mock_run.call_args_list)
+        self.assertEqual(FFMPEG_SLICES_PER_RUN, len(slice_outputs(first)))
+        self.assertEqual(3, len(slice_outputs(second)))
+        self.assertEqual(1, first.count("-i"))
+        self.assertEqual(FFMPEG_SLICES_PER_RUN, first.count("-ss"))
+        self.assertEqual(["1.000", "2.000"], [first[i + 1] for i, arg in enumerate(first) if arg == "-ss"][1:3])
+        self.assertEqual(
+            FFMPEG_SLICE_TIMEOUT_SECONDS * FFMPEG_SLICES_PER_RUN, mock_run.call_args_list[0].kwargs["timeout"]
+        )
+        self.assertEqual(count, result["sliced"])
+
     def test_slice_track_where_end_ms_equals_start_ms_should_fail_whole_track(self):
         # Arrange
         self._upload_source_audio()
@@ -600,7 +629,8 @@ class TestRecitationAudioSlicingService(BaseTestCase):
         self.assertTrue(cmd[-1].endswith("001_001.mp3"))
 
     def _capturing_ffmpeg(self, cmd, **kwargs):
-        Path(cmd[-1]).write_bytes(b"slice")
+        for output in slice_outputs(cmd):
+            Path(output).write_bytes(b"slice")
         self.captured_cmds.append(cmd)
         return subprocess.CompletedProcess(args=cmd, returncode=0)
 
@@ -902,7 +932,7 @@ class TestRecitationAudioSlicingService(BaseTestCase):
             patch("subprocess.run", side_effect=ffmpeg_failing_with_non_utf8_stderr),
             self.assertRaises(ItqanError) as ctx,
         ):
-            self.service._run_ffmpeg(source, output, 0, 1000, {})
+            self.service._run_ffmpeg(source, [(output, 0, 1000)], {})
 
         # Assert
         self.assertEqual("slicing_failed", ctx.exception.error_name)
