@@ -15,7 +15,8 @@ from apps.users.repositories.developer_dashboard import DeveloperDashboardReposi
 from apps.users.services.api_key import ApiKeyService
 
 if TYPE_CHECKING:
-    from apps.content.models import Asset, AssetAccess, AssetAccessRequest, AssetVersion, ContentIssueReport
+    from apps.content.models import Asset, AssetAccess, AssetAccessRequest, ContentIssueReport
+    from apps.content.services.developer_access import ServedVersion
     from apps.users.models import APIKey, User
 
 ATTENTION_LIMIT = 10
@@ -135,13 +136,15 @@ class DeveloperDashboardService:
 
     @staticmethod
     def _asset_updates(
-        grants: list[AssetAccess], versions: dict[int, AssetVersion], now: datetime
+        grants: list[AssetAccess], versions: dict[int, ServedVersion], now: datetime
     ) -> list[AttentionItem]:
         items = []
         for grant in grants:
             version = versions.get(grant.asset_id)
-            published_at = version.first_published_at if version else None
-            if published_at is None or published_at <= grant.granted_at or published_at < now - NEW_VERSION_WINDOW:
+            if version is None:
+                continue
+            published_at = version.published_at
+            if published_at <= grant.granted_at or published_at < now - NEW_VERSION_WINDOW:
                 continue
             items.append(AttentionItem("asset_updated", published_at, asset=grant.asset, version_name=version.name))
         return items
