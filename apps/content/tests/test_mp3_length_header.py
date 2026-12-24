@@ -69,8 +69,8 @@ class TestMp3LengthHeader(BaseTestCase):
         frame = bytearray(52)
         frame[0:4] = short
         data = bytearray(frame * 3)
-        data[36:40] = b"VBRI"  # inside the first frame, but there is no room for its frame count (36 + 18 > 52)
-        data[36 + 14 : 36 + 18] = (3).to_bytes(4, "big")
+        # Inside the first frame, but its frame count would be the next frame's header bytes (FF E2: non-zero).
+        data[36:40] = b"VBRI"
 
         # Act
         status = length_header(bytes(data))
@@ -87,6 +87,16 @@ class TestMp3LengthHeader(BaseTestCase):
 
         # Assert
         self.assertEqual(LengthHeader.NOT_MP3, status)
+
+    def test_length_header_where_one_frame_is_followed_by_a_trailing_tag_should_judge_it(self):
+        # Arrange (a one-frame file with an ID3v1, APE or Lyrics3 tag after it)
+        files = [mp3(frames=1) + trailer + bytes(64) for trailer in (b"TAG", b"APETAGEX", b"LYRICSBEGIN")]
+
+        # Act
+        statuses = [length_header(data) for data in files]
+
+        # Assert
+        self.assertEqual([LengthHeader.MISSING] * 3, statuses)
 
     def test_length_header_where_a_file_is_one_whole_frame_should_judge_it(self):
         # Arrange

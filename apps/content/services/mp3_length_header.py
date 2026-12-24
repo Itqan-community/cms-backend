@@ -22,6 +22,8 @@ MIN_AUDIO_BYTES = FIRST_FRAME_SCAN_BYTES + 4 * 1024
 _BITRATES_V1 = (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)
 _BITRATES_V2 = (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)
 _SAMPLE_RATES = (44100, 48000, 32000)
+# Tags that may follow the last audio frame (ID3v1, APEv2, Lyrics3): a one-frame file ends in one of these.
+_TRAILER_TAGS = (b"TAG", b"APETAGEX", b"LYRICSBEGIN")
 
 
 class LengthHeader(StrEnum):
@@ -91,8 +93,10 @@ def length_header(audio_head: bytes) -> LengthHeader:
         frame_end = offset + length
         if frame_end > len(audio_head):
             continue
+        after = bytes(audio_head[frame_end : frame_end + 11])
         if frame_end + 4 <= len(audio_head) and _frame_at(audio_head, frame_end) is None:
-            continue
+            if not after.startswith(_TRAILER_TAGS):
+                continue
         # Writers disagree on whether a CRC moves the tag (ffmpeg's reader ignores the CRC): accept either place.
         tag_offsets = (side_end, side_end - crc, 36)  # 36: VBRI's fixed place
         if any(_counts_frames(audio_head, offset + at, frame_end) for at in tag_offsets):
