@@ -569,6 +569,20 @@ class TimingFormatV2UploadTest(BaseTestCase):
         # Assert
         self.assertFalse(RecitationWordTiming.objects.filter(track=self.fatiha, position__isnull=False).exists())
 
+    def test_upload_where_format_v2_word_has_word_index_should_keep_it_as_its_position(self):
+        # Arrange (a Rased/tazmin file numbers each word itself)
+        payload = json.loads((FIXTURES / "001_v2.json").read_bytes())
+        words = payload["ayahs"][0]["words"]
+        for index, word in enumerate(words, start=1):
+            word["word_index"] = index
+
+        # Act
+        self._upload(payload_file(payload, "001.json"))
+
+        # Assert
+        positions = RecitationWordTiming.objects.filter(track=self.fatiha, ayah_key="1:1").order_by("order")
+        self.assertEqual(list(range(1, len(words) + 1)), [word.position for word in positions])
+
     def test_upload_where_file_is_format_v1_should_still_count_word_positions(self):
         # Arrange (v1: one written word per entry)
         file = fixture_file("001.json")
