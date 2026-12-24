@@ -767,6 +767,33 @@ class PackageRegistryService:
                 return None
         return served, semver
 
+    def install_names(self, assets: Iterable[Asset]) -> dict[int, str]:
+        """``{asset_id: <name>}`` for ``quran-pm add <name>``, for the installable ones among ``assets``.
+
+        Official packages go by their slug, community ones through their shelf
+        (``<owner>/<shelf>/<slug>``); a suspended shelf installs nothing. One query per
+        shelf among ``assets`` (official packages count as one). Reads ``asset.shelf``,
+        so load it with the assets (``select_related("shelf")``). Unlike
+        :meth:`installable_languages`, it does not check each language's version history.
+        """
+        by_shelf: dict[Shelf | None, list[Asset]] = {}
+        for asset in assets:
+            shelf = asset.shelf if asset.shelf_id else None
+            if shelf is not None and shelf.is_suspended:
+                continue
+            by_shelf.setdefault(shelf, []).append(asset)
+        names: dict[int, str] = {}
+        for shelf, group in by_shelf.items():
+            installable = set(
+                self.repo.list_installable_assets(exclude_categories=NON_INSTALLABLE_CATEGORIES, shelf=shelf)
+                .filter(pk__in=[asset.pk for asset in group])
+                .values_list("pk", flat=True)
+            )
+            for asset in group:
+                if asset.pk in installable:
+                    names[asset.pk] = f"{shelf.address}/{asset.slug}" if shelf else asset.slug
+        return names
+
     def installable_languages(self, asset: Asset) -> list[AssetLanguage]:
         """The renditions the quran-pm CLI can install for ``asset``, source first:
         the languages the catalog (``GET /packages/``) lists, or none when the

@@ -42,7 +42,7 @@ class DeveloperAccessRepository:
         """The user's own access requests, newest first, with the asset, its publisher and the grant joined."""
         qs = (
             AssetAccessRequest.objects.filter(developer_user=user)
-            .select_related("asset", "asset__publisher", "access_grant")
+            .select_related("asset", "asset__publisher", "asset__shelf", "access_grant")
             .order_by("-created_at", "-id")
         )
         if status:

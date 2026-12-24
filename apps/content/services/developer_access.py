@@ -74,9 +74,19 @@ class DeveloperAccessService:
                 result[version.asset_id] = ServedVersion.of(version)
         return result
 
-    def attach_latest_versions(self, rows: list[AssetAccessRequest]) -> list[AssetAccessRequest]:
-        """Set ``latest_version`` on each row (one batch for the whole page)."""
-        versions = self.latest_versions([row.asset_id for row in rows])
+    def attach_latest_versions(
+        self, rows: list[AssetAccessRequest], versions: dict[int, ServedVersion] | None = None
+    ) -> list[AssetAccessRequest]:
+        """Set ``latest_version`` and ``install_name`` on each row (one batch for the whole page).
+
+        ``versions`` reuses served versions the caller already looked up.
+        """
+        from apps.package_manager.services.package_registry import PackageRegistryService
+
+        if versions is None:
+            versions = self.latest_versions([row.asset_id for row in rows])
+        names = PackageRegistryService().install_names(row.asset for row in rows)
         for row in rows:
             row.latest_version = versions.get(row.asset_id)  # type: ignore[attr-defined]
+            row.install_name = names.get(row.asset_id)  # type: ignore[attr-defined]
         return rows
