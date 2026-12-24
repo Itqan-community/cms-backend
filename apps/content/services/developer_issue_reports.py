@@ -79,17 +79,20 @@ class DeveloperIssueReportService:
 
     def reply(self, user: User, report_id: int, body: str) -> ContentIssueReportComment:
         """Add the reporter's comment to their own open report and email the publisher's reviewers."""
-        report = self._get(user, report_id)
-        if report.status not in OPEN_STATUSES:
-            raise ItqanError(
-                error_name="report_closed",
-                message=_("This report is closed. Report a new issue from the asset page."),
-                status_code=409,
+        self._get(user, report_id)
+        with transaction.atomic():
+            # Checked under a row lock, so a publisher closing the report meanwhile cannot slip in
+            # between the check and the insert: the close waits for this comment, or wins first.
+            if self.repo.lock_status(user, report_id) not in OPEN_STATUSES:
+                raise ItqanError(
+                    error_name="report_closed",
+                    message=_("This report is closed. Report a new issue from the asset page."),
+                    status_code=409,
+                )
+            # The reporter always sees and answers their own report, so no publisher rights are involved.
+            comment = IssueReportService(IssueReportRepository()).add_comment(
+                report_id, user, body, may_view=False, may_reply=False
             )
-        # The reporter always sees and answers their own report, so no publisher rights are involved.
-        comment = IssueReportService(IssueReportRepository()).add_comment(
-            report_id, user, body, may_view=False, may_reply=False
-        )
         comment_id = comment.pk
         from apps.content.tasks import send_issue_reporter_reply_email
 

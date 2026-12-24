@@ -16,6 +16,7 @@ from apps.content.models import (
     Reciter,
     StatusChoice,
 )
+from apps.content.repositories.developer_issue_reports import DeveloperIssueReportRepository
 from apps.content.tasks import send_issue_reporter_reply_email
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher, PublisherMember
@@ -373,6 +374,31 @@ class DeveloperIssueReportReplyTest(DeveloperIssueReportsTestBase):
         # Act
         self.authenticate_user(self.user)
         with (
+            patch.object(send_issue_reporter_reply_email, "delay") as delay,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self.client.post(self._url(report), {"body": "Still broken"}, format="json")
+
+        # Assert
+        self.assertEqual(409, response.status_code)
+        self.assertEqual("report_closed", response.json()["error_name"])
+        self.assertFalse(ContentIssueReportComment.objects.filter(report=report).exists())
+        delay.assert_not_called()
+
+    def test_create_developer_issue_report_comment_where_closed_before_the_lock_should_return_409(self):
+        # Arrange
+        report = self._report(status=Status.PENDING)
+        lock_status = DeveloperIssueReportRepository.lock_status
+
+        def close_then_lock(repo, user, report_id):
+            # A publisher closes the report after the first read, before the locked re-read.
+            ContentIssueReport.objects.filter(pk=report_id).update(status=Status.RESOLVED)
+            return lock_status(repo, user, report_id)
+
+        # Act
+        self.authenticate_user(self.user)
+        with (
+            patch.object(DeveloperIssueReportRepository, "lock_status", autospec=True, side_effect=close_then_lock),
             patch.object(send_issue_reporter_reply_email, "delay") as delay,
             self.captureOnCommitCallbacks(execute=True),
         ):

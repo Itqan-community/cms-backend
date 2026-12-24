@@ -49,6 +49,15 @@ class DeveloperIssueReportRepository:
         """One of the user's own reports with the same annotations as the list; ``None`` for anyone else's."""
         return self._annotated(ContentIssueReport.objects.filter(reporter=user, pk=report_id)).first()
 
+    def lock_status(self, user: User, report_id: int) -> str | None:
+        """Lock one of the user's own reports until the transaction ends and return its current status."""
+        return (
+            ContentIssueReport.objects.select_for_update()
+            .filter(reporter=user, pk=report_id)
+            .values_list("status", flat=True)
+            .first()
+        )
+
     def comments_of(self, report: ContentIssueReport) -> list[ContentIssueReportComment]:
         return list(ContentIssueReportComment.objects.filter(report=report).select_related("author"))
 
