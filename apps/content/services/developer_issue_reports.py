@@ -51,7 +51,8 @@ class DeveloperIssueReportService:
     ) -> list[ContentIssueReportComment]:
         """Set ``is_mine`` and ``author_label`` on each comment: ``None`` for the user, ``"Fanar"`` for
         staff who are not members of the publisher (in any status), the publisher's name for everyone
-        else — its members, pending or not, and people who have since left it."""
+        else: its members, pending or not, and non-staff people who have since left it. Removal
+        deletes the membership, so staff who have left show ``"Fanar"``."""
         author_ids = [c.author_id for c in comments if c.author_id not in (None, user.pk)]
         members = (
             self.repo.member_user_ids(report.asset.publisher_id, author_ids) if report.asset and author_ids else set()
