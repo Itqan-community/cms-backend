@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from django.db.models import F, Q
+from django.db.models import Exists, F, OuterRef, Q
 
 from apps.content.models import (
     Asset,
+    AssetAccess,
     AssetAccessRequest,
     AssetLanguage,
     AssetVersion,
@@ -14,6 +15,8 @@ from apps.content.models import (
 )
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from django.db.models import QuerySet
 
     from apps.users.models import User
@@ -30,6 +33,35 @@ class DeveloperAccessRepository:
         if status:
             qs = qs.filter(status=status)
         return qs
+
+    def latest_rejections(self, user: User, since: datetime, limit: int) -> QuerySet[AssetAccessRequest]:
+        """The user's requests rejected since ``since`` that are still the newest request for their asset."""
+        later_request = AssetAccessRequest.objects.filter(
+            developer_user_id=OuterRef("developer_user_id"), asset_id=OuterRef("asset_id")
+        ).filter(Q(created_at__gt=OuterRef("created_at")) | Q(created_at=OuterRef("created_at"), id__gt=OuterRef("id")))
+        return (
+            AssetAccessRequest.objects.filter(
+                developer_user=user, status=AssetAccessRequest.StatusChoice.REJECTED, rejected_at__gte=since
+            )
+            .filter(~Exists(later_request))
+            .select_related("asset")
+            .order_by("-rejected_at", "-id")[:limit]
+        )
+
+    def grants_with_versions_since(self, user: User, since: datetime, now: datetime) -> QuerySet[AssetAccess]:
+        """The user's active grants whose asset has a version first published after the grant and since ``since``.
+
+        A cheap pre-filter: the caller still checks the version the asset actually serves.
+        """
+        newer_version = AssetVersion.objects.filter(
+            asset_id=OuterRef("asset_id"), first_published_at__gte=since, first_published_at__gt=OuterRef("granted_at")
+        )
+        return (
+            AssetAccess.objects.filter(user=user)
+            .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))
+            .filter(Exists(newer_version))
+            .select_related("asset")
+        )
 
     def asset_categories_and_languages(self, asset_ids: list[int]) -> dict[int, tuple[str, str]]:
         """``{asset_id: (category, default language)}``."""
