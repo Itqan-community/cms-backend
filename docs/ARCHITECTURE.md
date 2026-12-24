@@ -767,6 +767,29 @@ Developers can create **OAuth2 applications** via the CMS frontend to access the
 
 **For complete OAuth flow diagrams, security best practices, and step-by-step guides, see [AUTHENTICATION.md](./AUTHENTICATION.md)**
 
+### Developer dashboard (CMS API)
+
+The developer's own pages in the frontend (`/account/...`) read these `cms-api/` endpoints. All need a
+signed-in user and return only that user's rows; another user's report is 404 `report_not_found`.
+Nothing here is in `developers_api`, so `docs-website/` is unaffected.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /cms-api/developers/dashboard/` | The home page in one response: `counts` (assets with access, pending requests, open reports, active keys), the getting-started `checklist` (profile, key, access, first API call, CLI install), up to 10 `attention` items (`access_rejected` within 30 days, `report_reply`, `key_expiring` within 14 days, `key_expired`, `asset_updated` within 30 days of a new version on a held asset), the latest 5 `recent_access` and `recent_reports`, the user's `keys`, and `failed_requests` (4xx/5xx from the user's apps in the last 7 days, bots excluded, top 5 endpoints). A user with nothing gets empty lists, zero counts and an all-false checklist |
+| `GET /cms-api/developers/access/` | The user's access requests and grants, newest first, paginated, `?status=` (422 for an unknown value). Each row has the request outcome, the grant (`access`), the served `latest_version` and `updated_since_grant` |
+| `GET /cms-api/developers/issue-reports/` | The user's own reports, most recently active first, paginated, `?status=`. `description` is cut to 200 characters; `awaiting_reply` is true while the report is open and its newest comment is not the reporter's |
+| `GET /cms-api/developers/issue-reports/{id}/` | One report with its whole thread, oldest first. Comments carry `is_mine`; `author_label` is null for the reporter's own, the publisher's name for its members and Fanar for staff |
+| `POST /cms-api/developers/issue-reports/{id}/comments/` | The reporter replies on their own report (400 `comment_empty` / `comment_too_long`; 409 `report_closed` once resolved or dismissed) |
+| `GET /cms-api/api-keys/` | Also returns `last_used_at` per key (the newest traffic of the key's app, null if never used) |
+
+The reporter's reply emails the active members of the asset's publisher who hold
+`portal_reply_issue_reports` (`emails/issue_reporter_reply.html`, after commit, the reporter
+excluded), falling back to the publisher's `contact_email`, and logging a warning when neither
+exists. Emails to a reporter (status change, comment) link to `{FRONTEND_BASE_URL}/account/reports/{id}`;
+an app's end user has no account, so those emails carry no link. Query counts do not grow with
+the number of rows: access list 8, report list 5, report detail 6, api-keys list 4, dashboard 11
+beyond the session lookups.
+
 ### Client Release Identification
 
 Consumers of `developers_api` may self-report which build is calling via two optional
