@@ -1,16 +1,18 @@
 """Public app slugs used to attribute traffic to the API key that produced it."""
 
 from collections.abc import Iterable
+from datetime import UTC, datetime, time
 import re
 import secrets
 
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
+from django.db.models import Max
 from django.utils.text import slugify
 from django.utils.translation import gettext as _
 
 from apps.core.ninja_utils.errors import ItqanError
-from apps.usage_tracking.models import UsageApp
+from apps.usage_tracking.models import TrafficDaily, TrafficHourly, UsageApp
 
 _SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{1,38})[a-z0-9]$")
 _BASE_MAX = 34  # leaves room for "-xxxx"
@@ -83,3 +85,17 @@ def set_app_slug(api_key, slug: str) -> UsageApp:
 
 def slug_ids(slugs: Iterable[str]) -> dict[str, int]:
     return dict(UsageApp.objects.filter(slug__in=set(slugs)).values_list("slug", "id"))
+
+
+def last_used_by_app(app_ids: list[int]) -> dict[int, datetime]:
+    """Latest traffic per app: one grouped query per rollup table, apps without traffic are absent."""
+    if not app_ids:
+        return {}
+    latest: dict[int, datetime] = dict(
+        TrafficHourly.objects.filter(app_id__in=app_ids).values_list("app_id").annotate(last=Max("hour"))
+    )
+    for app_id, day in TrafficDaily.objects.filter(app_id__in=app_ids).values_list("app_id").annotate(last=Max("day")):
+        midnight = datetime.combine(day, time.min, tzinfo=UTC)
+        if app_id not in latest or midnight > latest[app_id]:
+            latest[app_id] = midnight
+    return latest
