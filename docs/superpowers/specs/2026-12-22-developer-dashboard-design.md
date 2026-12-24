@@ -130,8 +130,9 @@ removal deletes the membership. 404 `report_not_found` for anyone else's report.
 
 `POST developers/issue-reports/{id}/comments/` `{body}`: reuses `IssueReportService.add_comment`
 (same `comment_empty` / `comment_too_long` errors); 409 `report_closed` when the report is
-resolved or dismissed. After commit, emails the members of the asset's publisher who hold
-`portal_reply_issue_reports` (falls back to the publisher's `contact_email` when none), with a link
+resolved or dismissed, checked under a row lock with the insert. After commit, emails the active
+members of the asset's publisher who hold `portal_reply_issue_reports` by any grant, one task per
+address with its own retries (falls back to the publisher's `contact_email` when none), with a link
 to `/admin/issues/{id}`. Never emails the reporter about their own reply (already the case).
 
 `GET api-keys/` gains `last_used_at` (latest `TrafficHourly.hour` per key's app, falling back to
