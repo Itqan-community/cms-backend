@@ -15,7 +15,7 @@ from apps.content.models import (
     Reciter,
     StatusChoice,
 )
-from apps.content.services.issue_report_notifications import IssueReportNotificationService
+from apps.content.services.issue_report_notifications import IssueReportNotificationService, reporter_report_url
 from apps.content.tasks import send_issue_comment_email
 from apps.core.permissions import PermissionChoice
 from apps.core.tests.base import BaseTestCase
@@ -259,6 +259,7 @@ class IssueReportCommentPortalApiTests(BaseTestCase):
         self.assertIn("Fixed in the next version.", html)
         self.assertIn("Own Publisher", html)
         self.assertIn(f"https://fanar.example/gallery/asset/{self.report.asset_id}", html)
+        self.assertIn(f"https://fanar.example/account/reports/{self.report.pk}", html)
         self.assertNotIn("member@example.com", html)
 
     def test_notify_comment_added_where_comment_is_missing_should_send_nothing(self):
@@ -326,3 +327,30 @@ class IssueReportCommentPortalApiTests(BaseTestCase):
         self.assertEqual(["listener@example.com"], mail.outbox[0].to)
         self.assertIn("Quran Player", html)
         self.assertNotIn("https://fanar.example/issues/", html)
+
+    @override_settings(FRONTEND_BASE_URL="https://fanar.example")
+    def test_notify_status_changed_where_reporter_has_an_account_should_link_to_their_report_page(self):
+        # Arrange
+        self.reporter.preferred_language = "en"
+        self.reporter.save(update_fields=["preferred_language"])
+
+        # Act
+        IssueReportNotificationService().notify_status_changed(self.report.id, "pending", "resolved")
+
+        # Assert
+        html = mail.outbox[0].alternatives[0][0]
+        self.assertIn(f"https://fanar.example/account/reports/{self.report.pk}", html)
+        self.assertNotIn("https://fanar.example/issues/", html)
+
+    @override_settings(FRONTEND_BASE_URL="https://fanar.example")
+    def test_reporter_report_url_where_reporter_is_an_app_end_user_should_be_empty(self):
+        # Arrange
+        app_report = self._app_report(contact_email="listener@example.com")
+
+        # Act
+        account_url = reporter_report_url(self.report)
+        app_url = reporter_report_url(app_report)
+
+        # Assert
+        self.assertEqual(f"https://fanar.example/account/reports/{self.report.pk}", account_url)
+        self.assertEqual("", app_url)
