@@ -283,8 +283,8 @@ def slice_recitation_track_task(self, track_id: int, ayah_keys: list[str] | None
     asset's recitation caches only after a fully successful service run.
 
     Retries are limited to transient storage failures (ItqanError
-    "storage_error"): validation, missing-track and ffmpeg failures are
-    permanent and never retried. Backoff follows the linear pattern used by
+    "storage_error"): validation and ffmpeg failures are permanent and never
+    retried. A track deleted before the task ran is skipped. Backoff follows the linear pattern used by
     send_issue_status_update_email (countdown=60s * (retries + 1)).
 
     Time limits: slicing runs ffmpeg once per batch of ayahs (30s per ayah in
@@ -318,6 +318,13 @@ def slice_recitation_track_task(self, track_id: int, ayah_keys: list[str] | None
                 f"retry={self.request.retries + 1}/{self.max_retries}]"
             )
             raise self.retry(exc=exc, countdown=60 * (self.request.retries + 1)) from exc
+        if exc.error_name == "track_not_found":
+            # Deleted between queuing and running (a version replaced right after publishing): nothing to slice.
+            logger.info(
+                f"Task skipped [task=slice_recitation_track_task, task_id={self.request.id}, track_id={track_id}, "
+                f"error_name={exc.error_name}]"
+            )
+            return {"track_id": track_id, "asset_id": None, "sliced": 0, "keys": []}
         logger.error(
             f"Task failed [task=slice_recitation_track_task, task_id={self.request.id}, track_id={track_id}, "
             f"error_name={exc.error_name}]"

@@ -89,14 +89,29 @@ class TestRecitationAudioSlicingTasks(BaseTestCase):
 
         # Act
         with patch(SERVICE_PATH) as mock_service:
-            mock_service.return_value.slice_track.side_effect = ItqanError("track_not_found", "missing", 404)
+            mock_service.return_value.slice_track.side_effect = ItqanError("invalid_ayah_timing", "bad", 400)
             result = slice_recitation_track_task.apply(args=[self.track.id], throw=False)
 
         # Assert - no cache invalidation on a failed run
         self.assertEqual("FAILURE", result.state)
-        self.assertEqual("track_not_found", result.result.error_name)
+        self.assertEqual("invalid_ayah_timing", result.result.error_name)
         self.assertIsNotNone(cache.get(recitation_tracks_cache_key(self.asset.id)))
         self.assertIsNotNone(cache.get(recitation_asset_meta_cache_key(self.asset.id)))
+
+    def test_slice_recitation_track_task_where_track_deleted_before_run_should_skip_without_failing(self):
+        # Arrange - a version replaced right after publishing deletes the rows its slicing jobs name
+        self._seed_recitation_cache()
+
+        # Act
+        with patch(SERVICE_PATH) as mock_service:
+            mock_service.return_value.slice_track.side_effect = ItqanError("track_not_found", "missing", 404)
+            result = slice_recitation_track_task.apply(args=[self.track.id], throw=False)
+
+        # Assert - success with nothing sliced, one call, cache untouched
+        self.assertEqual("SUCCESS", result.state)
+        self.assertEqual({"track_id": self.track.id, "asset_id": None, "sliced": 0, "keys": []}, result.result)
+        self.assertEqual(1, mock_service.return_value.slice_track.call_count)
+        self.assertIsNotNone(cache.get(recitation_tracks_cache_key(self.asset.id)))
 
     def test_slice_recitation_track_task_where_storage_error_should_retry(self):
         # Arrange
@@ -111,8 +126,8 @@ class TestRecitationAudioSlicingTasks(BaseTestCase):
         self.assertEqual(4, mock_service.return_value.slice_track.call_count)
 
     def test_slice_recitation_track_task_where_permanent_failures_should_not_retry(self):
-        # Arrange - validation, missing-track and ffmpeg failures are permanent
-        for error_name in ("invalid_ayah_timing", "track_not_found", "slicing_failed"):
+        # Arrange - validation and ffmpeg failures are permanent
+        for error_name in ("invalid_ayah_timing", "slicing_failed"):
             with self.subTest(error_name=error_name):
                 # Act
                 with patch(SERVICE_PATH) as mock_service:
