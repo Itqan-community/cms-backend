@@ -16,6 +16,8 @@ from enum import StrEnum
 # How far past the ID3 tag to look for the first audio frame, plus room to check the frame after it.
 FIRST_FRAME_SCAN_BYTES = 128 * 1024
 AUDIO_HEAD_BYTES = FIRST_FRAME_SCAN_BYTES + 8 * 1024
+# Audio after the ID3 tag that is enough to decide: the scan window plus the longest frame and the header after it.
+MIN_AUDIO_BYTES = FIRST_FRAME_SCAN_BYTES + 4 * 1024
 
 _BITRATES_V1 = (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)
 _BITRATES_V2 = (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)
@@ -58,11 +60,27 @@ def _frame_at(data: bytes, offset: int) -> tuple[int, int, int] | None:
     return length, side_end, crc
 
 
+def _counts_frames(data: bytes, tag_at: int, frame_end: int) -> bool:
+    """Whether the Xing/Info or VBRI tag at ``tag_at`` holds a frame count (a marker alone says no length)."""
+    tag = bytes(data[tag_at : tag_at + 4])
+    if tag in (b"Xing", b"Info"):
+        # Flags, then the fields they announce in order; bit 0 is the frame count.
+        if tag_at + 12 > frame_end:
+            return False
+        flags = int.from_bytes(data[tag_at + 4 : tag_at + 8], "big")
+        return bool(flags & 1) and int.from_bytes(data[tag_at + 8 : tag_at + 12], "big") > 0
+    if tag == b"VBRI":
+        # Version, delay, quality (2 bytes each), byte count, then the frame count.
+        return tag_at + 18 <= frame_end and int.from_bytes(data[tag_at + 14 : tag_at + 18], "big") > 0
+    return False
+
+
 def length_header(audio_head: bytes) -> LengthHeader:
     """Whether the first audio frame of ``audio_head`` (the file from the end of its ID3 tag) is a length header.
 
-    The first frame is the first frame header followed by another one (or by the end of the bytes read), so
-    stray sync bytes in leftover tag data are not taken for audio.
+    The first frame is the first whole frame followed by another frame header (or by the last few bytes read),
+    so stray sync bytes in leftover tag data, or a cut-off candidate at the end of a short file, are not taken
+    for audio. A length header is a Xing/Info or VBRI tag that holds a frame count.
     """
     scan = audio_head[: FIRST_FRAME_SCAN_BYTES + 4]
     for offset in range(max(0, len(scan) - 3)):
@@ -70,11 +88,14 @@ def length_header(audio_head: bytes) -> LengthHeader:
         if frame is None:
             continue
         length, side_end, crc = frame
-        if offset + length + 4 <= len(audio_head) and _frame_at(audio_head, offset + length) is None:
+        frame_end = offset + length
+        if frame_end > len(audio_head):
+            continue
+        if frame_end + 4 <= len(audio_head) and _frame_at(audio_head, frame_end) is None:
             continue
         # Writers disagree on whether a CRC moves the tag (ffmpeg's reader ignores the CRC): accept either place.
-        tags = {bytes(audio_head[offset + at : offset + at + 4]) for at in (side_end, side_end - crc)}
-        if tags & {b"Xing", b"Info"} or audio_head[offset + 36 : offset + 40] == b"VBRI":
+        tag_offsets = (side_end, side_end - crc, 36)  # 36: VBRI's fixed place
+        if any(_counts_frames(audio_head, offset + at, frame_end) for at in tag_offsets):
             return LengthHeader.PRESENT
         return LengthHeader.MISSING
     return LengthHeader.NOT_MP3
