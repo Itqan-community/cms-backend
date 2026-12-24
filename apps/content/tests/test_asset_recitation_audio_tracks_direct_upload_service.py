@@ -5,6 +5,7 @@ from typing import BinaryIO
 from unittest.mock import Mock, patch
 from urllib.parse import unquote
 
+from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
 from django.db import IntegrityError
 from django.utils import timezone, translation
@@ -885,8 +886,83 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
             result = service.cleanup_stuck_uploads(older_than_hours=2)
 
         # Assert
-        abort_upload.assert_called_once_with(key="media/uploads/assets/1/recitations/001.mp3", upload_id="old-1")
+        abort_upload.assert_called_once_with(key="media/uploads/assets/1/recitations/001.mp3", upload_id="old-1", s3=s3)
         self.assertEqual(1, result["abortedUploads"])
+        self.assertTrue(result["complete"])
+
+    def test_cleanup_stuck_uploads_where_budget_runs_out_should_stop_and_report_incomplete(self):
+        # Arrange - a long list must end inside the task's soft time limit; the next run takes the rest
+        s3 = Mock()
+        old_initiated = timezone.now() - timedelta(hours=3)
+        s3.list_multipart_uploads.return_value = {
+            "Uploads": [
+                {
+                    "Key": f"media/uploads/assets/1/recitations/{n:03}.mp3",
+                    "UploadId": f"u-{n}",
+                    "Initiated": old_initiated,
+                }
+                for n in range(5)
+            ]
+        }
+        service = AssetRecitationAudioTracksDirectUploadService()
+
+        # Act
+        with (
+            patch.object(service, "_get_s3_client", return_value=s3),
+            self.assertLogs(
+                "apps.content.services.admin.asset_recitation_audio_tracks_direct_upload_service", "WARNING"
+            ),
+        ):
+            result = service.cleanup_stuck_uploads(older_than_hours=2, budget_seconds=0)
+
+        # Assert
+        s3.abort_multipart_upload.assert_not_called()
+        self.assertEqual(0, result["abortedUploads"])
+        self.assertFalse(result["complete"])
+
+    def test_cleanup_stuck_uploads_where_soft_time_limit_hits_should_propagate(self):
+        # Arrange - the broad except used to swallow it, so the worker killed the task instead
+        s3 = Mock()
+        s3.list_multipart_uploads.return_value = {
+            "Uploads": [
+                {
+                    "Key": "media/uploads/assets/1/recitations/001.mp3",
+                    "UploadId": "u-1",
+                    "Initiated": timezone.now() - timedelta(hours=3),
+                }
+            ]
+        }
+        s3.abort_multipart_upload.side_effect = SoftTimeLimitExceeded()
+        service = AssetRecitationAudioTracksDirectUploadService()
+
+        # Act / Assert
+        with patch.object(service, "_get_s3_client", return_value=s3), self.assertRaises(SoftTimeLimitExceeded):
+            service.cleanup_stuck_uploads(older_than_hours=2)
+
+    def test_cleanup_stuck_uploads_where_several_uploads_should_build_one_storage_client(self):
+        # Arrange
+        s3 = Mock()
+        old_initiated = timezone.now() - timedelta(hours=3)
+        s3.list_multipart_uploads.return_value = {
+            "Uploads": [
+                {
+                    "Key": f"media/uploads/assets/1/recitations/{n:03}.mp3",
+                    "UploadId": f"u-{n}",
+                    "Initiated": old_initiated,
+                }
+                for n in range(3)
+            ]
+        }
+        service = AssetRecitationAudioTracksDirectUploadService()
+
+        # Act
+        with patch.object(service, "_get_s3_client", return_value=s3) as get_client:
+            result = service.cleanup_stuck_uploads(older_than_hours=2)
+
+        # Assert
+        get_client.assert_called_once()
+        self.assertEqual(3, s3.abort_multipart_upload.call_count)
+        self.assertEqual(3, result["abortedUploads"])
 
     # B44: MP3s with no Xing/Info length header are refused at finish.
 

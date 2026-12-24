@@ -9,7 +9,7 @@ import logging
 from typing import TYPE_CHECKING, TypedDict
 
 from celery import shared_task
-from celery.exceptions import Retry
+from celery.exceptions import Retry, SoftTimeLimitExceeded
 from django.db import transaction
 
 if TYPE_CHECKING:
@@ -121,6 +121,8 @@ def cleanup_stuck_multipart_uploads_task(older_than_hours: int = 2):
 
         return result
 
+    except SoftTimeLimitExceeded:
+        raise
     except Exception as exc:
         message = f"Failed to cleanup stuck multipart uploads: {exc}"
         logger.error(message)
