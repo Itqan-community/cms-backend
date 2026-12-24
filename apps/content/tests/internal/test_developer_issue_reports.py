@@ -1,4 +1,5 @@
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
@@ -15,6 +16,7 @@ from apps.content.models import (
     Reciter,
     StatusChoice,
 )
+from apps.content.tasks import send_issue_reporter_reply_email
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher, PublisherMember
 from apps.publishers.tests.group_helpers import member_group
@@ -297,3 +299,97 @@ class DeveloperIssueReportDetailTest(DeveloperIssueReportsTestBase):
         # Assert
         self.assertEqual(18, len(response.json()["comments"]))
         self.assertEqual(len(small), len(large))
+
+
+class DeveloperIssueReportReplyTest(DeveloperIssueReportsTestBase):
+    def _url(self, report) -> str:
+        return f"{URL}{report.id}/comments/"
+
+    def test_create_developer_issue_report_comment_where_report_is_open_should_store_it_and_enqueue_email(self):
+        # Arrange
+        report = self._report(status=Status.UNDER_REVIEW)
+
+        # Act
+        self.authenticate_user(self.user)
+        with (
+            patch.object(send_issue_reporter_reply_email, "delay") as delay,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self.client.post(self._url(report), {"body": "Here is more detail"}, format="json")
+
+        # Assert
+        self.assertEqual(201, response.status_code, response.content)
+        body = response.json()
+        self.assertEqual("Here is more detail", body["body"])
+        self.assertTrue(body["is_mine"])
+        self.assertIsNone(body["author_label"])
+        comment = ContentIssueReportComment.objects.get(report=report)
+        self.assertEqual(self.user.pk, comment.author_id)
+        delay.assert_called_once_with(comment.pk)
+
+    def test_create_developer_issue_report_comment_where_report_is_resolved_should_return_409(self):
+        # Arrange
+        report = self._report(status=Status.RESOLVED)
+
+        # Act
+        self.authenticate_user(self.user)
+        with (
+            patch.object(send_issue_reporter_reply_email, "delay") as delay,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self.client.post(self._url(report), {"body": "Still broken"}, format="json")
+
+        # Assert
+        self.assertEqual(409, response.status_code)
+        self.assertEqual("report_closed", response.json()["error_name"])
+        self.assertFalse(ContentIssueReportComment.objects.filter(report=report).exists())
+        delay.assert_not_called()
+
+    def test_create_developer_issue_report_comment_where_report_is_dismissed_should_return_409(self):
+        # Arrange
+        report = self._report(status=Status.DISMISSED)
+
+        # Act
+        self.authenticate_user(self.user)
+        response = self.client.post(self._url(report), {"body": "Still broken"}, format="json")
+
+        # Assert
+        self.assertEqual(409, response.status_code)
+        self.assertEqual("report_closed", response.json()["error_name"])
+
+    def test_create_developer_issue_report_comment_where_body_is_blank_should_return_400(self):
+        # Arrange
+        report = self._report()
+
+        # Act
+        self.authenticate_user(self.user)
+        response = self.client.post(self._url(report), {"body": "   "}, format="json")
+
+        # Assert
+        self.assertEqual(400, response.status_code)
+        self.assertEqual("comment_empty", response.json()["error_name"])
+
+    def test_create_developer_issue_report_comment_where_body_is_too_long_should_return_400(self):
+        # Arrange
+        report = self._report()
+
+        # Act
+        self.authenticate_user(self.user)
+        response = self.client.post(self._url(report), {"body": "x" * 2001}, format="json")
+
+        # Assert
+        self.assertEqual(400, response.status_code)
+        self.assertEqual("comment_too_long", response.json()["error_name"])
+
+    def test_create_developer_issue_report_comment_where_report_belongs_to_another_user_should_return_404(self):
+        # Arrange
+        foreign = self._report(user=self.other)
+
+        # Act
+        self.authenticate_user(self.user)
+        response = self.client.post(self._url(foreign), {"body": "Hello"}, format="json")
+
+        # Assert
+        self.assertEqual(404, response.status_code)
+        self.assertEqual("report_not_found", response.json()["error_name"])
+        self.assertFalse(ContentIssueReportComment.objects.filter(report=foreign).exists())

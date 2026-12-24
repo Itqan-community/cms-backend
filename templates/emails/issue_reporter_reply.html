@@ -1,0 +1,20 @@
+{% extends "emails/base_message.html" %}
+{% load i18n %}
+
+{% block title %}{% trans "The reporter replied to an issue report" %}{% endblock title %}
+
+{% block heading %}{% trans "The reporter replied to an issue report" %}{% endblock heading %}
+
+{% block content %}
+<p style="margin:0 0 24px;">{% blocktrans %}The reporter replied to the issue report for <strong>{{ asset_name }}</strong> from <strong>{{ publisher_name }}</strong>.{% endblocktrans %}</p>
+
+{% if context_label %}<p style="margin:0 0 24px;"><strong>{% trans "Location:" %}</strong> {{ context_label }}</p>
+{% endif %}
+<div style="margin:0 0 24px; padding:16px; background-color:#f4f8f6; border-radius:6px; white-space:pre-line;">{{ comment_body }}</div>
+
+<p style="margin:0 0 24px; text-align:center;">
+  <a href="{{ issue_url }}" style="display:inline-block; background-color:#2c5952; color:#ffffff; font-size:15px; font-weight:600; text-decoration:none; padding:12px 28px; border-radius:6px;">{% trans "Open the issue report" %}</a>
+</p>
+
+<p style="margin:0; color:#6e8782; font-size:14px;">{% trans "You are receiving this email because you can reply to issue reports for this publisher." %}</p>
+{% endblock content %}
