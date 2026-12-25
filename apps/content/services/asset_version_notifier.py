@@ -8,6 +8,7 @@ from django.utils.text import format_lazy
 from django.utils.translation import gettext_lazy as _
 
 from apps.content.models import AssetAccess, AssetVersion, StatusChoice, VersionStateChoice
+from apps.content.services.developer_access import DeveloperAccessService
 from apps.core.services.email import email_service
 from apps.usage_tracking.repositories.app_asset_usage import AppAssetUsageRepository
 
@@ -15,6 +16,12 @@ logger = logging.getLogger(__name__)
 
 
 class AssetVersionNotifier:
+    @staticmethod
+    def _is_served(asset_version: AssetVersion) -> bool:
+        """Whether consumers are served this version now (it may have been withdrawn since the job was queued)."""
+        served = DeveloperAccessService().latest_versions([asset_version.asset_id]).get(asset_version.asset_id)
+        return served is not None and served.version_id == asset_version.pk
+
     def notify_new_version(self, asset_version_id: int) -> None:
         logger.info(f"Notifying subscribers [asset_version_id={asset_version_id}]")
 
@@ -43,7 +50,7 @@ class AssetVersionNotifier:
         # Open assets need no access grant: whoever used one through their app's key (API or
         # quran-pm) is told too. Restricted assets keep to their grants, so a revoked grant stops the emails.
         users = set()
-        if asset_version.asset.is_open_access:
+        if asset_version.asset.is_open_access and self._is_served(asset_version):
             users = set(
                 AppAssetUsageRepository().user_emails_of_apps_using(
                     asset_version.asset_id, recent_since=timezone.now() - timedelta(days=2)
