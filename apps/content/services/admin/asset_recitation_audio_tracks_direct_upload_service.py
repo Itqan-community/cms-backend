@@ -44,7 +44,10 @@ MP3_LENGTH_HEADER_FIX_URL = "https://github.com/ashamsITQAN/raqim/releases/lates
 logger = logging.getLogger(__name__)
 
 # How long one stuck-upload cleanup run may abort uploads: under the task's 60 s soft time limit.
-CLEANUP_BUDGET_SECONDS = 45
+CLEANUP_BUDGET_SECONDS = 40
+# The cleanup's storage calls: two attempts of at most 3 s to connect and 5 s to read each (about 16 s).
+CLEANUP_STORAGE_CONFIG = {"connect_timeout": 3, "read_timeout": 5, "retries": {"max_attempts": 2, "mode": "standard"}}
+CLEANUP_CALL_MAX_SECONDS = 16
 
 
 @dataclass(frozen=True)
@@ -70,7 +73,8 @@ class AssetRecitationAudioTracksDirectUploadService:
         r"(?:-r(?P<replaces_track_id>[1-9]\d{0,18})-(?P<replaces_state>[0-9a-f]{12}))?\.mp3$"
     )
 
-    def _get_s3_client(self):
+    def _get_s3_client(self, **config: Any):
+        """An R2 client; ``config`` adds botocore settings (timeouts, retries) for one caller only."""
         # Direct uploads go straight to R2; without an endpoint boto3 raises a bare
         # ValueError, which surfaced as an unexplained 500 in the portal.
         if not settings.CLOUDFLARE_R2_ENDPOINT:
@@ -85,7 +89,7 @@ class AssetRecitationAudioTracksDirectUploadService:
             aws_access_key_id=settings.CLOUDFLARE_R2_ACCESS_KEY_ID,
             aws_secret_access_key=settings.CLOUDFLARE_R2_SECRET_ACCESS_KEY,
             region_name="auto",
-            config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
+            config=Config(signature_version="s3v4", s3={"addressing_style": "path"}, **config),
         )
 
     def _build_key(
@@ -516,9 +520,13 @@ class AssetRecitationAudioTracksDirectUploadService:
                 extra={"surah_number": surah_number, "fix_url": MP3_LENGTH_HEADER_FIX_URL},
             )
 
-    def abort_upload(self, key: str, upload_id: str, s3: Any | None = None) -> dict[str, Any]:
-        """Abort a multipart upload in R2 (with ``s3``, a client the caller already holds)."""
-        s3 = s3 or self._get_s3_client()
+    def abort_upload(self, key: str, upload_id: str) -> dict[str, Any]:
+        """Abort a multipart upload in R2; one that is already gone counts as aborted."""
+        self._abort(self._get_s3_client(), key, upload_id)
+        return {"aborted": True}
+
+    def _abort(self, s3: Any, key: str, upload_id: str) -> bool:
+        """Abort a multipart upload; False when it was already gone (completed, aborted or expired)."""
         r2_key = self._to_r2_key(key)
 
         try:
@@ -532,8 +540,8 @@ class AssetRecitationAudioTracksDirectUploadService:
             if error_code not in ("NoSuchUpload", "NotFound"):
                 raise
             logger.warning(f"Multipart upload abort skipped for {r2_key} (code={error_code}): {e}")
-
-        return {"aborted": True}
+            return False
+        return True
 
     def cleanup_stuck_uploads(
         self, older_than_hours: int = 2, budget_seconds: float = CLEANUP_BUDGET_SECONDS
@@ -549,7 +557,8 @@ class AssetRecitationAudioTracksDirectUploadService:
         """
         from datetime import timedelta
 
-        s3 = self._get_s3_client()
+        # Bounded calls, so one slow request cannot carry the run past the task's soft time limit.
+        s3 = self._get_s3_client(**CLEANUP_STORAGE_CONFIG)
         cutoff_time = timezone.now() - timedelta(hours=older_than_hours)
         deadline = time.monotonic() + budget_seconds
 
@@ -569,7 +578,8 @@ class AssetRecitationAudioTracksDirectUploadService:
                 complete = False
 
             for upload in uploads:
-                if time.monotonic() >= deadline:
+                # No call starts unless its worst case still ends inside the budget.
+                if time.monotonic() + CLEANUP_CALL_MAX_SECONDS >= deadline:
                     complete = False
                     out_of_time = True
                     break
@@ -584,8 +594,9 @@ class AssetRecitationAudioTracksDirectUploadService:
                     upload_id = upload.get("UploadId")
 
                     try:
-                        self.abort_upload(key=key, upload_id=upload_id, s3=s3)
-                        aborted_count += 1
+                        # An upload already gone (completed or aborted since the listing) is not progress.
+                        if self._abort(s3, key, upload_id):
+                            aborted_count += 1
                     except SoftTimeLimitExceeded:
                         raise
                     except Exception as e:

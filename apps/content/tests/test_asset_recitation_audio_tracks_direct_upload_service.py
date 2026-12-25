@@ -6,6 +6,7 @@ from typing import BinaryIO
 from unittest.mock import Mock, patch
 from urllib.parse import unquote
 
+from botocore.exceptions import ClientError
 from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
 from django.db import IntegrityError
@@ -24,6 +25,7 @@ from apps.content.models import (
 from apps.content.repositories.recitation_version import RecitationVersionRepository
 from apps.content.services.admin import asset_recitation_audio_tracks_direct_upload_service
 from apps.content.services.admin.asset_recitation_audio_tracks_direct_upload_service import (
+    CLEANUP_STORAGE_CONFIG,
     AssetRecitationAudioTracksDirectUploadService,
 )
 from apps.content.services.mp3_length_header import AUDIO_HEAD_BYTES
@@ -886,12 +888,12 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
         # Act
         with (
             patch.object(service, "_get_s3_client", return_value=s3),
-            patch.object(service, "abort_upload", return_value={"aborted": True}) as abort_upload,
+            patch.object(service, "_abort", return_value=True) as abort,
         ):
             result = service.cleanup_stuck_uploads(older_than_hours=2)
 
         # Assert
-        abort_upload.assert_called_once_with(key="media/uploads/assets/1/recitations/001.mp3", upload_id="old-1", s3=s3)
+        abort.assert_called_once_with(s3, "media/uploads/assets/1/recitations/001.mp3", "old-1")
         self.assertEqual(1, result["abortedUploads"])
         self.assertTrue(result["complete"])
 
@@ -983,6 +985,48 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
                         kwargs={"older_than_hours": 2}, countdown=CLEANUP_CONTINUE_AFTER_SECONDS
                     )
 
+    def test_cleanup_stuck_uploads_where_upload_already_gone_should_not_count_it(self):
+        # Arrange - completed or aborted between the listing and the abort
+        s3 = Mock()
+        s3.list_multipart_uploads.return_value = {
+            "Uploads": [
+                {
+                    "Key": "media/uploads/assets/1/recitations/001.mp3",
+                    "UploadId": "u-1",
+                    "Initiated": timezone.now() - timedelta(hours=3),
+                }
+            ]
+        }
+        s3.abort_multipart_upload.side_effect = ClientError({"Error": {"Code": "NoSuchUpload"}}, "AbortMultipartUpload")
+        service = AssetRecitationAudioTracksDirectUploadService()
+
+        # Act
+        with patch.object(service, "_get_s3_client", return_value=s3):
+            result = service.cleanup_stuck_uploads(older_than_hours=2)
+
+        # Assert
+        self.assertEqual(0, result["abortedUploads"])
+        self.assertTrue(result["complete"])
+
+    def test_cleanup_task_where_continuation_cannot_be_queued_should_keep_the_run_result(self):
+        # Arrange
+        result = {"abortedUploads": 3, "complete": False}
+
+        # Act
+        with (
+            patch.object(
+                AssetRecitationAudioTracksDirectUploadService,
+                AssetRecitationAudioTracksDirectUploadService.cleanup_stuck_uploads.__name__,
+                return_value=result,
+            ),
+            patch.object(cleanup_stuck_multipart_uploads_task, "apply_async", side_effect=OSError("broker down")),
+            self.assertLogs("apps.content.tasks", "ERROR"),
+        ):
+            returned = cleanup_stuck_multipart_uploads_task(older_than_hours=2)
+
+        # Assert
+        self.assertEqual(result, returned)
+
     def test_cleanup_stuck_uploads_where_soft_time_limit_hits_should_propagate(self):
         # Arrange - the broad except used to swallow it, so the worker killed the task instead
         s3 = Mock()
@@ -1022,8 +1066,8 @@ class TestAssetRecitationAudioTracksDirectUploadService(BaseTestCase):
         with patch.object(service, "_get_s3_client", return_value=s3) as get_client:
             result = service.cleanup_stuck_uploads(older_than_hours=2)
 
-        # Assert
-        get_client.assert_called_once()
+        # Assert - one client, with the cleanup's bounded timeouts and retries
+        get_client.assert_called_once_with(**CLEANUP_STORAGE_CONFIG)
         self.assertEqual(3, s3.abort_multipart_upload.call_count)
         self.assertEqual(3, result["abortedUploads"])
 
