@@ -480,6 +480,20 @@ class DeveloperDashboardTest(BaseTestCase):
         self.assertEqual("4.0", items[0]["version_name"])
         self._assert_same_time(published_at, items[0]["created_at"])
 
+    def test_developer_dashboard_where_version_published_in_the_first_use_hour_should_not_list_it(self):
+        # Arrange: the rollup only knows the hour, so the version may have been there at the first request
+        _key, app = self._key()
+        asset = self._asset(category=CategoryChoice.MUSHAF, is_open_access=True)
+        first_hour = (timezone.now() - timedelta(days=2)).replace(minute=0, second=0, microsecond=0)
+        self._used(app.id, asset, first_hour)
+        self._publish(asset, first_hour + timedelta(minutes=15))
+
+        # Act
+        body = self._get()
+
+        # Assert
+        self.assertEqual([], self._of_type(body, "asset_updated"))
+
     def test_developer_dashboard_where_open_asset_used_before_the_grant_should_count_from_first_use(self):
         # Arrange
         _key, app = self._key()

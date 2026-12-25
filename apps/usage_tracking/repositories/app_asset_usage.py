@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from datetime import datetime, timedelta
 
 from django.db.models import Min
 
 from apps.usage_tracking.models import TrafficDaily, TrafficHourly, UsageApp
 
-if TYPE_CHECKING:
-    from datetime import datetime
+ROLLUP_HOUR = timedelta(hours=1)
 
 
 class AppAssetUsageRepository:
     def first_use_by_asset(self, app_ids: list[int]) -> dict[int, datetime]:
-        """``{asset_id: hour of the apps' first request for it}``, bounded by the ``(app_id, hour)`` index."""
+        """``{asset_id: end of the hour of the apps' first request for it}``, bounded by the ``(app_id, hour)`` index.
+
+        The rollup keeps hours, not request times: a version published inside that first hour
+        may already have been there at the first request, so it does not count as newer.
+        """
         if not app_ids:
             return {}
         rows = (
@@ -22,7 +25,7 @@ class AppAssetUsageRepository:
             .values("asset_id")
             .annotate(first_used_at=Min("hour"))
         )
-        return {row["asset_id"]: row["first_used_at"] for row in rows}
+        return {row["asset_id"]: row["first_used_at"] + ROLLUP_HOUR for row in rows}
 
     def user_emails_of_apps_using(self, asset_id: int, recent_since: datetime) -> list[str]:
         """Emails of the people whose apps ever used the asset.
