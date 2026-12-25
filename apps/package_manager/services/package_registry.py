@@ -772,7 +772,8 @@ class PackageRegistryService:
 
         Official packages go by their slug, community ones through their shelf
         (``<owner>/<shelf>/<slug>``); a suspended shelf installs nothing. One query per
-        shelf among ``assets`` (official packages count as one). Reads ``asset.shelf``,
+        shelf among ``assets`` (official packages count as one), plus one for the version
+        names. Reads ``asset.shelf``,
         so load it with the assets (``select_related("shelf")``). Unlike
         :meth:`installable_languages`, it does not check each language's version history.
         """
@@ -792,7 +793,15 @@ class PackageRegistryService:
             for asset in group:
                 if asset.pk in installable:
                     names[asset.pk] = f"{shelf.address}/{asset.slug}" if shelf else asset.slug
-        return names
+        if not names:
+            return names
+        # quran-pm resolves only SemVer-named versions: an asset with none would fail to install.
+        with_semver = {
+            asset_id
+            for asset_id, name in self.repo.installable_version_names(list(names))
+            if _parse_candidate_version(name) is not None
+        }
+        return {asset_id: name for asset_id, name in names.items() if asset_id in with_semver}
 
     def installable_languages(self, asset: Asset) -> list[AssetLanguage]:
         """The renditions the quran-pm CLI can install for ``asset``, source first:

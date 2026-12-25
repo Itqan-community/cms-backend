@@ -393,9 +393,11 @@ class DeveloperAccessListTest(BaseTestCase):
         on_suspended = self._asset(category=CategoryChoice.MUSHAF, slug="qalun-mushaf", shelf=suspended)
         unpublished = self._asset(category=CategoryChoice.MUSHAF, slug="draft-mushaf")
         recitation = self._asset(category=CategoryChoice.RECITATION)
+        not_semver = self._asset(category=CategoryChoice.MUSHAF, slug="named-mushaf")
         for asset in (official, community, on_suspended, recitation):
             self._publish(asset, timezone.now() - timedelta(days=1))
-        for asset in (official, community, on_suspended, unpublished, recitation):
+        self._publish(not_semver, timezone.now() - timedelta(days=1), name="release")
+        for asset in (official, community, on_suspended, unpublished, recitation, not_semver):
             self._request(asset=asset, status=Status.APPROVED)
 
         # Act
@@ -411,6 +413,7 @@ class DeveloperAccessListTest(BaseTestCase):
                 on_suspended.pk: None,
                 unpublished.pk: None,
                 recitation.pk: None,
+                not_semver.pk: None,  # quran-pm installs SemVer-named versions only
             },
             names,
         )

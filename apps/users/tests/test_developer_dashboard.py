@@ -46,7 +46,7 @@ ReportStatus = ContentIssueReport.StatusChoice
 # assets the apps used, 3 served-version lookups, rejections, report replies, recent reports,
 # failed requests) + which used assets are open, for a user whose apps used assets, with a mix
 # of served-version categories.
-EXPECTED_QUERIES = 17
+EXPECTED_QUERIES = 18
 
 
 class DeveloperDashboardTest(BaseTestCase):
