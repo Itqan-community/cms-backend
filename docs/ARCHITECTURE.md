@@ -1577,6 +1577,15 @@ meanwhile is never stored; a copy whose transaction rolls back hands its stored 
 reference-checked cleanup. Every 15 minutes, `requeue_lost_generation_jobs_task` re-queues jobs
 pending for over 15 minutes while the transcode queue is empty (their message was lost).
 
+**Long tasks and the broker.** The default worker reserves one message per process
+(`CELERY_WORKER_PREFETCH_MULTIPLIER = 1`) and RabbitMQ waits 2 hours for an acknowledgement
+(`consumer_timeout` via `RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS` in the compose files). With the defaults (4 per
+process, 30 minutes), messages reserved behind two long slicing jobs passed 30 minutes unacknowledged;
+RabbitMQ then closed the channel, which Celery treats as unrecoverable: the worker stayed up but stopped
+consuming. The deploy never recreates `rabbitmq` (`up --no-recreate`), so a timeout change takes a
+one-time `docker compose -f <compose file> up -d rabbitmq` on each server, which drops connections for
+the few seconds RabbitMQ takes to restart (the workers reconnect).
+
 Generated qualities are read-only: track uploads, timing uploads/deletes and timing edits into
 them answer 400 `generated_quality_read_only`. Instead, every timing write on a source (editor
 save, timing upload, timing delete) queues `sync_generated_timings_task`, which copies the

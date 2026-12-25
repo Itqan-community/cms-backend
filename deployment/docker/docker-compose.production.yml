@@ -47,6 +47,9 @@ services:
   rabbitmq:
     image: rabbitmq:3-management-alpine
     environment:
+      # Acknowledgement timeout 2 h instead of 30 min: longer than any task's hard time limit plus its wait for a
+      # free worker process, so a message the worker holds is never timed out (which stops the worker consuming).
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "-rabbit consumer_timeout 7200000"
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-guest}
     healthcheck:
