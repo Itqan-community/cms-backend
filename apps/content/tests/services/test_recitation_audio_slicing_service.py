@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 from types import SimpleNamespace
+from unittest import skipUnless
 from unittest.mock import Mock, patch
 
 import boto3
@@ -23,12 +25,14 @@ from apps.content.models import (
 )
 from apps.content.services.admin.recitation_audio_slicing_service import (
     END_PAST_TRACK_TOLERANCE_MS,
+    FFMPEG_DECODE_TIMEOUT_SECONDS,
     FFMPEG_SLICE_TIMEOUT_SECONDS,
     FFMPEG_SLICES_PER_RUN,
     RecitationAudioSlicingService,
 )
 from apps.content.tests.ffmpeg import ffmpeg_failing_with_non_utf8_stderr, slice_outputs
 from apps.content.tests.served_tracks import served_track
+from apps.core import uploads
 from apps.core.ninja_utils.errors import ItqanError
 from apps.core.tests.base import BaseTestCase
 from apps.core.uploads import recitation_ayah_slice_key
@@ -184,8 +188,8 @@ class TestRecitationAudioSlicingService(BaseTestCase):
         with patch("subprocess.run", side_effect=self._fake_ffmpeg(b"x")) as mock_run:
             result = self.service.slice_track(self.track.id, ayah_keys=["1:2"])
 
-        # Assert - one ffmpeg run, one object, only ayah 2 updated
-        self.assertEqual(1, mock_run.call_count)
+        # Assert - one decode and one cutting run, one object, only ayah 2 updated
+        self.assertEqual(2, mock_run.call_count)
         self.assertEqual(1, result["sliced"])
         self.assertEqual(
             [
@@ -228,7 +232,7 @@ class TestRecitationAudioSlicingService(BaseTestCase):
         moved.refresh_from_db()
         self.assertFalse(moved.audio_file)
 
-    def test_slice_track_where_timings_have_millisecond_precision_should_pass_ss_and_to_in_seconds(self):
+    def test_slice_track_where_timings_have_millisecond_precision_should_pass_ss_and_t_in_seconds(self):
         # Arrange
         self._upload_source_audio()
         self._add_timing("1:1", start_ms=1234, end_ms=3456)
@@ -237,12 +241,35 @@ class TestRecitationAudioSlicingService(BaseTestCase):
         with patch("subprocess.run", side_effect=self._fake_ffmpeg(b"x")) as mock_run:
             self.service.slice_track(self.track.id)
 
-        # Assert - ffmpeg receives seconds with ms precision, as output options (after -i)
+        # Assert - seconds with ms precision, as input options (before -i): the cut then starts at 0,
+        # which is what the fades are timed on (after -i they ran on the surah's timeline: silence)
         cmd = mock_run.call_args.args[0]
-        self.assertEqual("-ss", cmd[cmd.index("-ss") + 0])
         self.assertEqual("1.234", cmd[cmd.index("-ss") + 1])
-        self.assertEqual("3.456", cmd[cmd.index("-to") + 1])
-        self.assertGreater(cmd.index("-ss"), cmd.index("-i"))
+        self.assertEqual("2.222", cmd[cmd.index("-t") + 1])
+        self.assertLess(cmd.index("-ss"), cmd.index("-i"))
+        self.assertNotIn("-to", cmd)
+
+    def test_slice_track_where_sliced_should_decode_the_source_once_and_cut_from_the_wav(self):
+        # Arrange
+        self._upload_source_audio()
+        self._add_timing("1:1", start_ms=0, end_ms=1000)
+        self._add_timing("1:2", start_ms=1000, end_ms=2000)
+
+        # Act
+        with patch("subprocess.run", side_effect=self._fake_ffmpeg(b"x")) as mock_run:
+            self.service.slice_track(self.track.id)
+
+        # Assert - one decode of the audio stream (not cover art), then the cut reads the WAV
+        self.assertEqual(2, mock_run.call_count)
+        decode, cut = (call.args[0] for call in mock_run.call_args_list)
+        self.assertTrue(decode[decode.index("-i") + 1].endswith("source.mp3"))
+        self.assertEqual("0:a:0", decode[decode.index("-map") + 1])
+        self.assertEqual("pcm_s16le", decode[decode.index("-c:a") + 1])
+        self.assertTrue(decode[-1].endswith("source.wav"))
+        self.assertEqual(FFMPEG_DECODE_TIMEOUT_SECONDS, mock_run.call_args_list[0].kwargs["timeout"])
+        inputs = [cut[i + 1] for i, arg in enumerate(cut) if arg == "-i"]
+        self.assertEqual([decode[-1]] * 2, inputs)
+        self.assertEqual(["0:a:0", "1:a:0"], [cut[i + 1] for i, arg in enumerate(cut) if arg == "-map"])
 
     def test_slice_track_where_ayah_is_sliced_should_apply_short_in_and_out_fades(self):
         # Arrange - 2.224s ayah => fade-out starts at 2.224 - 0.02 = 2.204
@@ -317,6 +344,17 @@ class TestRecitationAudioSlicingService(BaseTestCase):
         self.assertEqual(base, same)
         self.assertEqual(3, len({base, other_audio, other_end}))
 
+    def test_build_slice_key_where_slice_format_changes_should_change_the_key(self):
+        # Arrange - a fixed slicer re-cuts under new names, so no cache serves the old (silent) file
+        current = self.service._build_slice_key(self.asset.id, self.default_quality.id, 1, 1, "a.mp3", 0, 1000)
+
+        # Act
+        with patch.object(uploads, "AYAH_SLICE_FORMAT", uploads.AYAH_SLICE_FORMAT + 1):
+            next_format = self.service._build_slice_key(self.asset.id, self.default_quality.id, 1, 1, "a.mp3", 0, 1000)
+
+        # Assert
+        self.assertNotEqual(current, next_format)
+
     def test_slice_track_where_track_is_a_draft_should_slice_nothing(self):
         # Arrange
         draft = RecitationSurahTrack.objects.create(
@@ -369,7 +407,7 @@ class TestRecitationAudioSlicingService(BaseTestCase):
 
         # Assert
         self.assertEqual(1, result["sliced"])
-        mock_run.assert_called_once()
+        self.assertEqual(2, mock_run.call_count)  # the decode, then one cutting run
 
     def test_slice_track_where_ayah_keys_given_and_one_invalid_should_fail_before_io(self):
         # Arrange
@@ -414,7 +452,7 @@ class TestRecitationAudioSlicingService(BaseTestCase):
         # Assert - sliced, ffmpeg cut at the track end, key built from the stored times
         self.assertEqual(2, result["sliced"])
         cmd = mock_run.call_args.args[0]
-        self.assertEqual("5.000", cmd[len(cmd) - 1 - cmd[::-1].index("-to") + 1])
+        self.assertEqual("4.000", cmd[len(cmd) - 1 - cmd[::-1].index("-t") + 1])  # 1.000 to 5.000
         self.assertIn(
             recitation_ayah_slice_key(
                 self.asset.id, self.default_quality.id, 1, 2, self.track.audio_file.name, 1000, 5500
@@ -437,7 +475,7 @@ class TestRecitationAudioSlicingService(BaseTestCase):
         mock_run.assert_not_called()
 
     def test_slice_track_where_more_ayahs_than_one_run_should_cut_them_in_batches(self):
-        # Arrange - output seeking decodes from the file start, so one run per ayah was quadratic
+        # Arrange
         self.track.duration_ms = 600_000
         self.track.save(update_fields=["duration_ms"])
         self._upload_source_audio()
@@ -449,16 +487,16 @@ class TestRecitationAudioSlicingService(BaseTestCase):
         with patch("subprocess.run", side_effect=self._fake_ffmpeg(b"x")) as mock_run:
             result = self.service.slice_track(self.track.id)
 
-        # Assert - two runs, each output with its own -ss/-to, a deadline per ayah in the run
-        self.assertEqual(2, mock_run.call_count)
-        first, second = (call.args[0] for call in mock_run.call_args_list)
+        # Assert - one decode, then two cutting runs, each ayah its own seeked input, a deadline per ayah
+        self.assertEqual(3, mock_run.call_count)
+        first, second = (call.args[0] for call in mock_run.call_args_list[1:])
         self.assertEqual(FFMPEG_SLICES_PER_RUN, len(slice_outputs(first)))
         self.assertEqual(3, len(slice_outputs(second)))
-        self.assertEqual(1, first.count("-i"))
+        self.assertEqual(FFMPEG_SLICES_PER_RUN, first.count("-i"))
         self.assertEqual(FFMPEG_SLICES_PER_RUN, first.count("-ss"))
         self.assertEqual(["1.000", "2.000"], [first[i + 1] for i, arg in enumerate(first) if arg == "-ss"][1:3])
         self.assertEqual(
-            FFMPEG_SLICE_TIMEOUT_SECONDS * FFMPEG_SLICES_PER_RUN, mock_run.call_args_list[0].kwargs["timeout"]
+            FFMPEG_SLICE_TIMEOUT_SECONDS * FFMPEG_SLICES_PER_RUN, mock_run.call_args_list[1].kwargs["timeout"]
         )
         self.assertEqual(count, result["sliced"])
 
@@ -624,7 +662,7 @@ class TestRecitationAudioSlicingService(BaseTestCase):
         # Assert - every flag the slice depends on is present, in one argv list
         cmd = mock_run.call_args.args[0]
         self.assertEqual("ffmpeg", cmd[0])
-        for flag in ("-y", "-i", "-ss", "-to", "-af", "-c:a", "libmp3lame"):
+        for flag in ("-y", "-ss", "-t", "-i", "-map", "-af", "-c:a", "libmp3lame"):
             self.assertIn(flag, cmd)
         self.assertTrue(cmd[-1].endswith("001_001.mp3"))
 
@@ -656,7 +694,7 @@ class TestRecitationAudioSlicingService(BaseTestCase):
             self.service.slice_track(self.track.id)
 
         # Assert - exact flag/value pairs, output still ends at the slice file
-        cmd = self.captured_cmds[0]
+        cmd = self.captured_cmds[-1]
         self.assertEqual("-b:a", cmd[cmd.index("-b:a")])
         self.assertEqual("192000", cmd[cmd.index("-b:a") + 1])
         self.assertEqual("44100", cmd[cmd.index("-ar") + 1])
@@ -681,7 +719,7 @@ class TestRecitationAudioSlicingService(BaseTestCase):
 
         # Assert - the slice completes and libmp3lame defaults are kept
         self.assertEqual(1, result["sliced"])
-        cmd = self.captured_cmds[0]
+        cmd = self.captured_cmds[-1]
         for flag in ("-b:a", "-ar", "-ac"):
             self.assertNotIn(flag, cmd)
 
@@ -711,7 +749,7 @@ class TestRecitationAudioSlicingService(BaseTestCase):
                     self.service.slice_track(self.track.id)
 
                 # Assert
-                cmd = self.captured_cmds[0]
+                cmd = self.captured_cmds[-1]
                 for flag in expected_flags:
                     self.assertIn(flag, cmd)
                 for flag in absent_flags:
@@ -764,7 +802,7 @@ class TestRecitationAudioSlicingService(BaseTestCase):
 
         # Assert
         self.assertEqual(1, result["sliced"])
-        mock_run.assert_called_once()
+        self.assertEqual(2, mock_run.call_count)  # the decode, then one cutting run
         slice_keys = [key for key in self._bucket_keys() if "/ayah_" in key]
         self.assertEqual(1, len(slice_keys))
 
@@ -936,3 +974,66 @@ class TestRecitationAudioSlicingService(BaseTestCase):
 
         # Assert
         self.assertEqual("slicing_failed", ctx.exception.error_name)
+
+
+def _max_volume_db(path: Path) -> float:
+    """The loudest sample of an audio file in dBFS (-91 is digital silence)."""
+    stderr = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-i", str(path), "-af", "volumedetect", "-f", "null", "-"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stderr
+    line = next(line for line in stderr.splitlines() if "max_volume:" in line)
+    return float(line.split("max_volume:")[1].split()[0])
+
+
+def _duration_s(path: Path) -> float:
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    return float(out)
+
+
+@skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "needs ffmpeg (in the backend image and CI)")
+class TestRecitationAudioSlicingWithFfmpeg(BaseTestCase):
+    """Real ffmpeg: the cut must carry the source's sound, not just pass the right flags."""
+
+    def setUp(self) -> None:
+        self.temp_dir = Path(tempfile.mkdtemp(prefix="ayah-slicing-ffmpeg-test-"))
+        self.addCleanup(shutil.rmtree, self.temp_dir, ignore_errors=True)
+        self.source = self.temp_dir / "source.mp3"
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=12",
+                "-ac",
+                "2",
+                str(self.source),
+            ],
+            check=True,
+        )
+        self.service = RecitationAudioSlicingService()
+
+    def test_slice_where_ayah_is_seconds_into_the_surah_should_keep_its_sound(self):
+        # Arrange - fades timed on the surah's timeline silenced every ayah past its first seconds
+        wav = self.temp_dir / "source.wav"
+        first, middle = self.temp_dir / "first.mp3", self.temp_dir / "middle.mp3"
+
+        # Act
+        self.service._decode_to_wav(self.source, wav)
+        self.service._run_ffmpeg(wav, [(first, 0, 2000), (middle, 6000, 8500)], {})
+
+        # Assert - both slices carry the tone (about -22 dBFS after encoding; silence is -91) and are as
+        # long as their ayah (the MP3 encoder adds a few tens of milliseconds)
+        for path, expected_s in ((first, 2.0), (middle, 2.5)):
+            self.assertGreater(_max_volume_db(path), -40, path.name)
+            self.assertAlmostEqual(expected_s, _duration_s(path), delta=0.06)

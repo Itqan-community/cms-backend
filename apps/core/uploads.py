@@ -118,6 +118,12 @@ def upload_to_reciter_image(instance: "Reciter", filename: str) -> str:
     return f"uploads/reciters/{instance.id}/{filename}"
 
 
+# Part of every ayah slice's key. 2: slices cut before it were silent past the first seconds of the
+# surah (their fades ran on the surah's timeline), so every slice gets a new name once re-cut, and
+# no cache serves the silent file under the new URL.
+AYAH_SLICE_FORMAT = 2
+
+
 def recitation_ayah_slice_key(
     asset_id: int,
     quality_id: int,
@@ -133,12 +139,13 @@ def recitation_ayah_slice_key(
     Format: uploads/assets/{asset_id}/recitations/{quality_id}/{surah_number:03}/ayah_{ayah_number:03}_{token}.mp3
 
     ``token`` digests exactly what decides the slice's bytes: the source audio's storage
-    name (never overwritten) and the ayah's start and end. A served slice URL therefore
-    never changes content, and a new cut always gets a new name. Non-security digest
-    (blake2b), like the ayah-range clip keys.
+    name (never overwritten), the ayah's start and end, and ``AYAH_SLICE_FORMAT`` (raised
+    when the slicer starts cutting differently). A served slice URL therefore never changes
+    content, and a new cut always gets a new name. Non-security digest (blake2b), like the
+    ayah-range clip keys.
     """
     digest = hashlib.blake2b(digest_size=6)
-    digest.update(f"{audio_name}\x00{start_ms}:{end_ms}".encode())
+    digest.update(f"{audio_name}\x00{start_ms}:{end_ms}\x00{AYAH_SLICE_FORMAT}".encode())
     return (
         f"uploads/assets/{asset_id}/recitations/{quality_id}/{surah_number:03}/"
         f"ayah_{ayah_number:03}_{digest.hexdigest()}.mp3"
