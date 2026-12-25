@@ -1581,7 +1581,10 @@ process, 30 minutes), messages reserved behind two long slicing jobs passed 30 m
 RabbitMQ then closed the channel, which Celery treats as unrecoverable: the worker stayed up but stopped
 consuming. The deploy never recreates `rabbitmq` (`up --no-recreate`), so a timeout change takes a
 one-time `docker compose -f <compose file> up -d rabbitmq` on each server, which drops connections for
-the few seconds RabbitMQ takes to restart (the workers reconnect).
+the few seconds RabbitMQ takes to restart (the workers reconnect). Do it when no one is publishing: a task
+queued after commit in that window (an ayah slicing job, an email) can run out of publish retries and is
+only logged. Re-queue a track published then with `slice_recitation_track_task.delay(track_id)`, not
+`slice_all_recitation_tracks_task`, which queues every published track at once.
 
 Generated qualities are read-only: track uploads, timing uploads/deletes and timing edits into
 them answer 400 `generated_quality_read_only`. Instead, every timing write on a source (editor
