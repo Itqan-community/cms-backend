@@ -15,7 +15,7 @@ from apps.content.models import (
     Reciter,
     StatusChoice,
 )
-from apps.content.services.issue_report_notifications import IssueReportNotificationService
+from apps.content.services.issue_report_notifications import IssueReportNotificationService, reporter_report_url
 from apps.content.tasks import send_issue_comment_email
 from apps.core.permissions import PermissionChoice
 from apps.core.tests.base import BaseTestCase
@@ -259,6 +259,7 @@ class IssueReportCommentPortalApiTests(BaseTestCase):
         self.assertIn("Fixed in the next version.", html)
         self.assertIn("Own Publisher", html)
         self.assertIn(f"https://fanar.example/gallery/asset/{self.report.asset_id}", html)
+        self.assertIn(f"https://fanar.example/account/reports/{self.report.pk}", html)
         self.assertNotIn("member@example.com", html)
 
     def test_notify_comment_added_where_comment_is_missing_should_send_nothing(self):
@@ -326,3 +327,61 @@ class IssueReportCommentPortalApiTests(BaseTestCase):
         self.assertEqual(["listener@example.com"], mail.outbox[0].to)
         self.assertIn("Quran Player", html)
         self.assertNotIn("https://fanar.example/issues/", html)
+
+    @override_settings(FRONTEND_BASE_URL="https://fanar.example")
+    def test_notify_status_changed_where_reporter_has_an_account_should_link_to_their_report_page(self):
+        # Arrange
+        self.reporter.preferred_language = "en"
+        self.reporter.save(update_fields=["preferred_language"])
+
+        # Act
+        IssueReportNotificationService().notify_status_changed(self.report.id, "pending", "resolved")
+
+        # Assert
+        html = mail.outbox[0].alternatives[0][0]
+        self.assertIn(f"https://fanar.example/account/reports/{self.report.pk}", html)
+        self.assertIn("View your report", html)
+        self.assertNotIn("https://fanar.example/issues/", html)
+
+    @override_settings(FRONTEND_BASE_URL="https://fanar.example")
+    def test_notify_status_changed_where_reporter_reads_arabic_should_label_the_link_like_the_comment_email(self):
+        # Arrange
+        self.reporter.preferred_language = "ar"
+        self.reporter.save(update_fields=["preferred_language"])
+        comment = ContentIssueReportComment.objects.create(report=self.report, author=self.member, body="Fixed.")
+
+        # Act
+        IssueReportNotificationService().notify_status_changed(self.report.id, "pending", "resolved")
+        IssueReportNotificationService().notify_comment_added(comment.id)
+
+        # Assert
+        status_html, comment_html = (message.alternatives[0][0] for message in mail.outbox)
+        self.assertIn("عرض بلاغك", status_html)
+        self.assertIn("عرض بلاغك", comment_html)
+
+    @override_settings(FRONTEND_BASE_URL="https://fanar.example")
+    def test_notify_comment_added_where_reporter_is_an_app_end_user_should_not_link_to_a_report_page(self):
+        # Arrange
+        report = self._app_report(contact_email="listener@example.com")
+        comment = ContentIssueReportComment.objects.create(report=report, author=self.member, body="Fixed, thanks.")
+
+        # Act
+        IssueReportNotificationService().notify_comment_added(comment.id)
+
+        # Assert
+        html = mail.outbox[0].alternatives[0][0]
+        self.assertNotIn("/account/reports/", html)
+        self.assertNotIn("View your report", html)
+
+    @override_settings(FRONTEND_BASE_URL="https://fanar.example")
+    def test_reporter_report_url_where_reporter_is_an_app_end_user_should_be_empty(self):
+        # Arrange
+        app_report = self._app_report(contact_email="listener@example.com")
+
+        # Act
+        account_url = reporter_report_url(self.report)
+        app_url = reporter_report_url(app_report)
+
+        # Assert
+        self.assertEqual(f"https://fanar.example/account/reports/{self.report.pk}", account_url)
+        self.assertEqual("", app_url)

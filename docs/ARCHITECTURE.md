@@ -767,6 +767,48 @@ Developers can create **OAuth2 applications** via the CMS frontend to access the
 
 **For complete OAuth flow diagrams, security best practices, and step-by-step guides, see [AUTHENTICATION.md](./AUTHENTICATION.md)**
 
+### Developer dashboard (CMS API)
+
+The developer's own pages in the frontend (`/account/...`) read these `cms-api/` endpoints. All need a
+signed-in user and return only that user's rows; another user's report is 404 `report_not_found`.
+Nothing here is in `developers_api`, so `docs-website/` is unaffected.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /cms-api/developers/dashboard/` | The home page in one response: `counts` (assets with access, pending requests, open reports, active keys), the getting-started `checklist` (profile, key, access, first API call, CLI install), up to 10 `attention` items (`access_rejected` within 30 days, `report_reply`, `key_expiring` within 14 days, `key_expired`, `asset_updated` within 30 days of a new version on a held asset, or on an open asset the user's apps requested through their key before it came out), the latest 5 `recent_access` and `recent_reports`, the user's `keys`, and `failed_requests` (4xx/5xx from the user's apps in the last 7 days, bots excluded, top 5 endpoints; cached per user for 5 minutes). A user with nothing gets empty lists, zero counts and an all-false checklist |
+| `GET /cms-api/developers/access/` | The user's access requests and grants, newest first, paginated, `?status=` (422 for an unknown value). Each row has the request outcome, the grant (`access`), the served `latest_version`, `updated_since_grant` and `install_name` (the `quran-pm add` name: the slug, `<owner>/<shelf>/<slug>` for a community package, null when the CLI can't install it). `latest_version` is what consumers get: the published version of the default language (translations, tafsirs, mushafs, fonts), the newest published version among a recitation's visible qualities, or the newest committed version (other categories, dated by its creation); it is null while the asset is not READY or its default language is hidden |
+| `GET /cms-api/developers/issue-reports/` | The user's own reports, most recently active first, paginated, `?status=`. `description` is cut to 200 characters; `awaiting_reply` is true while the report is open and its newest comment is not the reporter's |
+| `GET /cms-api/developers/issue-reports/{id}/` | One report with its whole thread, oldest first. Comments carry `is_mine`; `author_label` is null for the reporter's own, Fanar (translated) for staff who are not members of the publisher (in any status), and the publisher's name for everyone else, staff members included. Removal deletes the membership, so a former member keeps the publisher's name unless they are staff |
+| `POST /cms-api/developers/issue-reports/{id}/comments/` | The reporter replies on their own report (400 `comment_empty` / `comment_too_long`; 409 `report_closed` once resolved or dismissed) |
+| `GET /cms-api/api-keys/` | Also returns `last_used_at` per key (the newest traffic of the key's app, null if never used) |
+
+The reply checks that the report is still open under a row lock (`select_for_update`) in the same
+transaction as the insert, so a publisher closing it meanwhile yields 409 `report_closed`. The
+reporter's reply emails the active members of the asset's publisher who hold
+`portal_reply_issue_reports` by any grant (role, direct or global, as `effective_permissions`
+counts it; `members_holding` does it in one query) (`emails/issue_reporter_reply.html`, after
+commit, the reporter excluded), falling back to the publisher's `contact_email` (unless it is the
+reporter's own address), and logging a warning when neither exists. Each send checks again that
+the address is still a recipient, so a member who lost the permission while the task was queued
+gets nothing. `send_issue_reporter_reply_email` fans out one
+`send_issue_reporter_reply_email_to` task per address, each retried on its own (3 times, linear
+back-off), so a rejected mailbox neither resends to nor blocks the others. Like the other issue
+emails, delivery is best effort: queued on commit, never failing the request, and dropped after
+the last retry. A report emails at most one reply per 10 minutes (`cache.add` on
+`developer-issue-reports:reply-email:{report_id}`); later replies in that window are only shown in
+the portal, so a reporter cannot flood a publisher's inbox. A failed enqueue gives the window back. Emails to a reporter (status change, comment) link to `{FRONTEND_BASE_URL}/account/reports/{id}`;
+an app's end user has no account, so those emails carry no link. Query counts do not grow with
+the number of rows: access list 9 (plus one per community shelf on the page, and one for version names when a row is
+installable; quran-pm installs SemVer-named versions only, so `install_name` is null without one), report list 5, report detail 6, api-keys list 4, dashboard 13
+beyond the session lookups, one more when the user's apps used assets and one more when a recent access row is installable (one less while the failed-requests
+block is cached). The new-version email (`AssetVersionNotifier`) goes to the asset's grant holders
+and, on an open asset, to the owners of apps that ever requested it through their key (daily rollup
+plus the last 2 days of the hourly one; API calls and quran-pm installs only, since file downloads
+name their app by a public tag anyone can set), whose email says why they get it; those owners are emailed
+only while the version is still the one served (`DeveloperAccessService.latest_versions`). The
+dashboard counts an open asset's first use from the end of the first hour it was requested, since
+the rollup keeps no finer time.
+
 ### Client Release Identification
 
 Consumers of `developers_api` may self-report which build is calling via two optional

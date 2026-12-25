@@ -3,6 +3,10 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from django.db.models import OuterRef, Subquery
+
+from apps.usage_tracking.models import UsageApp
+from apps.usage_tracking.services.usage_apps import last_traffic_annotations
 from apps.users.models import APIKey
 
 if TYPE_CHECKING:
@@ -11,7 +15,15 @@ if TYPE_CHECKING:
 
 class ApiKeyRepository:
     def list_for_user(self, user) -> QuerySet[APIKey]:
-        return APIKey.objects.filter(user=user)
+        return self._with_app_info(APIKey.objects.filter(user=user))
+
+    @staticmethod
+    def _with_app_info(queryset: QuerySet[APIKey]) -> QuerySet[APIKey]:
+        """Annotate each key with its app slug and latest rollup rows, so a list needs no per-key query."""
+        app = UsageApp.objects.filter(api_key_id=OuterRef("pk"))
+        return queryset.annotate(
+            _app_id=Subquery(app.values("id")[:1]), app_slug_value=Subquery(app.values("slug")[:1])
+        ).annotate(**last_traffic_annotations("_app_id"))
 
     def get_for_user(self, user, key_id: str) -> APIKey | None:
         return APIKey.objects.filter(id=key_id, user=user).first()

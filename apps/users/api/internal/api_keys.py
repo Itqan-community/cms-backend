@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Literal
 
 from django.conf import settings
@@ -10,7 +11,7 @@ from apps.core.ninja_utils.request import Request
 from apps.core.ninja_utils.router import ItqanRouter
 from apps.core.ninja_utils.tags import NinjaTag
 from apps.usage_tracking.models import UsageApp
-from apps.usage_tracking.services.usage_apps import app_for_key, set_app_slug
+from apps.usage_tracking.services.usage_apps import app_for_key, combine_last_used, last_used_by_app, set_app_slug
 from apps.users.services.api_key import ApiKeyService
 
 router = ItqanRouter(tags=[NinjaTag.AUTH])
@@ -26,13 +27,26 @@ class ApiKeyOutSchema(Schema):
     created: AwareDatetime
     # Public app slug appended to file URLs (`?c=`) so usage is attributed to this key's app.
     app_slug: str | None = None
+    # Latest hour (or day) of recorded traffic for this key's app; null when it has none yet.
+    last_used_at: AwareDatetime | None = None
 
     @staticmethod
     def resolve_app_slug(obj) -> str | None:
         # django-ninja >= 1.6 also runs resolvers when the schema is built from kwargs (obj is a dict).
         if isinstance(obj, dict):
             return obj.get("app_slug")
+        if hasattr(obj, "app_slug_value"):  # annotated by the list query
+            return obj.app_slug_value
         return UsageApp.objects.filter(api_key_id=obj.id).values_list("slug", flat=True).first()
+
+    @staticmethod
+    def resolve_last_used_at(obj) -> datetime | None:
+        if isinstance(obj, dict):
+            return obj.get("last_used_at")
+        if hasattr(obj, "last_hourly"):  # annotated by the list query
+            return combine_last_used(obj.last_hourly, obj.last_daily)
+        app_id = UsageApp.objects.filter(api_key_id=obj.id).values_list("id", flat=True).first()
+        return last_used_by_app([app_id]).get(app_id) if app_id else None
 
 
 class ApiKeyCreatedOutSchema(ApiKeyOutSchema):

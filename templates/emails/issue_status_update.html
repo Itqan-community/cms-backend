@@ -12,8 +12,8 @@
 {% endif %}
 <p style="margin:0 0 24px;"><strong>{% trans "Status change:" %}</strong> {{ old_status }} → {{ new_status }}</p>
 
-{% if not app_name %}<p style="margin:0 0 24px; text-align:center;">
-  <a href="{{ issue_url }}" style="display:inline-block; background-color:#2c5952; color:#ffffff; font-size:15px; font-weight:600; text-decoration:none; padding:12px 28px; border-radius:6px;">{% trans "View your issue" %}</a>
+{% if issue_url %}<p style="margin:0 0 24px; text-align:center;">
+  <a href="{{ issue_url }}" style="display:inline-block; background-color:#2c5952; color:#ffffff; font-size:15px; font-weight:600; text-decoration:none; padding:12px 28px; border-radius:6px;">{% trans "View your report" %}</a>
 </p>
 {% endif %}
 

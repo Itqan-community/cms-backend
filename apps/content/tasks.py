@@ -189,6 +189,39 @@ def send_issue_comment_email(self, comment_id: int) -> None:
 
 
 @shared_task
+def send_issue_reporter_reply_email(comment_id: int) -> None:
+    """Fan a reporter's reply out to one email task per publisher recipient.
+
+    Unlike the reporter-facing issue emails, this one can go to several people, so each address
+    is sent and retried on its own: a rejected mailbox must not resend the others or stop the
+    ones after it. Not retried itself, since a retry would enqueue the sends again.
+    """
+    logger.info(f"Task started [task=send_issue_reporter_reply_email, comment_id={comment_id}]")
+    from apps.content.services.issue_report_notifications import IssueReportNotificationService
+
+    recipients = IssueReportNotificationService().reporter_reply_recipients(comment_id)
+    for recipient in recipients:
+        send_issue_reporter_reply_email_to.delay(comment_id, recipient)
+    logger.info(
+        f"Task completed [task=send_issue_reporter_reply_email, comment_id={comment_id}, recipients={len(recipients)}]"
+    )
+
+
+@shared_task(bind=True, max_retries=3)
+def send_issue_reporter_reply_email_to(self, comment_id: int, recipient: str) -> None:
+    """Email a reporter's reply to one publisher recipient; retries like send_issue_comment_email."""
+    logger.info(f"Task started [task=send_issue_reporter_reply_email_to, comment_id={comment_id}]")
+    try:
+        from apps.content.services.issue_report_notifications import IssueReportNotificationService
+
+        IssueReportNotificationService().send_reporter_reply(comment_id, recipient)
+        logger.info(f"Task completed [task=send_issue_reporter_reply_email_to, comment_id={comment_id}]")
+    except Exception as exc:
+        logger.error(f"Task failed [task=send_issue_reporter_reply_email_to, comment_id={comment_id}]: {exc}")
+        raise self.retry(exc=exc, countdown=60 * (self.request.retries + 1)) from exc
+
+
+@shared_task
 def send_access_request_outcome_email(request_id: int) -> None:
     logger.info(f"Task started [task=send_access_request_outcome_email, request_id={request_id}]")
     from apps.content.services.access_request_notification_service import AccessRequestNotificationService
