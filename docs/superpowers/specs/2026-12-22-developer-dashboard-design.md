@@ -106,10 +106,12 @@ All under a new module in `apps/users/api/internal/` (dashboard) and `apps/conte
   - `asset_updated`: an asset the user holds whose published version was published after the
     grant and within the last 30 days (from `AssetVersion` publish dates). Open-access assets need
     no grant: one the user's apps requested through their key (API or quran-pm, from the hourly
-    rollup) counts from that first request; with both, the earlier date wins. The new-version
-    email goes to the same people: grant holders, plus, on open assets, owners of apps that used it.
+    rollup) counts from the end of that first request's hour (the rollup keeps no finer time); with
+    both, the earlier date wins. The new-version email goes to the same people: grant holders,
+    plus, on open assets, owners of apps that used it while the version is still the one served.
 - `recent_access`: latest 5 requests (same shape as the access list). Each access row carries
-  `install_name`, so an approved row shows `quran-pm add <install_name>` when the CLI can install it.
+  `install_name`, so an approved row shows `quran-pm add <install_name>` when the CLI can install it
+  (null when the asset has no SemVer-named version, which quran-pm cannot resolve).
 - `recent_reports`: latest 5 reports (same shape as the report list).
 - `keys`: the user's keys `{id, name, revoked, expiry_date, created, app_slug, last_used_at}`.
 - `failed_requests`: last 7 days from `TrafficEvent` for the user's apps, `status_class` in
@@ -136,8 +138,9 @@ removal deletes the membership. 404 `report_not_found` for anyone else's report.
 (same `comment_empty` / `comment_too_long` errors); 409 `report_closed` when the report is
 resolved or dismissed, checked under a row lock with the insert. After commit, emails the active
 members of the asset's publisher who hold `portal_reply_issue_reports` by any grant, one task per
-address with its own retries (falls back to the publisher's `contact_email` when none), with a link
-to `/admin/issues/{id}`. Never emails the reporter about their own reply (already the case).
+address with its own retries (falls back to the publisher's `contact_email` when none, unless that is
+the reporter's address), with a link to `/admin/issues/{id}`. Each send checks the address is still a
+recipient. Never emails the reporter about their own reply (already the case).
 
 `GET api-keys/` gains `last_used_at` (latest `TrafficHourly.hour` per key's app, falling back to
 `TrafficDaily.day`), one query for all keys.
