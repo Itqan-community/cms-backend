@@ -78,6 +78,19 @@ class PackageRegistryRepository:
             found.setdefault(asset.slug, asset)
         return found
 
+    def installable_version_names(self, asset_ids: Collection[int]) -> list[tuple[int, str]]:
+        """``(asset_id, name)`` of the assets' versions the catalog counts as installable
+        (published, with content, in a READY rendition, not removed)."""
+        return list(
+            AssetVersion.objects.filter(
+                _has_content_q(),
+                asset_id__in=asset_ids,
+                state=VersionStateChoice.PUBLISHED,
+                asset_language__status=StatusChoice.READY,
+                removed_at__isnull=True,
+            ).values_list("asset_id", "name")
+        )
+
     def list_installable_assets(
         self,
         *,
