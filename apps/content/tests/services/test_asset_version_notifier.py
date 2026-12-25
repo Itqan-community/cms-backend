@@ -4,7 +4,15 @@ from django.core import mail
 from django.utils import timezone
 from model_bakery import baker
 
-from apps.content.models import Asset, AssetAccess, AssetAccessRequest, AssetVersion, StatusChoice
+from apps.content.models import (
+    Asset,
+    AssetAccess,
+    AssetAccessRequest,
+    AssetVersion,
+    StatusChoice,
+    VersionStateChoice,
+)
+from apps.content.repositories.asset_content import AssetContentRepository
 from apps.content.services.asset_version_notifier import AssetVersionNotifier
 from apps.core.tests.base import BaseTestCase
 from apps.usage_tracking.models import TrafficDaily, TrafficHourly, TrafficKind
@@ -147,9 +155,28 @@ class TestAssetVersionNotifierAppUsers(BaseTestCase):
         else:
             TrafficHourly.objects.create(hour=timezone.now().replace(minute=0, second=0, microsecond=0), **dims)
 
-    def _new_version(self, asset) -> AssetVersion:
-        baker.make(AssetVersion, asset=asset, name="1.0.0")
-        return baker.make(AssetVersion, asset=asset, name="2.0.0")
+    def _new_version(self, asset, publish=True) -> AssetVersion:
+        rendition = asset.get_or_create_source_language()
+        old = baker.make(
+            AssetVersion,
+            asset=asset,
+            asset_language=rendition,
+            name="1.0.0",
+            state=VersionStateChoice.PUBLISHED,
+            file_url="versions/export.csv",
+        )
+        AssetContentRepository().set_published_version(rendition, old)
+        version = baker.make(
+            AssetVersion,
+            asset=asset,
+            asset_language=rendition,
+            name="2.0.0",
+            state=VersionStateChoice.PUBLISHED,
+            file_url="versions/export.csv",
+        )
+        if publish:
+            AssetContentRepository().set_published_version(rendition, version)
+        return version
 
     def test_notify_new_version_where_open_asset_used_by_an_app_should_email_its_owner(self):
         # Arrange
@@ -168,6 +195,18 @@ class TestAssetVersionNotifierAppUsers(BaseTestCase):
         # Assert
         self.assertEqual(["new-user@example.com", "old-user@example.com"], sorted(m.to[0] for m in mail.outbox))
         self.assertIn("one of your apps uses this asset", mail.outbox[0].body)
+
+    def test_notify_new_version_where_version_no_longer_served_should_not_email_app_owners(self):
+        # Arrange: the job runs after the publisher went back to 1.0.0
+        asset = self._asset()
+        self._used_by(baker.make(User, email="user@example.com", preferred_language=LanguageChoice.ENGLISH), asset)
+        version = self._new_version(asset, publish=False)
+
+        # Act
+        AssetVersionNotifier().notify_new_version(version.pk)
+
+        # Assert
+        self.assertEqual([], mail.outbox)
 
     def test_notify_new_version_where_restricted_asset_used_without_grant_should_not_email(self):
         # Arrange
