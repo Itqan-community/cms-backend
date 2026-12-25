@@ -115,7 +115,14 @@ class DeveloperIssueReportService:
         from apps.content.tasks import send_issue_reporter_reply_email
 
         # cache.add is atomic: of two replies racing in the same window, only one claims it.
-        if not cache.add(reply_email_cache_key(report_id), comment_id, REPLY_EMAIL_WINDOW_SECONDS):
+        key = reply_email_cache_key(report_id)
+        if not cache.add(key, comment_id, REPLY_EMAIL_WINDOW_SECONDS):
             logger.info(f"Reply email skipped, one was sent recently [report_id={report_id}, comment_id={comment_id}]")
             return
-        send_issue_reporter_reply_email.delay(comment_id)
+        try:
+            send_issue_reporter_reply_email.delay(comment_id)
+        except Exception:
+            # Nothing was queued: give the window back so the next reply can email.
+            if cache.get(key) == comment_id:
+                cache.delete(key)
+            raise
