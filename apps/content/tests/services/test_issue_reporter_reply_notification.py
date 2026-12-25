@@ -88,6 +88,10 @@ class NotifyReporterRepliedTest(BaseTestCase):
         self.assertEqual([replier.email], recipients)
 
     def test_send_reporter_reply_where_called_should_email_only_that_recipient(self):
+        # Arrange
+        self._member(self.replier, email="replier@example.com")
+        self._member(self.replier, email="other@example.com")
+
         # Act
         with patch(_SEND_EMAIL) as send:
             IssueReportNotificationService().send_reporter_reply(self.comment.pk, "replier@example.com")
@@ -147,6 +151,28 @@ class NotifyReporterRepliedTest(BaseTestCase):
         # Assert
         self.assertEqual(["team@publisher.example"], recipients)
 
+    def test_reporter_reply_recipients_where_contact_email_is_the_reporters_should_be_empty(self):
+        # Arrange
+        Publisher.objects.filter(pk=self.publisher.pk).update(contact_email="Reporter@Example.com")
+
+        # Act
+        recipients = self._recipients()
+
+        # Assert
+        self.assertEqual([], recipients)
+
+    def test_send_reporter_reply_where_recipient_lost_the_permission_since_should_send_nothing(self):
+        # Arrange: queued while they could reply, then moved to a view-only role
+        member = self._member(self.replier, email="replier@example.com")
+        PublisherMember.objects.filter(user=member).update(group=self.viewer)
+
+        # Act
+        with patch(_SEND_EMAIL) as send:
+            IssueReportNotificationService().send_reporter_reply(self.comment.pk, "replier@example.com")
+
+        # Assert
+        send.assert_not_called()
+
     def test_reporter_reply_recipients_where_no_recipient_exists_should_be_empty(self):
         # Act
         recipients = self._recipients()
@@ -170,6 +196,9 @@ class NotifyReporterRepliedTest(BaseTestCase):
         send.assert_not_called()
 
     def test_send_reporter_reply_where_sent_should_not_expose_the_reporters_address(self):
+        # Arrange
+        self._member(self.replier, email="replier@example.com")
+
         # Act
         with patch(_SEND_EMAIL) as send:
             IssueReportNotificationService().send_reporter_reply(self.comment.pk, "replier@example.com")
@@ -181,6 +210,7 @@ class NotifyReporterRepliedTest(BaseTestCase):
         # Arrange
         self.comment.body = "Line one\nLine <two>"
         self.comment.save()
+        self._member(self.replier, email="replier@example.com")
 
         # Act
         IssueReportNotificationService().send_reporter_reply(self.comment.pk, "replier@example.com")
