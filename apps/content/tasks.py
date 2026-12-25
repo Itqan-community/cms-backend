@@ -128,9 +128,13 @@ def cleanup_stuck_multipart_uploads_task(older_than_hours: int = 2):
         if not result.get("complete", True) and result.get("abortedUploads"):
             # Uploads may be left (time budget, truncated listing): continue soon instead of in 4 hours. Only
             # after progress, so an abort that keeps failing cannot make the task re-queue itself forever.
-            cleanup_stuck_multipart_uploads_task.apply_async(
-                kwargs={"older_than_hours": older_than_hours}, countdown=CLEANUP_CONTINUE_AFTER_SECONDS
-            )
+            try:
+                cleanup_stuck_multipart_uploads_task.apply_async(
+                    kwargs={"older_than_hours": older_than_hours}, countdown=CLEANUP_CONTINUE_AFTER_SECONDS
+                )
+            except Exception:
+                # The aborts happened; keep their counts. The 4-hourly run takes what is left.
+                logger.exception("Could not queue the stuck-upload cleanup's continuation")
 
         return result
 
