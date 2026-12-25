@@ -787,20 +787,26 @@ transaction as the insert, so a publisher closing it meanwhile yields 409 `repor
 reporter's reply emails the active members of the asset's publisher who hold
 `portal_reply_issue_reports` by any grant (role, direct or global, as `effective_permissions`
 counts it; `members_holding` does it in one query) (`emails/issue_reporter_reply.html`, after
-commit, the reporter excluded), falling back to the publisher's `contact_email`, and logging a
-warning when neither exists. `send_issue_reporter_reply_email` fans out one
+commit, the reporter excluded), falling back to the publisher's `contact_email` (unless it is the
+reporter's own address), and logging a warning when neither exists. Each send checks again that
+the address is still a recipient, so a member who lost the permission while the task was queued
+gets nothing. `send_issue_reporter_reply_email` fans out one
 `send_issue_reporter_reply_email_to` task per address, each retried on its own (3 times, linear
 back-off), so a rejected mailbox neither resends to nor blocks the others. Like the other issue
 emails, delivery is best effort: queued on commit, never failing the request, and dropped after
 the last retry. A report emails at most one reply per 10 minutes (`cache.add` on
 `developer-issue-reports:reply-email:{report_id}`); later replies in that window are only shown in
-the portal, so a reporter cannot flood a publisher's inbox. Emails to a reporter (status change, comment) link to `{FRONTEND_BASE_URL}/account/reports/{id}`;
+the portal, so a reporter cannot flood a publisher's inbox. A failed enqueue gives the window back. Emails to a reporter (status change, comment) link to `{FRONTEND_BASE_URL}/account/reports/{id}`;
 an app's end user has no account, so those emails carry no link. Query counts do not grow with
-the number of rows: access list 9 (plus one per community shelf on the page), report list 5, report detail 6, api-keys list 4, dashboard 13
-beyond the session lookups, 14 when the user's apps used assets (one less while the failed-requests
+the number of rows: access list 9 (plus one per community shelf on the page, and one for version names when a row is
+installable; quran-pm installs SemVer-named versions only, so `install_name` is null without one), report list 5, report detail 6, api-keys list 4, dashboard 13
+beyond the session lookups, one more when the user's apps used assets and one more when a recent access row is installable (one less while the failed-requests
 block is cached). The new-version email (`AssetVersionNotifier`) goes to the asset's grant holders
 and, on an open asset, to the owners of apps that ever requested it through their key (daily rollup
-plus the last 2 days of the hourly one), whose email says why they get it.
+plus the last 2 days of the hourly one), whose email says why they get it; those owners are emailed
+only while the version is still the one served (`DeveloperAccessService.latest_versions`). The
+dashboard counts an open asset's first use from the end of the first hour it was requested, since
+the rollup keeps no finer time.
 
 ### Client Release Identification
 
