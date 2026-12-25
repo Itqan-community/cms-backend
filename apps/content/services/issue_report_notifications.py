@@ -118,23 +118,29 @@ class IssueReportNotificationService:
         comment = self._reporter_reply(comment_id)
         if comment is None:
             return []
-        report = comment.report
-        publisher = report.asset.publisher
-        recipients = self._reply_recipients(publisher.pk, report.reporter_id) or (
-            [publisher.contact_email] if publisher.contact_email else []
-        )
+        recipients = self._recipients_of(comment)
         if not recipients:
             logger.warning(
-                f"No publisher recipient for the reporter's reply, skipping [report_id={report.pk}, comment_id={comment_id}]"
+                f"No publisher recipient for the reporter's reply, skipping [report_id={comment.report_id}, "
+                f"comment_id={comment_id}]"
             )
         return recipients
 
     def send_reporter_reply(self, comment_id: int, recipient: str) -> None:
-        """Email the reporter's reply to one publisher recipient."""
+        """Email the reporter's reply to one publisher recipient, if they still are one.
+
+        Checked again at send time: membership, permission or an address may change while the
+        task waits in the queue or between retries.
+        """
         comment = self._reporter_reply(comment_id)
         if comment is None:
             return
         report = comment.report
+        if recipient not in self._recipients_of(comment):
+            logger.info(
+                f"Recipient no longer gets this reply, skipping [report_id={report.pk}, comment_id={comment_id}]"
+            )
+            return
         asset = report.asset
         portal_base = getattr(settings, "FRONTEND_BASE_URL", "").rstrip("/")
         email_service.send_email(
@@ -151,11 +157,26 @@ class IssueReportNotificationService:
         )
         logger.info(f"Issue reporter reply notification sent [report_id={report.pk}, comment_id={comment_id}]")
 
+    def _recipients_of(self, comment: ContentIssueReportComment) -> list[str]:
+        report = comment.report
+        publisher = report.asset.publisher
+        recipients = self._reply_recipients(publisher.pk, report.reporter_id)
+        if recipients:
+            return recipients
+        # The fallback mailbox, unless it is the reporter's own address.
+        contact = publisher.contact_email
+        reporter_email = report.reporter.email if report.reporter_id else ""
+        if not contact or contact.strip().lower() == (reporter_email or "").strip().lower():
+            return []
+        return [contact]
+
     @staticmethod
     def _reporter_reply(comment_id: int) -> ContentIssueReportComment | None:
         """The comment with its report's asset and publisher; ``None`` (logged) when gone or asset-less."""
         try:
-            comment = ContentIssueReportComment.objects.select_related("report__asset__publisher").get(pk=comment_id)
+            comment = ContentIssueReportComment.objects.select_related(
+                "report__asset__publisher", "report__reporter"
+            ).get(pk=comment_id)
         except ContentIssueReportComment.DoesNotExist:
             logger.warning(f"ContentIssueReportComment not found, skipping email [comment_id={comment_id}]")
             return None
