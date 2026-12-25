@@ -377,6 +377,23 @@ class DeveloperIssueReportReplyTest(DeveloperIssueReportsTestBase):
         second.assert_not_called()
         other.assert_called_once()
 
+    def test_create_developer_issue_report_comment_where_email_enqueue_failed_should_email_the_next_reply(self):
+        # Arrange
+        report = self._report(status=Status.UNDER_REVIEW)
+        self.authenticate_user(self.user)
+        with (
+            patch.object(send_issue_reporter_reply_email, "delay", side_effect=ConnectionError("broker down")),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            first = self.client.post(self._url(report), {"body": "First detail"}, format="json")
+
+        # Act
+        delay = self._post_reply(report, "Second detail")
+
+        # Assert
+        self.assertEqual(201, first.status_code)
+        delay.assert_called_once_with(ContentIssueReportComment.objects.filter(report=report).latest("id").pk)
+
     def test_create_developer_issue_report_comment_where_10_minutes_passed_should_email_again(self):
         # Arrange
         report = self._report(status=Status.UNDER_REVIEW)
