@@ -1512,9 +1512,12 @@ pipeline (`RecitationAudioSlicingService`) and stored under the content-addresse
 (`recitation_ayah_slice_key`). An ayah may end up to 500 ms past the track's measured length
 (`END_PAST_TRACK_TOLERANCE_MS`, the same tolerance the timings upload and editor allow) and is then cut at
 the track end; anything further, or an ayah starting at or after the end, fails the whole track as
-`invalid_ayah_timing`. One ffmpeg run cuts up to `FFMPEG_SLICES_PER_RUN` (25) ayahs from a single decode,
-since output seeking decodes from the start of the file. A track deleted before its slicing task runs is
-skipped.
+`invalid_ayah_timing`. A job decodes the source MP3 to a 16-bit WAV once (about 1.4 GB in the job's temp
+directory for Al-Baqarah), then one ffmpeg run cuts up to `FFMPEG_SLICES_PER_RUN` (25) ayahs, each from its
+own input of the WAV seeked to the ayah (`-ss`/`-t` before `-i`). The 20 ms fades are timed on the cut, so
+the seek must come before `-i`: cutting after it ran the fades on the surah's timeline and every ayah past
+the first seconds came out silent. The key's `token` includes `AYAH_SLICE_FORMAT`, raised when the cut
+itself changes, so re-cut slices get new names. A track deleted before its slicing task runs is skipped.
 The resulting storage key and exact byte size are recorded directly on `RecitationAyahTiming`
 (`audio_file` and `size_bytes`). The model uses `DeleteFilesOnDeleteMixin` to ensure that
 associated per-ayah audio files in storage are deleted when a timing record is removed.
