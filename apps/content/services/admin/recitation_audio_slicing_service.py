@@ -28,12 +28,14 @@ FADE_DURATION_SECONDS = 0.02
 # the 60s CELERY_TASK_SOFT_TIME_LIMIT so a stalled slice fails as slicing_failed
 # instead of hanging the worker.
 FFMPEG_SLICE_TIMEOUT_SECONDS = 30
-# Ayahs cut by one ffmpeg run. ffmpeg seeks an output (-ss after -i) by decoding from the start
-# of the file, so one run per ayah decoded a long surah once per ayah (Al-Baqarah: 286 times)
-# and overran the task's time limit. One run writes every ayah of a batch from a single decode;
-# the batch bounds the command length and how much one failure throws away. The run's deadline
-# is FFMPEG_SLICE_TIMEOUT_SECONDS per ayah in it.
+# Ayahs cut by one ffmpeg run, each from its own seeked input of the decoded WAV. The batch saves
+# a process start per ayah while bounding the command length and how much one failure throws away.
+# The run's deadline is FFMPEG_SLICE_TIMEOUT_SECONDS per ayah in it.
 FFMPEG_SLICES_PER_RUN = 25
+# Deadline for decoding the whole source MP3 to WAV once per job. Al-Baqarah (2 h 5 min) decodes in
+# about 35 s on the staging worker and 96 s with another job on the same two CPUs; this stays well
+# under the slicing task's 1500 s soft time limit.
+FFMPEG_DECODE_TIMEOUT_SECONDS = 600
 # How far an ayah may end past the track's measured length and still be sliced (cut at the track
 # end). The timings upload keeps such ends (it warns only beyond the same 500 ms) and the timing
 # editor stores them as the track end: a recording's last breath or an encoder's padding puts the
@@ -191,6 +193,11 @@ class RecitationAudioSlicingService:
                 ) from exc
 
             audio_params = self._probe_audio_params(source_path)
+            # Decode once, then cut every ayah from the WAV with input seeking: exact on PCM, cheap
+            # (no decoding from the start of the file per ayah) and each cut's timestamps restart at
+            # 0, so its fades land on its own edges.
+            wav_path = temp_dir / "source.wav"
+            self._decode_to_wav(source_path, wav_path)
 
             for start in range(0, len(timings), FFMPEG_SLICES_PER_RUN):
                 batch = []
@@ -209,7 +216,7 @@ class RecitationAudioSlicingService:
                     batch.append((timing, key, output_path))
                 # An end inside the tolerance past the track is cut at the track end; the key keeps the stored times.
                 self._run_ffmpeg(
-                    source_path,
+                    wav_path,
                     [(path, t.start_ms, min(t.end_ms, track.duration_ms)) for t, _key, path in batch],
                     audio_params,
                 )
@@ -348,26 +355,40 @@ class RecitationAudioSlicingService:
             params[name] = value if isinstance(value, int) and value > 0 else None
         return params
 
+    def _decode_to_wav(self, source_path: Path, wav_path: Path) -> None:
+        """Decode the source's audio stream (not its cover art) to 16-bit PCM WAV."""
+        cmd = ["ffmpeg", "-y", "-i", str(source_path), "-map", "0:a:0", "-vn", "-c:a", "pcm_s16le", str(wav_path)]
+        self._run(cmd, FFMPEG_DECODE_TIMEOUT_SECONDS, source_path)
+
     def _run_ffmpeg(
-        self, source_path: Path, slices: list[tuple[Path, int, int]], audio_params: dict[str, int | None]
+        self, wav_path: Path, slices: list[tuple[Path, int, int]], audio_params: dict[str, int | None]
     ) -> None:
-        """Cut each (output_path, start_ms, end_ms) slice out of the source MP3 in one ffmpeg run, with
+        """Cut each (output_path, start_ms, end_ms) slice out of the decoded WAV in one ffmpeg run, with
         short boundary fades.
 
-        Every slice is its own output with its own output options, so each is cut exactly as a run of
-        its own would cut it (output seeking is sample-accurate), while the source is decoded once.
+        Each slice reads its own input of the WAV, seeked to its start (-ss before -i) and limited
+        to its length, so its timestamps start at 0 and the fades are timed on the slice itself.
+        Cutting after -i instead ran the fades on the source's timeline: the fade-out ended a few
+        seconds into the surah and every later ayah came out silent.
         """
-        cmd = ["ffmpeg", "-y", "-i", str(source_path)]
-        for output_path, start_ms, end_ms in slices:
-            cmd += self._slice_output_args(start_ms, end_ms, audio_params)
+        cmd = ["ffmpeg", "-y"]
+        for _output_path, start_ms, end_ms in slices:
+            cmd += ["-ss", f"{start_ms / 1000:.3f}", "-t", f"{(end_ms - start_ms) / 1000:.3f}", "-i", str(wav_path)]
+        for index, (output_path, start_ms, end_ms) in enumerate(slices):
+            cmd += ["-map", f"{index}:a:0"] + self._slice_output_args(end_ms - start_ms, audio_params)
             cmd.append(str(output_path))
+        self._run(cmd, FFMPEG_SLICE_TIMEOUT_SECONDS * len(slices), slices[-1][0])
+
+    @staticmethod
+    def _run(cmd: list[str], timeout_seconds: int, subject: Path) -> None:
+        """Run one ffmpeg command; any failure is ``slicing_failed`` (stderr is logged, never shown)."""
         try:
             completed = subprocess.run(
                 cmd,
                 capture_output=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=FFMPEG_SLICE_TIMEOUT_SECONDS * len(slices),
+                timeout=timeout_seconds,
             )
         except FileNotFoundError as exc:
             raise ItqanError(
@@ -376,7 +397,7 @@ class RecitationAudioSlicingService:
                 status_code=503,
             ) from exc
         except subprocess.TimeoutExpired as exc:
-            logger.error("ffmpeg timed out slicing %s", slices[-1][0], exc_info=True)
+            logger.error("ffmpeg timed out slicing %s", subject, exc_info=True)
             raise ItqanError(
                 error_name="slicing_failed",
                 message=_("Slicing ayah audio timed out."),
@@ -384,7 +405,7 @@ class RecitationAudioSlicingService:
             ) from exc
         if completed.returncode != 0:
             # Raw stderr is logged internally only; the user-facing message stays generic.
-            logger.error("ffmpeg failed slicing %s: %s", slices[-1][0], (completed.stderr or "").strip())
+            logger.error("ffmpeg failed slicing %s: %s", subject, (completed.stderr or "").strip())
             raise ItqanError(
                 error_name="slicing_failed",
                 message=_("Failed to slice ayah audio with ffmpeg."),
@@ -392,9 +413,9 @@ class RecitationAudioSlicingService:
             )
 
     @staticmethod
-    def _slice_output_args(start_ms: int, end_ms: int, audio_params: dict[str, int | None]) -> list[str]:
-        """The output options that cut [start_ms, end_ms) and fade its edges."""
-        duration_s = (end_ms - start_ms) / 1000
+    def _slice_output_args(duration_ms: int, audio_params: dict[str, int | None]) -> list[str]:
+        """The output options that fade a slice's edges and encode it; its input is already cut."""
+        duration_s = duration_ms / 1000
         # Symmetrically clamp both fades so they always fit fully inside the
         # slice; slices >= 2 * FADE_DURATION_SECONDS keep the full configured
         # fade duration unchanged.
@@ -402,10 +423,6 @@ class RecitationAudioSlicingService:
         fade_out_start_s = duration_s - fade_duration_s
         fade_filter = f"afade=t=in:st=0:d={fade_duration_s},afade=t=out:st={fade_out_start_s:.3f}:d={fade_duration_s}"
         args = [
-            "-ss",
-            f"{start_ms / 1000:.3f}",
-            "-to",
-            f"{end_ms / 1000:.3f}",
             "-af",
             fade_filter,
             "-c:a",
