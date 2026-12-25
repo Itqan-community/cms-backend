@@ -145,10 +145,10 @@ class TestAssetVersionNotifierAppUsers(BaseTestCase):
             qiraah=None,
         )
 
-    def _used_by(self, user, asset, daily=True) -> None:
+    def _used_by(self, user, asset, daily=True, kind=TrafficKind.API_CALL) -> None:
         api_key, _raw = APIKey.objects.create_key(name="App", user=user)
         app = app_for_key(api_key)
-        dims = {"app_id": app.id, "asset_id": asset.pk, "kind": TrafficKind.API_CALL, "country": "QA"}
+        dims = {"app_id": app.id, "asset_id": asset.pk, "kind": kind, "country": "QA"}
         dims |= {"channel": "app_identified", "platform": "server", "requests": 1}
         if daily:
             TrafficDaily.objects.create(day=date.today() - timedelta(days=30), **dims)
@@ -201,6 +201,19 @@ class TestAssetVersionNotifierAppUsers(BaseTestCase):
         asset = self._asset()
         self._used_by(baker.make(User, email="user@example.com", preferred_language=LanguageChoice.ENGLISH), asset)
         version = self._new_version(asset, publish=False)
+
+        # Act
+        AssetVersionNotifier().notify_new_version(version.pk)
+
+        # Assert
+        self.assertEqual([], mail.outbox)
+
+    def test_notify_new_version_where_open_asset_only_downloaded_with_app_tag_should_not_email(self):
+        # Arrange
+        asset = self._asset()
+        self._used_by(baker.make(User, email="file@example.com"), asset, kind=TrafficKind.VERSION_FILE)
+        self._used_by(baker.make(User, email="audio@example.com"), asset, daily=False, kind=TrafficKind.AUDIO_SURAH)
+        version = self._new_version(asset)
 
         # Act
         AssetVersionNotifier().notify_new_version(version.pk)

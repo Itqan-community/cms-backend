@@ -6,9 +6,12 @@ from datetime import datetime, timedelta
 
 from django.db.models import Min
 
-from apps.usage_tracking.models import TrafficDaily, TrafficHourly, UsageApp
+from apps.usage_tracking.models import TrafficDaily, TrafficHourly, TrafficKind, UsageApp
 
 ROLLUP_HOUR = timedelta(hours=1)
+# Requests made with the app's key: API calls (attributed from a server-set header) and quran-pm
+# installs. File downloads take their app from a public tag anyone can set, so they don't count.
+KEY_KINDS = (TrafficKind.API_CALL, TrafficKind.CLI_INSTALL, TrafficKind.CLI_UPDATE)
 
 
 class AppAssetUsageRepository:
@@ -21,7 +24,7 @@ class AppAssetUsageRepository:
         if not app_ids:
             return {}
         rows = (
-            TrafficHourly.objects.filter(app_id__in=app_ids, asset_id__isnull=False)
+            TrafficHourly.objects.filter(app_id__in=app_ids, asset_id__isnull=False, kind__in=KEY_KINDS)
             .values("asset_id")
             .annotate(first_used_at=Min("hour"))
         )
@@ -34,11 +37,13 @@ class AppAssetUsageRepository:
         ``recent_since``, which the daily rollup may not hold yet.
         """
         app_ids = set(
-            TrafficDaily.objects.filter(asset_id=asset_id, app_id__isnull=False).values_list("app_id", flat=True)
-        ) | set(
-            TrafficHourly.objects.filter(asset_id=asset_id, app_id__isnull=False, hour__gte=recent_since).values_list(
+            TrafficDaily.objects.filter(asset_id=asset_id, app_id__isnull=False, kind__in=KEY_KINDS).values_list(
                 "app_id", flat=True
             )
+        ) | set(
+            TrafficHourly.objects.filter(
+                asset_id=asset_id, app_id__isnull=False, hour__gte=recent_since, kind__in=KEY_KINDS
+            ).values_list("app_id", flat=True)
         )
         if not app_ids:
             return []
