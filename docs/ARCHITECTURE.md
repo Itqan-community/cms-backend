@@ -803,7 +803,8 @@ installable; quran-pm installs SemVer-named versions only, so `install_name` is 
 beyond the session lookups, one more when the user's apps used assets and one more when a recent access row is installable (one less while the failed-requests
 block is cached). The new-version email (`AssetVersionNotifier`) goes to the asset's grant holders
 and, on an open asset, to the owners of apps that ever requested it through their key (daily rollup
-plus the last 2 days of the hourly one), whose email says why they get it; those owners are emailed
+plus the last 2 days of the hourly one; API calls and quran-pm installs only, since file downloads
+name their app by a public tag anyone can set), whose email says why they get it; those owners are emailed
 only while the version is still the one served (`DeveloperAccessService.latest_versions`). The
 dashboard counts an open asset's first use from the end of the first hour it was requested, since
 the rollup keeps no finer time.

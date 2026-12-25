@@ -105,8 +105,8 @@ All under a new module in `apps/users/api/internal/` (dashboard) and `apps/conte
   - `key_expiring`: an active key expiring within 14 days; `key_expired`: expired, not revoked.
   - `asset_updated`: an asset the user holds whose published version was published after the
     grant and within the last 30 days (from `AssetVersion` publish dates). Open-access assets need
-    no grant: one the user's apps requested through their key (API or quran-pm, from the hourly
-    rollup) counts from the end of that first request's hour (the rollup keeps no finer time); with
+    no grant: one the user's apps requested through their key (API calls or quran-pm installs, from
+    the hourly rollup; tagged file downloads don't count, as anyone can set the tag) counts from the end of that first request's hour (the rollup keeps no finer time); with
     both, the earlier date wins. The new-version email goes to the same people: grant holders,
     plus, on open assets, owners of apps that used it while the version is still the one served.
 - `recent_access`: latest 5 requests (same shape as the access list). Each access row carries

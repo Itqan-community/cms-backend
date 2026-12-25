@@ -171,11 +171,11 @@ class DeveloperDashboardTest(BaseTestCase):
             app_id=app_id, kind=kind, day=date.today(), country="QA", channel="app_identified", platform="server"
         )
 
-    def _used(self, app_id, asset, at) -> TrafficHourly:
+    def _used(self, app_id, asset, at, kind=TrafficKind.CLI_INSTALL) -> TrafficHourly:
         return TrafficHourly.objects.create(
             app_id=app_id,
             asset_id=asset.pk,
-            kind=TrafficKind.CLI_INSTALL,
+            kind=kind,
             hour=at.replace(minute=0, second=0, microsecond=0),
             country="QA",
             channel="app_identified",
@@ -479,6 +479,19 @@ class DeveloperDashboardTest(BaseTestCase):
         self.assertEqual([used.pk], [item["asset"]["id"] for item in items])
         self.assertEqual("4.0", items[0]["version_name"])
         self._assert_same_time(published_at, items[0]["created_at"])
+
+    def test_developer_dashboard_where_open_asset_only_downloaded_with_app_tag_should_not_list_it(self):
+        # Arrange: a file download names its app by a public tag, not by the app's key
+        _key, app = self._key()
+        asset = self._asset(category=CategoryChoice.MUSHAF, is_open_access=True)
+        self._used(app.id, asset, timezone.now() - timedelta(days=10), kind=TrafficKind.VERSION_FILE)
+        self._publish(asset, timezone.now() - timedelta(days=2))
+
+        # Act
+        body = self._get()
+
+        # Assert
+        self.assertEqual([], self._of_type(body, "asset_updated"))
 
     def test_developer_dashboard_where_version_published_in_the_first_use_hour_should_not_list_it(self):
         # Arrange: the rollup only knows the hour, so the version may have been there at the first request
