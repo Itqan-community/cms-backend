@@ -357,6 +357,10 @@ CELERY_TASK_SOFT_TIME_LIMIT = 60
 CELERY_WORKER_SEND_TASK_EVENTS = True
 CELERY_TASK_SEND_SENT_EVENT = True
 CELERY_WORKER_HIJACK_ROOT_LOGGER = False
+# One waiting message per worker process. With the default (4) the worker held 8 messages it was not running
+# behind two long tasks (ayah slicing); RabbitMQ's acknowledgement timeout (30 min by default) then closed the
+# channel, which Celery treats as unrecoverable: the worker stayed up but stopped consuming (Sentry BACKEND-3Z).
+CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 # Transcoding recitation audio is CPU-heavy: it runs on its own queue, consumed by the
 # celery-transcode-worker service (concurrency 1), so it never takes the slots of the
 # default worker (waveform peaks, slicing, emails) and uploads never wait on it.
