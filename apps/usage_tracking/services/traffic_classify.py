@@ -84,8 +84,13 @@ def platform_for(user_agent: str, family: str) -> str:
     return TrafficPlatform.UNKNOWN
 
 
-def channel_for(kind: str, family: str, *, has_install_id: bool, app_identified: bool = False) -> str:
+def channel_for(
+    kind: str, family: str, *, has_install_id: bool, app_identified: bool = False, publisher_site: bool = False
+) -> str:
     """First matching rule wins (spec §5.1)."""
+    # Tenant-API calls come from a publisher site's server, whatever its user agent or API key says.
+    if publisher_site:
+        return TrafficChannel.PUBLISHER_SITE
     if kind == TrafficKind.GALLERY_DOWNLOAD:
         return TrafficChannel.GALLERY
     if family == "itqan-cli" or has_install_id:
