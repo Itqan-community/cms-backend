@@ -8,8 +8,8 @@ const url = docsEnv === 'staging'
   ? 'https://staging.docs.cms.itqan.dev'
   : 'https://docs.cms.itqan.dev';
 const assetLibraryUrl = docsEnv === 'staging'
-  ? 'https://staging.cms.itqan.dev'
-  : 'https://cms.itqan.dev';
+  ? 'https://staging.fanar.itqan.dev'
+  : 'https://fanar.itqan.dev';
 
 const config: Config = {
   title: 'Quranic CMS - Developer Docs',
