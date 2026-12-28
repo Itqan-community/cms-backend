@@ -1,6 +1,6 @@
 """Recover the requests the Logpush import dropped until 2026-12-28 (one-time backfill)."""
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from datetime import UTC, date, datetime, timedelta
 
 from django.core.management.base import BaseCommand, CommandError
@@ -19,13 +19,25 @@ def _days(since: date, until: date) -> Iterator[date]:
         yield since + timedelta(days=offset)
 
 
+def _month(day: date) -> date:
+    return day.replace(day=1)
+
+
+def _month_list(months: Iterable[date]) -> str:
+    return ", ".join(f"{month:%Y-%m}" for month in sorted(months))
+
+
+class _UniquesError(Exception):
+    """The monthly uniques could not be rebuilt; its cause says why."""
+
+
 class Command(BaseCommand):
     help = (
         "Re-read the Logpush files imported for --since..--until and add the requests the import used to drop: "
         "publisher-site calls, API calls without a final slash and the newer audio file names. A dry run unless "
-        "--apply is given. One day at a time, each complete or untouched, so it is safe to stop and to run again. "
-        "--apply also rebuilds the monthly unique listeners and end users of the range's months at the end: if a "
-        "run is killed, run the same dates again to finish them."
+        "--apply is given. One day at a time, each complete or untouched; the monthly unique listeners and end "
+        "users of a month are rebuilt once the first day of the next one is finished, and at the end. If a run "
+        "stops or is killed, start again from the last finished day. Skipped days are named: run those dates again."
     )
 
     def add_arguments(self, parser) -> None:
@@ -37,48 +49,84 @@ class Command(BaseCommand):
         parser.add_argument("--workers", type=int, default=4, help="Files read at the same time (default 4).")
 
     def handle(self, *args, **options) -> None:
-        since, until, apply = options["since"], options["until"], options["apply"]
+        since, until, apply, workers = (options[name] for name in ("since", "until", "apply", "workers"))
+        if workers < 1:
+            raise CommandError("--workers must be at least 1.")
         try:
             check_range(since, until, datetime.now(UTC).date())
         except BackfillError as exc:
             raise CommandError(str(exc)) from exc
 
-        results: dict[date, DayResult] = {}
+        last_finished: date | None = None
+        skipped: list[date] = []
+        errored: dict[date, int] = {}
+        download_months: set[date] = set()
+        # Months whose uniques this run still has to rebuild. Each day answers for its own month and that of
+        # the day before (a killed run may have left it), so its last finished day is enough to resume from.
+        due: set[date] = set()
         problems: list[str] = []
-        cause: Exception | None = None
-        for day in _days(since, until):
+        stop: Exception | None = None
+        uniques_error: _UniquesError | None = None
+        try:
+            for day in _days(since, until):
+                result = backfill_day(day, apply=apply, workers=workers)
+                self._print(self._day_line(day, result, apply=apply))
+                if result.missing_files:
+                    skipped.append(day)
+                else:
+                    last_finished = day
+                if result.errored_files:
+                    errored[day] = result.errored_files
+                if apply:
+                    download_months |= result.download_months
+                    due |= {_month(day), _month(day - timedelta(days=1)), *result.months}
+                    # Before the next day is written, and after a skipped day too: resuming relies on it.
+                    self._rebuild_uniques(due, before=_month(day))
+        except _UniquesError as exc:
+            stop = uniques_error = exc
+        except Exception as exc:  # noqa: BLE001 - whatever stopped it, the finished days still need their uniques
+            stop = exc
+            problems.append(f"Stopped at {day}: {self._describe(exc)}")
+        if uniques_error is None:
             try:
-                results[day] = backfill_day(day, apply=apply, workers=options["workers"])
-            except Exception as exc:  # noqa: BLE001 - whatever stopped it, the days before still need their uniques
-                problems.append(f"Stopped at {day}; to go on, start again from that day. {self._describe(exc)}")
-                cause = exc
-                break
-            self._print(self._day_line(day, results[day], apply=apply))
-
-        if apply and results:
-            try:
-                self._rebuild_uniques(since, until, list(results.values()))
-            except Exception as exc:  # noqa: BLE001 - reported below, with the days that also need attention
-                problems.append(
-                    f"The monthly uniques were not rebuilt, run the same dates again: {self._describe(exc)}"
-                )
-                cause = cause or exc
-        if skipped := [str(day) for day, result in results.items() if result.missing_files]:
-            problems.append(f"Skipped, with files that could not be read: {', '.join(skipped)}")
-        if problems:
-            raise CommandError("\n".join(problems)) from cause
-
-    def _rebuild_uniques(self, since: date, until: date, results: list[DayResult]) -> None:
-        # Every month of the range, also when nothing was inserted: an earlier run may have been killed
-        # after its last day and before this step.
-        months = {day.replace(day=1) for day in _days(since, until)}.union(*(result.months for result in results))
-        rebuild_uniques(months)
-        self._print(f"Rebuilt the monthly unique listeners and end users of {self._month_list(months)}.")
-        if downloads := set().union(*(result.download_months for result in results)):
-            self._print(
-                f"Gallery downloads were recovered; the monthly unique downloaders were not rebuilt for "
-                f"{self._month_list(downloads)}."
+                self._rebuild_uniques(due)
+            except _UniquesError as exc:
+                stop, uniques_error = stop or exc, exc
+        if uniques_error:
+            problems.append(f"Stopped: the monthly uniques were not rebuilt. {self._describe(uniques_error.__cause__)}")
+        if stop:
+            problems.append(
+                f"To go on, start again from the last finished day: --since {last_finished}."
+                if last_finished
+                else "No day was finished: start again with the same dates."
             )
+
+        if download_months:
+            self._print(
+                "Gallery downloads were recovered; the monthly unique downloaders were not rebuilt for "
+                f"{_month_list(download_months)}."
+            )
+        if errored:
+            days = ", ".join(f"{day} ({count})" for day, count in errored.items())
+            self._print(f"Files the import itself could not read, left out: {days}.")
+        if skipped:
+            days = ", ".join(map(str, skipped))
+            problems.append(f"Skipped, because files could not be read: {days}. Run those dates again.")
+        if problems:
+            raise CommandError("\n".join(problems)) from stop
+
+    def _rebuild_uniques(self, due: set[date], before: date | None = None) -> None:
+        """Rebuild the due months (those before `before`, if given) and take them off `due`."""
+        months = {month for month in due if before is None or month < before}
+        if not months:
+            return
+        try:
+            rebuilt = rebuild_uniques(months)
+        except Exception as exc:
+            raise _UniquesError from exc
+        due -= months
+        if rebuilt:
+            self._print(f"Rebuilt the monthly unique listeners and end users of {_month_list(rebuilt)}.")
 
     @staticmethod
     def _day_line(day: date, result: DayResult, *, apply: bool) -> str:
@@ -97,10 +145,6 @@ class Command(BaseCommand):
             if result.play_changes:
                 line += f"; plays {', '.join(f'{d} {change:+d}' for d, change in result.play_changes.items())}"
         return line
-
-    @staticmethod
-    def _month_list(months: set[date]) -> str:
-        return ", ".join(f"{month:%Y-%m}" for month in sorted(months))
 
     @staticmethod
     def _describe(exc: Exception) -> str:

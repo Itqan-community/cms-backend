@@ -1184,10 +1184,11 @@ flowchart LR
   the already imported Logpush files of those days (`--until` before today, `--since` within event
   retention), adds only those requests and updates their rollups without repricing stored
   listening time. It is a dry run unless `--apply` is given. Each day is one transaction; a day
-  with an unreadable file is skipped. After an interruption or a skipped day, run the same dates
-  again: stored events are not added twice, and the monthly unique listeners and end users are
-  rebuilt at the end. Do not use `rebuild_traffic_rollups` over old hours instead: it
-  recalculates listening time from today's files and can lower it.
+  with a file that still cannot be read on the third try is skipped and named: run those dates
+  again. The monthly unique listeners and end users of a month are rebuilt once the first day of
+  the next one is finished, and at the end. If a run stops or is killed, start again from the last
+  finished day: stored events are not added twice. Do not use `rebuild_traffic_rollups` over old
+  hours instead: it recalculates listening time from today's files and can lower it.
 
 ### Usage reports: API
 
