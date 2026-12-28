@@ -53,6 +53,8 @@ _HOUR = timedelta(hours=1)
 # Storage URLs are `<CDN host>/media/<file name>` (see `public_media_url`).
 _MEDIA_PREFIX = "/media/"
 _DIMENSION_COLUMNS = ", ".join(TRAFFIC_DIMENSIONS)
+# The constant bitrates an MPEG-1 Layer III file can have.
+_MP3_BITRATES_KBPS = (32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)
 _METRICS = ("requests", "bytes", "sessions", "listened_seconds")
 
 DimensionKey = tuple[object, ...]
@@ -358,11 +360,13 @@ class TrafficRepository:
     def _listened_seconds(
         self, start: datetime, end: datetime, events: QuerySet[TrafficEvent] | None = None
     ) -> dict[DimensionKey, int]:
-        """Seconds of audio delivered per dimension key: bytes x duration / size of the requested file.
+        """Seconds of audio delivered per dimension key: bytes x the requested file's time per byte.
+
+        For a stored surah track or ayah file that is its duration / size.
 
         Counts every event of the period, or only those in `events`.
 
-        A combined ayah-range clip has no row of its own and uses its surah track's rate.
+        A combined ayah-range clip has no row of its own and uses its surah track's bitrate.
         Other paths that are not a stored surah track or ayah file (renamed, deleted) add nothing.
         """
         if events is None:
@@ -405,32 +409,39 @@ class TrafficRepository:
         return ms_per_byte
 
     def _clip_ms_per_byte(self, paths: Iterable[str]) -> dict[str, float]:
-        """Rates of the range clips in `paths`, in one query (none without clips).
-
-        A clip is encoded at its source track's bitrate, so it has the track's milliseconds per byte.
-        """
+        """Rates of the range clips in `paths`, in one query (none without clips)."""
         clips = {path: clip for path in paths if (clip := parse_range_clip_path(path))}
         if not clips:
             return {}
-        rates = {
-            (asset_id, quality_id, surah): duration_ms / size_bytes
-            for asset_id, quality_id, surah, duration_ms, size_bytes in RecitationSurahTrack.objects.filter(
+        tracks = {
+            (asset_id, quality_id, surah): values
+            for asset_id, quality_id, surah, *values in RecitationSurahTrack.objects.filter(
                 asset_id__in={clip.asset_id for clip in clips.values()},
                 quality_id__in={clip.quality_id for clip in clips.values()},
                 surah_number__in={clip.surah for clip in clips.values()},
-                size_bytes__gt=0,
-                duration_ms__gt=0,
             )
             # The last row of a key wins: published over draft, then newest.
             .order_by("is_published", "id").values_list(
-                "asset_id", "quality_id", "surah_number", "duration_ms", "size_bytes"
+                "asset_id", "quality_id", "surah_number", "bitrate_kbps", "duration_ms", "size_bytes"
             )
         }
         return {
-            path: rates[key]
+            path: rate
             for path, clip in clips.items()
-            if (key := (clip.asset_id, clip.quality_id, clip.surah)) in rates
+            if (values := tracks.get((clip.asset_id, clip.quality_id, clip.surah)))
+            and (rate := self._clip_rate(*values))
         }
+
+    @staticmethod
+    def _clip_rate(bitrate_kbps: int | None, duration_ms: int, size_bytes: int) -> float | None:
+        """Milliseconds of audio per byte of a clip cut from a track with these values.
+
+        A clip is encoded at the standard bitrate nearest its source's. The source's duration / size
+        is only the fallback: its size includes the cover image, which clips do not carry.
+        """
+        if bitrate_kbps:
+            return 8 / min(_MP3_BITRATES_KBPS, key=lambda standard: abs(standard - bitrate_kbps))
+        return duration_ms / size_bytes if duration_ms and size_bytes else None
 
     def _sessions(self, hour: datetime, end: datetime, play_window: timedelta) -> dict[DimensionKey, int]:
         table = TrafficEvent._meta.db_table
