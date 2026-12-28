@@ -387,7 +387,9 @@ class UsageIn(PublisherInput):
     asset_id: int | None = None
     category: str | None = Field(None, max_length=32, description="Asset category, e.g. recitation, text.")
     kind: str | None = Field(None, max_length=32, description="Traffic kind, e.g. audio_surah, api_call.")
-    channel: str | None = Field(None, max_length=32, description="e.g. gallery, cli, app_identified, web.")
+    channel: str | None = Field(
+        None, max_length=32, description="e.g. gallery, cli, app_identified, web, publisher_site."
+    )
     platform: str | None = Field(None, max_length=32, description="android, ios, web, desktop, server, unknown.")
     country: str | None = Field(None, min_length=2, max_length=2, description="ISO country code.")
 

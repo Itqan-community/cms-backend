@@ -76,6 +76,9 @@ CLI_FILE_DOWNLOADS = Q(kind=TrafficKind.VERSION_FILE, channel=TrafficChannel.CLI
 # A registry resolve from another client (a script calling /packages/ without the CLI) still records
 # an install, and its file download carries the same non-CLI channel. That use counts by its file.
 NON_CLI_INSTALLS = Q(kind__in=(TrafficKind.CLI_INSTALL, TrafficKind.CLI_UPDATE)) & ~Q(channel=TrafficChannel.CLI)
+# Calls from publishers' own sites: one page view makes several, and search bots crawling those sites
+# look like normal calls, so they are API calls but not uses of the content.
+PUBLISHER_SITE_CALLS = Q(kind=TrafficKind.API_CALL, channel=TrafficChannel.PUBLISHER_SITE)
 # Downloads and installs, each use once: a CLI install's file is part of the install, and an install
 # from another client counts by its file download (as in the `usage` metric).
 DOWNLOADS_AND_INSTALLS = repo.kinds_q((*DOWNLOAD_KINDS, *INSTALL_KINDS)) & ~(CLI_FILE_DOWNLOADS | NON_CLI_INSTALLS)
@@ -108,8 +111,10 @@ ROLLUP_METRICS: dict[str, RollupMetric] = {
     "api_calls": RollupMetric("sessions", (TrafficKind.API_CALL,)),
     "public_api_calls": RollupMetric("sessions", (TrafficKind.API_CALL,), exclude=REGISTRY_CALLS),
     # Every use of the content once: a CLI install's registry calls and file are part of the install;
-    # an install from another client counts by its file download instead.
-    "usage": RollupMetric("sessions", None, exclude=REGISTRY_CALLS | CLI_FILE_DOWNLOADS | NON_CLI_INSTALLS),
+    # an install from another client counts by its file download instead. Publisher-site calls are left out.
+    "usage": RollupMetric(
+        "sessions", None, exclude=REGISTRY_CALLS | CLI_FILE_DOWNLOADS | NON_CLI_INSTALLS | PUBLISHER_SITE_CALLS
+    ),
     "views": RollupMetric("sessions", (TrafficKind.VIEW,)),
     "requests": RollupMetric("requests", None),
     "bytes": RollupMetric("bytes", None),
@@ -141,10 +146,14 @@ METRIC_DEFINITIONS = {
         "quran-pm CLI installs of another version than the installation had before, "
         "once per installation, version and day."
     ),
-    "api_calls": _("Successful public API calls for this content, including responses served from the CDN cache."),
-    "public_api_calls": _("Public API calls, without the quran-pm CLI's package registry calls."),
+    "api_calls": _(
+        "Successful API calls for this content, from the public API and from publisher sites, "
+        "including responses served from the CDN cache."
+    ),
+    "public_api_calls": _("Public API and publisher site calls, without the quran-pm CLI's package registry calls."),
     "usage": _(
-        "Every use of the content: plays, downloads, CLI installs and updates, public API calls and gallery views."
+        "Every use of the content: plays, downloads, CLI installs and updates, public API calls and gallery views. "
+        "Calls from publisher sites are not included."
     ),
     "views": _("Asset pages opened by signed-in users in the gallery."),
     "requests": _("Every successful request for an asset file or API route, including partial requests."),
