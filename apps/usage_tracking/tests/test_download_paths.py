@@ -1,3 +1,7 @@
+import pytest
+
+from apps.content.services.recitation_range import RecitationRangeService
+from apps.core.uploads import recitation_ayah_slice_key, recitation_draft_audio_key
 from apps.usage_tracking.models import AssetDownloadFileKind
 from apps.usage_tracking.services.download_paths import DownloadFile, normalize_country, parse_download_path
 
@@ -47,6 +51,77 @@ class TestParseDownloadPath:
     def test_parse_download_path_where_no_media_prefix_should_return_none(self):
         # Act / Assert
         assert parse_download_path("/uploads/assets/13/recitations/091.mp3") is None
+
+
+_RECITATIONS = "/media/uploads/assets/11/recitations/"
+
+
+class TestParseDownloadPathStoredAudioNames:
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "106/001.mp3",
+            "106/001-b84a69a2213b.mp3",
+            "106/001-b84a69a2213b-r1170-8fced12b6331.mp3",
+        ],
+    )
+    def test_parse_download_path_where_per_quality_surah_track_should_return_surah_file(self, name):
+        # Act
+        parsed = parse_download_path(_RECITATIONS + name)
+
+        # Assert
+        assert parsed == DownloadFile(11, AssetDownloadFileKind.SURAH, 1, None)
+
+    @pytest.mark.parametrize(
+        ("name", "surah"),
+        [
+            ("106/013/ayah_027_f4be841c9cf4.mp3", 13),
+            ("106/001/range_001_007_b1_abc123.mp3", 1),
+        ],
+    )
+    def test_parse_download_path_where_content_addressed_ayah_audio_should_return_ayah_file(self, name, surah):
+        # Act
+        parsed = parse_download_path(_RECITATIONS + name)
+
+        # Assert
+        assert parsed == DownloadFile(11, AssetDownloadFileKind.AYAH, surah, None)
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "106/001/waveform_peaks.bin",
+            "106/115.mp3",
+            "106/001-b84a69a2213b.mp3/x",
+            "106/001-nothex.mp3",
+            "106/115/range_001_007_b1_abc123.mp3",
+        ],
+    )
+    def test_parse_download_path_where_not_a_stored_audio_name_should_return_none(self, name):
+        # Act
+        parsed = parse_download_path(_RECITATIONS + name)
+
+        # Assert
+        assert parsed is None
+
+    @pytest.mark.parametrize(
+        ("key", "file_kind"),
+        [
+            (recitation_draft_audio_key(11, 106, 13), AssetDownloadFileKind.SURAH),
+            (
+                recitation_draft_audio_key(11, 106, 13, replaces_track_id=1170, replaces_state="8fced12b6331"),
+                AssetDownloadFileKind.SURAH,
+            ),
+            (recitation_ayah_slice_key(11, 106, 13, 27, "track.mp3", 0, 1000), AssetDownloadFileKind.AYAH),
+            (RecitationRangeService().build_range_key(11, 106, 13, 1, 7, "abc123"), AssetDownloadFileKind.AYAH),
+        ],
+        ids=["surah_track", "replacement_track", "ayah_slice", "range_clip"],
+    )
+    def test_parse_download_path_where_key_comes_from_our_builders_should_be_recognized(self, key, file_kind):
+        # Act
+        parsed = parse_download_path(f"/media/{key}")
+
+        # Assert
+        assert parsed == DownloadFile(11, file_kind, 13, None)
 
 
 class TestNormalizeCountry:

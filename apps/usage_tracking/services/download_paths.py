@@ -1,6 +1,7 @@
 """Maps Cloudflare request paths for asset files to (asset, file kind, surah/version).
 
-Path shapes come from `apps/core/uploads.py`, served under `/media/`.
+Path shapes come from `apps/core/uploads.py` and `RecitationRangeService.build_range_key`,
+served under `/media/`.
 """
 
 from __future__ import annotations
@@ -10,10 +11,16 @@ import re
 
 from apps.usage_tracking.models import AssetDownloadFileKind
 
-_SURAH_RE = re.compile(r"^/media/uploads/assets/(?P<asset_id>\d+)/recitations/(?P<surah>\d{3})\.[A-Za-z0-9]+$")
-_AYAH_RE = re.compile(
-    r"^/media/uploads/assets/(?P<asset_id>\d+)/recitations/\d+/(?P<surah>\d{3})/ayah_\d{3}\.[A-Za-z0-9]+$"
+_RECITATIONS_PREFIX = r"^/media/uploads/assets/(?P<asset_id>\d+)/recitations/"
+# Whole-surah track: `{surah}.mp3` (old flat files have no quality folder), then optionally the
+# upload's random token and, for a replacement upload, `-r{track id}-{state}`.
+_SURAH_RE = re.compile(
+    _RECITATIONS_PREFIX + r"(?:\d+/)?(?P<surah>\d{3})(?:-[0-9a-f]+(?:-r\d+-[0-9a-f]+)?)?\.[A-Za-z0-9]+$"
 )
+# Sliced ayah: `ayah_{ayah}.mp3`, or content-addressed `ayah_{ayah}_{token}.mp3`.
+_AYAH_RE = re.compile(_RECITATIONS_PREFIX + r"\d+/(?P<surah>\d{3})/ayah_\d{3}(?:_[0-9a-f]+)?\.[A-Za-z0-9]+$")
+# Combined ayah-range clip: `range_{from}_{to}_b{build}_{token}.mp3`.
+_RANGE_RE = re.compile(_RECITATIONS_PREFIX + r"\d+/(?P<surah>\d{3})/range_\d{3}_\d{3}_b\d+_[0-9a-f]+\.[A-Za-z0-9]+$")
 _VERSION_RE = re.compile(r"^/media/uploads/assets/(?P<asset_id>\d+)/versions/(?P<version>[^/]+)/[^/]+$")
 
 _UNKNOWN_COUNTRY = "XX"
@@ -41,7 +48,7 @@ def parse_download_path(path: str) -> DownloadFile | None:
     Request paths are attacker-controlled (anyone can request any URL on the CDN), so ids
     that cannot be stored and surah numbers outside 1-114 are rejected rather than stored.
     """
-    if match := _SURAH_RE.match(path) or _AYAH_RE.match(path):
+    if match := _SURAH_RE.match(path) or _AYAH_RE.match(path) or _RANGE_RE.match(path):
         kind = AssetDownloadFileKind.SURAH if match.re is _SURAH_RE else AssetDownloadFileKind.AYAH
         asset_id = db_integer(match["asset_id"])
         surah = int(match["surah"])
