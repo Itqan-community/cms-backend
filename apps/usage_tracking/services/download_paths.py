@@ -20,7 +20,9 @@ _SURAH_RE = re.compile(
 # Sliced ayah: `ayah_{ayah}.mp3`, or content-addressed `ayah_{ayah}_{token}.mp3`.
 _AYAH_RE = re.compile(_RECITATIONS_PREFIX + r"\d+/(?P<surah>\d{3})/ayah_\d{3}(?:_[0-9a-f]+)?\.[A-Za-z0-9]+$")
 # Combined ayah-range clip: `range_{from}_{to}_b{build}_{token}.mp3`.
-_RANGE_RE = re.compile(_RECITATIONS_PREFIX + r"\d+/(?P<surah>\d{3})/range_\d{3}_\d{3}_b\d+_[0-9a-f]+\.[A-Za-z0-9]+$")
+_RANGE_RE = re.compile(
+    _RECITATIONS_PREFIX + r"(?P<quality_id>\d+)/(?P<surah>\d{3})/range_\d{3}_\d{3}_b\d+_[0-9a-f]+\.[A-Za-z0-9]+$"
+)
 _VERSION_RE = re.compile(r"^/media/uploads/assets/(?P<asset_id>\d+)/versions/(?P<version>[^/]+)/[^/]+$")
 
 _UNKNOWN_COUNTRY = "XX"
@@ -35,6 +37,13 @@ class DownloadFile:
     file_kind: str
     surah: int | None
     asset_version_id: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class RangeClip:
+    asset_id: int
+    quality_id: int
+    surah: int
 
 
 def db_integer(value: str) -> int | None:
@@ -62,6 +71,18 @@ def parse_download_path(path: str) -> DownloadFile | None:
         # `versions/tmp-xxxx/` paths were uploaded before the version row had a pk.
         return DownloadFile(asset_id, AssetDownloadFileKind.VERSION, None, db_integer(match["version"]))
     return None
+
+
+def parse_range_clip_path(path: str) -> RangeClip | None:
+    """Return the track a combined ayah-range clip was cut from, or None for any other path."""
+    if not (match := _RANGE_RE.match(path)):
+        return None
+    asset_id = db_integer(match["asset_id"])
+    quality_id = db_integer(match["quality_id"])
+    surah = int(match["surah"])
+    if asset_id is None or quality_id is None or surah not in SURAH_RANGE:
+        return None
+    return RangeClip(asset_id, quality_id, surah)
 
 
 def normalize_country(value: str | None) -> str:
