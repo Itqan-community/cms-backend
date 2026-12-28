@@ -559,6 +559,26 @@ class TestRangeClipListening(BaseTestCase):
         # Assert
         assert TrafficHourly.objects.get(hour=H10).listened_seconds == 10
 
+    def test_rebuild_hour_where_clip_track_bitrate_is_just_below_a_standard_rate_should_use_that_rate(self):
+        # Arrange (100 s at 128 kbps; at 127 it would be 101 s)
+        _surah_track(self.quality, size=1_020_000, bitrate_kbps=127)
+
+        # Act
+        self._rebuild(_clip_event("r1", self.quality, 1_600_000))
+
+        # Assert
+        assert TrafficHourly.objects.get(hour=H10).listened_seconds == 100
+
+    def test_rebuild_hour_where_clip_track_bitrate_is_zero_should_use_duration_and_size(self):
+        # Arrange
+        _surah_track(self.quality, size=480_000, bitrate_kbps=0)
+
+        # Act
+        self._rebuild(_clip_event("r1", self.quality, 160_000))
+
+        # Assert
+        assert TrafficHourly.objects.get(hour=H10).listened_seconds == 20
+
     def test_rebuild_hour_where_clip_track_has_no_bitrate_should_use_duration_and_size(self):
         # Arrange
         _surah_track(self.quality, size=480_000, bitrate_kbps=None)

@@ -187,6 +187,14 @@ class TestParseLineWithoutTrailingSlash:
             assert parse_line(_line(ClientRequestURI="/reciters", EdgeResponseStatus=status)) is None, status
             assert parse_line(_line(ClientRequestURI="/tenant/reciters", EdgeResponseStatus=status)) is None, status
 
+    def test_parse_line_where_slash_path_is_redirected_should_keep(self):
+        # Act
+        parsed = parse_line(_line(ClientRequestURI="/recitations/13/", EdgeResponseStatus=301))
+
+        # Assert
+        assert parsed is not None
+        assert (parsed.endpoint, parsed.status_class) == ("/recitations/{asset_id}/", TrafficStatusClass.REDIRECT)
+
     def test_parse_line_where_slash_path_should_be_unchanged(self):
         # Act / Assert
         for status in (200, 304):
@@ -199,28 +207,26 @@ class TestParseLineWithoutTrailingSlash:
             )
 
 
+def _public_templates() -> list[str]:
+    from config.developers_api import developers_api
+
+    templates = [p for p in developers_api.get_openapi_schema()["paths"] if p not in ("/token/", "/revoke/")]
+    assert templates
+    return templates
+
+
 class TestRouteCoverage:
     def test_parse_line_where_any_public_route_should_map_to_its_template(self):
-        # Arrange
-        from config.developers_api import developers_api
-
-        templates = [p for p in developers_api.get_openapi_schema()["paths"] if p not in ("/token/", "/revoke/")]
-
         # Act / Assert
-        for template in templates:
+        for template in _public_templates():
             path = re.sub(r"\{[^}]+\}", "7", template)
             parsed = parse_line(_line(ClientRequestURI=path))
             assert parsed is not None, template
             assert parsed.endpoint == template
 
     def test_parse_line_where_any_public_route_has_no_slash_should_map_to_its_template(self):
-        # Arrange
-        from config.developers_api import developers_api
-
-        templates = [p for p in developers_api.get_openapi_schema()["paths"] if p not in ("/token/", "/revoke/")]
-
         # Act / Assert
-        for template in templates:
+        for template in _public_templates():
             path = re.sub(r"\{[^}]+\}", "7", template).removesuffix("/")
             parsed = parse_line(_line(ClientRequestURI=path, EdgeResponseStatus=200))
             assert parsed is not None, template
