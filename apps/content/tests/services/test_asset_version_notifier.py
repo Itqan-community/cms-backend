@@ -340,16 +340,15 @@ class TestAssetVersionNotifierAppUsers(BaseTestCase):
         # Assert
         self.assertEqual([["holder@example.com"]], [m.to for m in mail.outbox])
 
-    def test_notify_new_version_where_recitation_quality_withdrawn_before_sending_should_not_email_app_owners(self):
-        # Arrange: the publisher unpublishes the quality while the worker is sending to holders
+    def _open_recitation_with_holder_and_user(self, slug: str) -> tuple[Asset, RecitationQuality, AssetVersion]:
         asset = baker.make(
             Asset,
-            name="Withdrawn Recitation",
+            name="Open Recitation",
             category="recitation",
             status=StatusChoice.READY,
             is_open_access=True,
-            reciter=baker.make(Reciter, name="Notifier Reciter", slug="notifier-reciter-3"),
-            qiraah=baker.make(Qiraah, name="Notifier Qiraah 3"),
+            reciter=baker.make(Reciter, name=f"Reciter {slug}", slug=slug),
+            qiraah=baker.make(Qiraah, name=f"Qiraah {slug}"),
             riwayah=None,
         )
         asset.get_or_create_source_language()
@@ -368,6 +367,11 @@ class TestAssetVersionNotifierAppUsers(BaseTestCase):
         request = baker.make(AssetAccessRequest, developer_user=holder, asset=asset, status="approved")
         baker.make(AssetAccess, asset_access_request=request, user=holder, asset=asset, effective_license="CC0")
         self._used_by(baker.make(User, email="user@example.com", preferred_language=LanguageChoice.ENGLISH), asset)
+        return asset, quality, version
+
+    def test_notify_new_version_where_recitation_quality_withdrawn_before_sending_should_not_email_app_owners(self):
+        # Arrange: the publisher unpublishes the quality while the worker is sending to holders
+        _asset, quality, version = self._open_recitation_with_holder_and_user("notifier-reciter-3")
         send = email_service.send_email
 
         def withdraw_then_send(**kwargs):
@@ -376,6 +380,22 @@ class TestAssetVersionNotifierAppUsers(BaseTestCase):
 
         # Act
         with patch.object(email_service, "send_email", side_effect=withdraw_then_send):
+            AssetVersionNotifier().notify_new_version(version.pk)
+
+        # Assert
+        self.assertEqual([["holder@example.com"]], [m.to for m in mail.outbox])
+
+    def test_notify_new_version_where_recitation_made_draft_before_sending_should_not_email_app_owners(self):
+        # Arrange: the publisher sets the asset back to draft while the worker is sending to holders
+        asset, _quality, version = self._open_recitation_with_holder_and_user("notifier-reciter-4")
+        send = email_service.send_email
+
+        def hide_then_send(**kwargs):
+            Asset.objects.filter(pk=asset.pk).update(status=StatusChoice.DRAFT)
+            return send(**kwargs)
+
+        # Act
+        with patch.object(email_service, "send_email", side_effect=hide_then_send):
             AssetVersionNotifier().notify_new_version(version.pk)
 
         # Assert
