@@ -1,8 +1,9 @@
 """Turns Cloudflare Logpush `http_requests` lines into parsed asset requests.
 
-Kept: asset files under /media/uploads/assets/ and public developer-API routes (taken from the
-API's own OpenAPI schema, so new routes are covered automatically). Dropped: everything else on
-the hosts (portal, CMS API, OAuth, static files, scanners).
+Kept: asset files under /media/uploads/assets/, public developer-API routes and the tenant-API
+routes publishers' own sites call (both taken from each API's OpenAPI schema, so new routes are
+covered automatically). Dropped: everything else on the hosts (portal, CMS API, OAuth, static
+files, docs, scanners).
 
 The ayah text route serves several text assets in one call, named in `?assets=`; those slugs are
 kept so the import can count the call once for each asset (see `logpush_import.build_events`).
@@ -36,6 +37,8 @@ _NANOSECOND_THRESHOLD = 10**11
 # A no-slash URL answered with one of these was not served there: the client follows it to the slash
 # URL, which is logged and counted itself. 304 is not one of them (the caller's copy was served).
 _REDIRECT_STATUSES = frozenset({301, 302, 307, 308})
+# Every tenant-API path starts with this.
+TENANT_PREFIX = "/tenant/"
 # The developer-API route that serves several text assets per call (`apps.content.api.public.ayah_text`).
 AYAH_TEXT_ENDPOINT = "/ayahs/{ayah_key}/"
 
@@ -74,11 +77,12 @@ class _Route:
 
 @functools.cache
 def _api_routes() -> tuple[_Route, ...]:
-    """Public developer-API routes; literal routes before parameterised ones."""
+    """Public developer-API and tenant-API routes; literal routes before parameterised ones."""
     from config.developers_api import developers_api  # lazy: loading every public router is not free
+    from config.tenant_api import tenant_api
 
     routes = []
-    for template in developers_api.get_openapi_schema()["paths"]:
+    for template in (*developers_api.get_openapi_schema()["paths"], *tenant_api.get_openapi_schema()["paths"]):
         if template in _EXCLUDED_API_PATHS:
             continue
         regex = re.sub(r"\\\{(\w+)\\\}", r"(?P<\1>[^/]+)", re.escape(template))
