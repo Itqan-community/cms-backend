@@ -62,6 +62,8 @@ class TrafficChannel(models.TextChoices):
     APP_UNIDENTIFIED = "app_unidentified"
     SCRIPT = "script"
     OTHER = "other"
+    # A publisher's own website calling the tenant API from its server.
+    PUBLISHER_SITE = "publisher_site"
 
 
 class TrafficPlatform(models.TextChoices):

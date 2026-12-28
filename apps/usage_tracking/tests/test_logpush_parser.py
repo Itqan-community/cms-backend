@@ -185,6 +185,7 @@ class TestParseLineWithoutTrailingSlash:
         # Act / Assert
         for status in (301, 302, 307, 308):
             assert parse_line(_line(ClientRequestURI="/reciters", EdgeResponseStatus=status)) is None, status
+            assert parse_line(_line(ClientRequestURI="/tenant/reciters", EdgeResponseStatus=status)) is None, status
 
     def test_parse_line_where_slash_path_should_be_unchanged(self):
         # Act / Assert
@@ -224,6 +225,54 @@ class TestRouteCoverage:
             parsed = parse_line(_line(ClientRequestURI=path, EdgeResponseStatus=200))
             assert parsed is not None, template
             assert parsed.endpoint == template
+
+
+class TestParseLinePublisherSiteRoutes:
+    def test_parse_line_where_tenant_route_names_asset_should_return_api_call(self):
+        # Act
+        parsed = parse_line(_line(ClientRequestURI="/tenant/recitation-tracks/13/", EdgeResponseStatus=200))
+
+        # Assert
+        assert parsed is not None
+        assert (parsed.kind, parsed.asset_id, parsed.endpoint) == (
+            TrafficKind.API_CALL,
+            13,
+            "/tenant/recitation-tracks/{asset_id}/",
+        )
+
+    def test_parse_line_where_tenant_list_route_should_have_no_asset(self):
+        # Act
+        parsed = parse_line(_line(ClientRequestURI="/tenant/recitations/", EdgeResponseStatus=200))
+
+        # Assert
+        assert parsed is not None
+        assert (parsed.asset_id, parsed.endpoint) == (None, "/tenant/recitations/")
+
+    def test_parse_line_where_tenant_docs_should_be_dropped(self):
+        # Act / Assert
+        assert parse_line(_line(ClientRequestURI="/tenant/docs", EdgeResponseStatus=200)) is None
+
+    def test_parse_line_where_any_tenant_route_should_map_to_its_template(self):
+        # Arrange
+        from config.tenant_api import tenant_api
+
+        templates = list(tenant_api.get_openapi_schema()["paths"])
+
+        # Act / Assert
+        assert templates
+        for template in templates:
+            path = re.sub(r"\{[^}]+\}", "7", template)
+            parsed = parse_line(_line(ClientRequestURI=path, EdgeResponseStatus=200))
+            assert parsed is not None, template
+            assert parsed.endpoint == template
+
+    def test_parse_line_where_tenant_issue_report_is_posted_should_keep(self):
+        # Act
+        parsed = parse_line(_line(ClientRequestURI="/tenant/issue-reports/", ClientRequestMethod="POST"))
+
+        # Assert
+        assert parsed is not None
+        assert parsed.kind == TrafficKind.API_CALL
 
 
 class TestParseLineFilters:

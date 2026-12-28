@@ -25,7 +25,7 @@ from django.conf import settings
 from apps.content.models import Asset, AssetVersion
 from apps.usage_tracking.models import COUNTED_STATUSES, INSTALL_KINDS, TrafficEvent, TrafficSource
 from apps.usage_tracking.repositories.traffic import LOGPUSH_JOB, TrafficRepository, floor_hour
-from apps.usage_tracking.services.logpush_parser import ParsedRequest, parse_lines
+from apps.usage_tracking.services.logpush_parser import TENANT_PREFIX, ParsedRequest, parse_lines
 from apps.usage_tracking.services.r2_logs_client import R2LogsClient
 from apps.usage_tracking.services.traffic_classify import channel_for, is_bot_user_agent, platform_for, ua_family
 from apps.usage_tracking.services.traffic_identity import end_user_id_for, install_id_for, listener_id_for
@@ -123,6 +123,7 @@ def build_events(parsed: list[ParsedRequest]) -> list[TrafficEvent]:
                         family,
                         has_install_id=bool(request.install_id_raw),
                         app_identified=app_id is not None,
+                        publisher_site=request.endpoint.startswith(TENANT_PREFIX),
                     ),
                     platform=platform_for(request.user_agent, family),
                     app_id=app_id,

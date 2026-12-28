@@ -130,3 +130,22 @@ class TestIdentifiedChannel:
             channel_for(TrafficKind.VERSION_FILE, "itqan-cli", has_install_id=False, app_identified=True)
             == TrafficChannel.CLI
         )
+
+
+class TestPublisherSiteChannel:
+    @pytest.mark.parametrize(
+        ("family", "app_identified"),
+        [("node", False), ("empty", False), ("browser", False), ("node", True)],
+    )
+    def test_channel_for_where_publisher_site_should_beat_family_and_app(self, family, app_identified):
+        # Act
+        channel = channel_for(
+            TrafficKind.API_CALL,
+            family,
+            has_install_id=False,
+            app_identified=app_identified,
+            publisher_site=True,
+        )
+
+        # Assert
+        assert channel == TrafficChannel.PUBLISHER_SITE

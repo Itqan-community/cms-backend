@@ -135,6 +135,23 @@ class TestBuildEvents(BaseTestCase):
         assert (unknown.app_id, unknown.channel) == (None, TrafficChannel.APP_UNIDENTIFIED)
 
 
+@override_settings(USAGE_IDENTITY_KEY="identity")
+class TestBuildPublisherSiteEvents(BaseTestCase):
+    def test_build_events_where_tenant_call_should_use_publisher_site_channel(self):
+        # Arrange
+        line = _line("t1", ClientRequestURI="/tenant/recitations/", ClientRequestUserAgent="node")
+
+        # Act
+        [event] = build_events([parse_line(line)])
+
+        # Assert
+        assert (event.kind, event.channel, event.endpoint) == (
+            TrafficKind.API_CALL,
+            TrafficChannel.PUBLISHER_SITE,
+            "/tenant/recitations/",
+        )
+
+
 def _ayah_line(ray: str, slugs: str, **overrides) -> bytes:
     return _line(
         ray,

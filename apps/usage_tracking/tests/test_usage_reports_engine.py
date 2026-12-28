@@ -98,6 +98,22 @@ class TestUsageReportsEngine(BaseTestCase):
         assert {item["code"] for item in result["disclaimers"]} == {"lower_bound", "uniques_estimated", "hourly_delay"}
         assert set(result["definitions"]) == set(metrics)
 
+    def test_summary_where_publisher_site_calls_should_count_as_api_calls_but_not_usage(self):
+        # Arrange
+        daily(date(2026, 10, 12), kind="api_call", sessions=5, requests=5, channel="publisher_site")
+        daily(date(2026, 10, 12), kind="api_call", sessions=3, requests=3, channel="app_unidentified")
+
+        # Act
+        metrics = summary(admin_scope(None), WEEK)["metrics"]
+
+        # Assert
+        assert {name: metrics[name]["value"] for name in ("api_calls", "public_api_calls", "usage", "requests")} == {
+            "api_calls": 8,
+            "public_api_calls": 8,
+            "usage": 3,
+            "requests": 8,
+        }
+
     def test_summary_where_listener_returns_on_two_days_should_count_once(self):
         # Arrange
         event(at(11), "L1")
