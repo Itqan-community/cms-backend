@@ -91,6 +91,10 @@ CSRF_TRUSTED_ORIGINS = [
 ACCOUNT_DEFAULT_HTTP_PROTOCOL = "https"
 SESSION_COOKIE_DOMAIN = ".itqan.dev"
 CSRF_COOKIE_DOMAIN = ".itqan.dev"
+
+# Passkeys belong to cms.itqan.dev (WEBAUTHN_RP_ID); this lets them work on the Fanar host too.
+WEBAUTHN_RELATED_ORIGINS = ["https://staging.fanar.itqan.dev"]
+
 # ============================================================
 # Cache
 # ============================================================
