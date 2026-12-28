@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+from unittest.mock import patch
 
 from django.core import mail
 from django.utils import timezone
@@ -19,6 +20,7 @@ from apps.content.models import (
 from apps.content.repositories.asset_content import AssetContentRepository
 from apps.content.repositories.recitation_version import RecitationVersionRepository
 from apps.content.services.asset_version_notifier import AssetVersionNotifier
+from apps.core.services.email import email_service
 from apps.core.tests.base import BaseTestCase
 from apps.usage_tracking.models import TrafficDaily, TrafficHourly, TrafficKind
 from apps.usage_tracking.services.usage_apps import app_for_key
@@ -263,6 +265,54 @@ class TestAssetVersionNotifierAppUsers(BaseTestCase):
 
         # Assert
         self.assertEqual(["listener@example.com"], [m.to[0] for m in mail.outbox])
+
+    def test_notify_new_version_where_grant_expired_should_not_email_holder(self):
+        # Arrange
+        asset = self._asset(is_open_access=False)
+        expired = baker.make(User, email="expired@example.com", preferred_language=LanguageChoice.ENGLISH)
+        live = baker.make(User, email="live@example.com", preferred_language=LanguageChoice.ENGLISH)
+        for user, expires_at in ((expired, timezone.now() - timedelta(days=1)), (live, None)):
+            request = baker.make(AssetAccessRequest, developer_user=user, asset=asset, status="approved")
+            baker.make(
+                AssetAccess,
+                asset_access_request=request,
+                user=user,
+                asset=asset,
+                effective_license="CC0",
+                expires_at=expires_at,
+            )
+        version = self._new_version(asset)
+
+        # Act
+        AssetVersionNotifier().notify_new_version(version.pk)
+
+        # Assert
+        self.assertEqual([["live@example.com"]], [m.to for m in mail.outbox])
+
+    def test_notify_new_version_where_holder_send_fails_should_still_email_app_owners(self):
+        # Arrange
+        asset = self._asset()
+        holder = baker.make(User, email="holder@example.com", preferred_language=LanguageChoice.ENGLISH)
+        request = baker.make(AssetAccessRequest, developer_user=holder, asset=asset, status="approved")
+        baker.make(AssetAccess, asset_access_request=request, user=holder, asset=asset, effective_license="CC0")
+        self._used_by(baker.make(User, email="user@example.com", preferred_language=LanguageChoice.ENGLISH), asset)
+        version = self._new_version(asset)
+        sent = []
+
+        def send_email(**kwargs):
+            if kwargs["recipients"] == ["holder@example.com"]:
+                raise ConnectionError("mail server down")
+            sent.append(kwargs["recipients"])
+
+        # Act
+        with (
+            patch.object(email_service, "send_email", side_effect=send_email),
+            self.assertRaises(ConnectionError),
+        ):
+            AssetVersionNotifier().notify_new_version(version.pk)
+
+        # Assert
+        self.assertEqual([["user@example.com"]], sent)
 
     def test_notify_new_version_where_restricted_asset_used_without_grant_should_not_email(self):
         # Arrange
