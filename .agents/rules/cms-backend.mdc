@@ -87,8 +87,8 @@ Use exactly this shape when converting inputs:
 
 
 ## Environments & URLs
-- Production: `https://fanar.itqan.dev` (legacy `https://cms.itqan.dev` still served during migration)
-- Staging: `https://staging.fanar.itqan.dev` (legacy `https://staging.cms.itqan.dev`)
+- Production: `https://fanar.itqan.dev` (`https://cms.itqan.dev` is served too and must keep working)
+- Staging: `https://staging.fanar.itqan.dev` (`https://staging.cms.itqan.dev` is served too and must keep working)
 
 ## Dependencies docs
 - ninja docs: https://django-ninja.dev/
