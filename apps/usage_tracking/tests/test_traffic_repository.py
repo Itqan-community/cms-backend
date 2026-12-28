@@ -16,6 +16,7 @@ from apps.content.services.recitation_range import RecitationRangeService
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
 from apps.usage_tracking.models import (
+    INSTALL_KINDS,
     LogFileImport,
     R2ObjectReadsHourly,
     TrafficChannel,
@@ -644,18 +645,29 @@ class TestApplyAddedEvents(BaseTestCase):
             _event("i1", H11, kind=TrafficKind.CLI_INSTALL, surah=None, asset_version_id=7, install_id="i" * 64),
         )
 
-        # Act (the earlier install takes "first of the day" from the one already counted)
+        # Act
         self._add(
             self._play("r3", H10 + timedelta(minutes=2), seconds=20),
             self._play("r4", H11 + timedelta(minutes=30), country="EG", language="ar"),
             self._call("c2", H10),
-            _event("i2", H10, kind=TrafficKind.CLI_INSTALL, surah=None, asset_version_id=7, install_id="i" * 64),
         )
 
         # Assert
-        installs = TrafficHourly.objects.filter(kind=TrafficKind.CLI_INSTALL)
-        assert dict(installs.values_list("hour", "sessions")) == {H10: 1, H11: 0}
         self._assert_same_as_full_rebuild()
+
+    def test_apply_added_events_where_an_install_is_added_should_refuse_and_change_nothing(self):
+        # Arrange
+        self._count(self._play("r1", H10))
+        before = self._rows()
+
+        for kind in INSTALL_KINDS:
+            with self.subTest(kind=kind):
+                # Act
+                with pytest.raises(ValueError, match=kind):
+                    self._add(self._play(f"play-{kind}", H10), _event(f"install-{kind}", H10, kind=kind))
+
+                # Assert
+                assert self._rows() == before
 
     def test_apply_added_events_where_old_track_was_deleted_should_keep_its_listening_seconds(self):
         # Arrange (the stored play's track is gone, so today's tracks would give it 0 seconds)
@@ -748,22 +760,32 @@ class TestApplyAddedEvents(BaseTestCase):
         for row in (TrafficHourly.objects.get(hour=H10), TrafficDaily.objects.get(day=H10.date())):
             assert (row.asset_id, row.requests, row.sessions, row.listened_seconds) == (self.asset.id, 1, 1, 10)
 
-    def test_apply_added_events_where_events_span_two_days_should_update_both_under_ordered_locks(self):
+    def test_apply_added_events_where_events_span_two_days_should_lock_each_day_before_reading_it(self):
         # Arrange
         next_day = H10 + timedelta(days=1)
         self._count(self._play("r1", H10), self._play("r2", next_day))
+        added = [self._play("r3", next_day + timedelta(minutes=30)), self._play("r4", H10 + timedelta(minutes=30))]
+        TrafficEvent.objects.bulk_create(added)
 
         # Act
         with CaptureQueriesContext(connection) as queries:
-            self._add(self._play("r3", next_day + timedelta(minutes=30)), self._play("r4", H10 + timedelta(minutes=30)))
+            self.repo.apply_added_events(added, WINDOW)
 
         # Assert
         assert dict(TrafficDaily.objects.values_list("day", "sessions")) == {H10.date(): 2, next_day.date(): 2}
-        locks = [query["sql"] for query in queries.captured_queries if "pg_advisory_xact_lock" in query["sql"]]
-        assert locks == [
+        statements = [query["sql"] for query in queries.captured_queries]
+        locks = [index for index, sql in enumerate(statements) if "pg_advisory_xact_lock" in sql]
+        assert [statements[index] for index in locks] == [
             f"SELECT pg_advisory_xact_lock({_ROLLUP_DAY_LOCK_BASE + day.toordinal()})"
             for day in (H10.date(), next_day.date())
         ]
+        first_lock, second_lock = locks
+        # Nothing but the savepoint runs before the first lock, and each day's hour is only read after its own.
+        assert [sql for sql in statements[:first_lock] if not sql.startswith("SAVEPOINT")] == []
+        for hour, lock in ((H10, first_lock), (next_day, second_lock)):
+            uses = [index for index, sql in enumerate(statements) if f"{hour:%Y-%m-%dT%H}:00" in sql]
+            assert uses
+            assert min(uses) > lock
         self._assert_same_as_full_rebuild()
 
     def test_apply_added_events_where_event_joins_a_play_of_the_next_hour_should_move_the_play(self):
