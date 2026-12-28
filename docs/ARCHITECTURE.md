@@ -1100,7 +1100,7 @@ flowchart LR
 
 | Model | Holds |
 |---|---|
-| `TrafficEvent` | One row per edge request (Cloudflare `ray_id`, unique) for an asset file or a public-API route: kind (`audio_surah`, `audio_ayah`, `version_file`, `gallery_download`, `api_call`, `cli_install`, `cli_update`, `view`), asset/surah/version/language, country, channel, platform, endpoint, path, status class, bytes, and HMAC identities (`listener_id` = IP + user agent, `install_id`, `end_user_id`). Raw IPs are never stored. Purged after `USAGE_EVENT_RETENTION_MONTHS` |
+| `TrafficEvent` | One row per edge request (Cloudflare `ray_id`, unique) for an asset file, a public-API route or a tenant-API route: kind (`audio_surah`, `audio_ayah`, `version_file`, `gallery_download`, `api_call`, `cli_install`, `cli_update`, `view`), asset/surah/version/language, country, channel, platform, endpoint, path, status class, bytes, and HMAC identities (`listener_id` = IP + user agent, `install_id`, `end_user_id`). Raw IPs are never stored. Purged after `USAGE_EVENT_RETENTION_MONTHS` |
 | `TrafficHourly` / `TrafficDaily` | Per hour/day and dimension: `requests`, `bytes`, `sessions` (plays for audio, downloads for files, first install per install id and day, every call for API calls and views), `listened_seconds` (audio bytes × the requested track's or ayah file's `duration_ms` ÷ `size_bytes`; a combined ayah-range clip has no row and uses 8 ÷ its surah track's `bitrate_kbps`, rounded to the nearest standard MP3 bitrate, or that track's ratio when the bitrate is unknown; 0 for unknown paths). Bots and 4xx/5xx are excluded. `manage.py rebuild_traffic_rollups --since YYYY-MM-DD` rebuilds every hour that still has events |
 | `TrafficMonthlyUniques` | Distinct listeners, downloaders, installs and end users per month for all traffic, each asset, publisher and app. Kept forever |
 | `R2ObjectReadsHourly` | R2 reads per object and hour beside the edge requests seen for it; the difference is traffic the edge never saw |
@@ -1125,8 +1125,14 @@ flowchart LR
   take turns instead of inserting the same rollup rows twice. Jobs pass a deadline and stop
   between days once it has passed.
   Network errors leave a file pending; only corrupt gzip files are recorded with `error`.
-- **Channel** (first match): `gallery` (`?download=` links), `cli` (`quran-pm/` or the older `itqan-cli/` user
-  agent, or an install header), `app_identified` (a known app slug), `web` (browsers), `app_unidentified`
+- **Audio file names** (`services/download_paths.py`): whole-surah tracks (`{surah}.mp3`, also
+  under a quality folder, with an upload token and a replacement suffix), single ayahs
+  (`ayah_{ayah}.mp3` or content-addressed `ayah_{ayah}_{token}.mp3`) and combined ayah-range
+  clips (`range_{from}_{to}_b{build}_{token}.mp3`, counted as ayah audio). Any other name is not
+  counted, so a new name must be added there, and its key builder to the contract test in
+  `tests/test_download_paths.py`, which checks that built keys are recognised.
+- **Channel** (first match): `publisher_site` (any tenant-API route), `gallery` (`?download=`
+  links), `cli` (`quran-pm/` or the older `itqan-cli/` user agent, or an install header), `app_identified` (a known app slug), `web` (browsers), `app_unidentified`
   (Android/iOS media players and HTTP libraries), `script` (curl, python, node…), `other`. Bots
   are kept but flagged and excluded.
 - **App attribution:** `UsageApp` gives each API key an integer id and a public slug (kept when
@@ -1153,8 +1159,11 @@ flowchart LR
   (`public_media_url`), so the edge caches and counts them; this covers the `quran-pm` CLI's package
   downloads (`/packages/resolve/…`, `/packages/download/…`). Restricted assets keep presigned
   bucket URLs, which the edge never sees. Rules: `.agents/rules/cms-backend.mdc` → "Serving file URLs".
-- **Routes:** public-API paths are matched against the developer API's own OpenAPI schema;
-  portal, CMS and OAuth paths are dropped. The asset comes from the path (`{asset_id}` /
+- **Routes:** API paths are matched against the developer API's and the tenant API's own OpenAPI
+  schemas; portal, CMS and OAuth paths are dropped. A URL without its trailing slash counts
+  unless answered `301`, `302`, `307` or `308`: some are served as they are (Caddy rewrites them,
+  the log keeps the URL as requested), while a redirected client calls the slash URL, which is
+  counted itself. A `304` was served, so it counts. The asset comes from the path (`{asset_id}` /
   `{slug}`). `GET /ayahs/{ayah_key}/` names several text assets in `?assets=`, so a successful
   call is stored as one API-call event per requested asset (ray ids `<RayID>`, `<RayID>:1`, ...,
   sharing the call's listener, app and channel, and the surah of its ayah key; its bytes split between them). Each asset's
@@ -1166,6 +1175,19 @@ flowchart LR
   `304` revalidation is the same `api_call` with the same `endpoint` (e.g. the track list is always
   `/recitations/{asset_id}/` on its asset). The old per-handler `track_usage` events, which named
   the track list `recitation_track` on a cache hit and `recitation` on a miss, are gone.
+- **Publisher sites:** tenant-API calls (channel `publisher_site`) count in `api_calls`,
+  `public_api_calls`, `requests` and `bytes`, but not in `usage`: the site's server makes several
+  calls per page view, and search bots crawling the site are hidden behind it.
+- **Recovering dropped requests** (one-time): until 2026-12-28 the import left out publisher-site
+  calls, API calls without a trailing slash and the newer audio file names. `manage.py
+  backfill_missing_usage --since YYYY-MM-DD --until YYYY-MM-DD [--apply] [--workers N]` re-reads
+  the already imported Logpush files of those days (`--until` before today, `--since` within event
+  retention), adds only those requests and updates their rollups without repricing stored
+  listening time. It is a dry run unless `--apply` is given. Each day is one transaction; a day
+  with an unreadable file is skipped. After an interruption or a skipped day, run the same dates
+  again: stored events are not added twice, and the monthly unique listeners and end users are
+  rebuilt at the end. Do not use `rebuild_traffic_rollups` over old hours instead: it
+  recalculates listening time from today's files and can lower it.
 
 ### Usage reports: API
 
@@ -1173,7 +1195,7 @@ One engine (`apps/usage_tracking/services/usage_reports.py`, queries in
 `repositories/usage_reports.py`) serves four scopes. Additive metrics (`plays`, `downloads`,
 `installs`, `updates`, `api_calls`, `public_api_calls`, `views`, `usage`, `requests`, `bytes`, `listening_seconds`) read `TrafficDaily` (`TrafficHourly` for
 hourly series and hour-of-week); `usage` sums the sessions of every kind except the quran-pm CLI's
-registry calls (`/packages/…`) and the files a CLI install downloads, so each use counts once;
+registry calls (`/packages/…`), the files a CLI install downloads and publisher-site calls, so each use counts once;
 `public_api_calls` is `api_calls` without those registry calls; unique metrics (`unique_listeners`, `unique_downloaders`,
 `unique_end_users`) count distinct identities in `TrafficEvent` (end users as app + id pairs, because each
 app picks its own ids), or sum `TrafficMonthlyUniques`
