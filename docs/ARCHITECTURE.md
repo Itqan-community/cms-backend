@@ -801,14 +801,15 @@ an app's end user has no account, so those emails carry no link. Query counts do
 the number of rows: access list 9 (plus one per community shelf on the page, and one for version names when a row is
 installable; quran-pm installs SemVer-named versions only, so `install_name` is null without one), report list 5, report detail 6, api-keys list 4, dashboard 13
 beyond the session lookups, one more when the user's apps used assets and one more when a recent access row is installable (one less while the failed-requests
-block is cached). The new-version email (`AssetVersionNotifier`) goes to the asset's grant holders
+block is cached). The new-version email (`AssetVersionNotifier`) goes to the asset's holders of unexpired grants
 and, on an open asset, to the owners of apps that ever requested it through their key (daily rollup
 plus the last 2 days of the hourly one; API calls and quran-pm installs only, since file downloads
 name their app by a public tag anyone can set), whose email says why they get it; those owners are emailed
 only while the version is still the one served (`DeveloperAccessService.latest_versions`; for a
 recitation, its own quality's published version, so a later generated copy does not hide it). The
 dashboard counts an open asset's first use from the end of the first hour it was requested, since
-the rollup keeps no finer time.
+the rollup keeps no finer time. Holders and app owners get separate emails, and a failed send to
+one group still lets the other go out before the task fails.
 
 ### Client Release Identification
 
