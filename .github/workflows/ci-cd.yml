@@ -127,7 +127,7 @@ jobs:
                 echo "DJANGO_SETTINGS_MODULE=config.settings.staging";
                 echo "SECRET_KEY=${{ secrets.STAGING_SECRET_KEY }}";
                 echo "DEBUG=False";
-                echo "SITE_DOMAIN=staging.api.cms.itqan.dev";
+                echo "SITE_DOMAIN=staging.api.cms.itqan.dev, staging.api.fanar.itqan.dev";
                 echo "DB_ENGINE=django.db.backends.postgresql";
                 echo "DB_NAME=${{ secrets.STAGING_DB_NAME }}";
                 echo "DB_USER=${{ secrets.STAGING_DB_USER }}";
@@ -203,7 +203,7 @@ jobs:
                 echo "DJANGO_SETTINGS_MODULE=config.settings.production";
                 echo "SECRET_KEY=${{ secrets.PROD_SECRET_KEY }}";
                 echo "DEBUG=False";
-                echo "SITE_DOMAIN=api.cms.itqan.dev";
+                echo "SITE_DOMAIN=api.cms.itqan.dev, api.fanar.itqan.dev";
                 echo "DB_ENGINE=django.db.backends.postgresql";
                 echo "DB_NAME=${{ secrets.PROD_DB_NAME }}";
                 echo "DB_USER=${{ secrets.PROD_DB_USER }}";
