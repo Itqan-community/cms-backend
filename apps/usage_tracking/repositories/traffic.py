@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from datetime import UTC, date, datetime, time, timedelta
 from time import monotonic
 
@@ -517,11 +517,13 @@ class TrafficRepository:
             for row in rows
         ]
 
-    def rebuild_month_uniques(self, month: date) -> None:
+    def rebuild_month_uniques(self, month: date, measures: Collection[str] | None = None) -> None:
+        """Replace the month's unique counts from events; with `measures`, only the rows of those."""
         start, end = _month_start(month), _month_start(_next_month(month))
         rows: list[TrafficMonthlyUniques] = []
         with connection.cursor() as cursor:
-            for measure, (kinds, statuses, identity) in _UNIQUE_MEASURES.items():
+            for measure in _UNIQUE_MEASURES if measures is None else measures:
+                kinds, statuses, identity = _UNIQUE_MEASURES[measure]
                 for scope, scope_expr in _UNIQUE_SCOPES.items():
                     sql = _UNIQUES_SQL.format(
                         scope=scope_expr,
@@ -538,7 +540,10 @@ class TrafficRepository:
                         if count
                     )
         with transaction.atomic():
-            TrafficMonthlyUniques.objects.filter(month=start.date()).delete()
+            replaced = TrafficMonthlyUniques.objects.filter(month=start.date())
+            if measures is not None:
+                replaced = replaced.filter(measure__in=measures)
+            replaced.delete()
             TrafficMonthlyUniques.objects.bulk_create(rows)
 
     def event_hours_since(self, start: datetime) -> list[datetime]:
