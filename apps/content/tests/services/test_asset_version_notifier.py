@@ -340,6 +340,47 @@ class TestAssetVersionNotifierAppUsers(BaseTestCase):
         # Assert
         self.assertEqual([["holder@example.com"]], [m.to for m in mail.outbox])
 
+    def test_notify_new_version_where_recitation_quality_withdrawn_before_sending_should_not_email_app_owners(self):
+        # Arrange: the publisher unpublishes the quality while the worker is sending to holders
+        asset = baker.make(
+            Asset,
+            name="Withdrawn Recitation",
+            category="recitation",
+            status=StatusChoice.READY,
+            is_open_access=True,
+            reciter=baker.make(Reciter, name="Notifier Reciter", slug="notifier-reciter-3"),
+            qiraah=baker.make(Qiraah, name="Notifier Qiraah 3"),
+            riwayah=None,
+        )
+        asset.get_or_create_source_language()
+        quality = RecitationQuality.objects.get(asset=asset, is_default=True)
+        repo = RecitationVersionRepository()
+        with freeze_time(timezone.now() - timedelta(hours=1)):
+            old = AssetVersion.objects.create(
+                asset=asset, recitation_quality=quality, name="1.0", state=VersionStateChoice.PUBLISHED
+            )
+            repo.set_published_version(quality, old, reason="")
+        version = AssetVersion.objects.create(
+            asset=asset, recitation_quality=quality, name="1.1", state=VersionStateChoice.PUBLISHED
+        )
+        repo.set_published_version(quality, version, reason="")
+        holder = baker.make(User, email="holder@example.com", preferred_language=LanguageChoice.ENGLISH)
+        request = baker.make(AssetAccessRequest, developer_user=holder, asset=asset, status="approved")
+        baker.make(AssetAccess, asset_access_request=request, user=holder, asset=asset, effective_license="CC0")
+        self._used_by(baker.make(User, email="user@example.com", preferred_language=LanguageChoice.ENGLISH), asset)
+        send = email_service.send_email
+
+        def withdraw_then_send(**kwargs):
+            RecitationQuality.objects.filter(pk=quality.pk).update(published_version=None)
+            return send(**kwargs)
+
+        # Act
+        with patch.object(email_service, "send_email", side_effect=withdraw_then_send):
+            AssetVersionNotifier().notify_new_version(version.pk)
+
+        # Assert
+        self.assertEqual([["holder@example.com"]], [m.to for m in mail.outbox])
+
     def test_notify_new_version_where_restricted_asset_used_without_grant_should_not_email(self):
         # Arrange
         asset = self._asset(is_open_access=False)
