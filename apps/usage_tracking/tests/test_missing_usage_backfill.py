@@ -77,7 +77,7 @@ def _parsed(uri: str, **overrides):
 
 
 class TestWasDropped:
-    """Which requests the import dropped before 2026-12-28."""
+    """Which requests the import dropped before its new rules were deployed."""
 
     @pytest.mark.parametrize(
         "uri",
