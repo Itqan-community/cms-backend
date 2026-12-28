@@ -38,8 +38,9 @@ class Command(BaseCommand):
         "audio file names. The last run must have --until on the deploy day (UTC), so it runs on the next UTC day "
         "or later. A dry run unless --apply is given. One day at a time, each complete or untouched; the monthly "
         "unique listeners and end users of a month are rebuilt once the first day of the next one is finished, and "
-        "at the end. If a run stops or is killed, start again from the last finished day. Skipped days are named: "
-        "run those dates again."
+        "at the end. If a run stops or is killed, start again from the last finished day. Skipped days are named "
+        "at the end: run those dates again. Keep the output: a killed run never prints that list, so search it for "
+        "'day skipped'."
     )
 
     def add_arguments(self, parser) -> None:
