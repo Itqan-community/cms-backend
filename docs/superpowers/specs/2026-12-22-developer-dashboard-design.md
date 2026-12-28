@@ -115,7 +115,8 @@ All under a new module in `apps/users/api/internal/` (dashboard) and `apps/conte
 - `recent_reports`: latest 5 reports (same shape as the report list).
 - `keys`: the user's keys `{id, name, revoked, expiry_date, created, app_slug, last_used_at}`.
 - `failed_requests`: last 7 days from `TrafficEvent` for the user's apps, `status_class` in
-  client_error / server_error, not bots: `total` and top 5 `{endpoint, status_class, count,
+  client_error / server_error, not bots, API calls and quran-pm installs only (file requests name
+  their app by a public tag): `total` and top 5 `{endpoint, status_class, count,
   last_seen_at}`.
 
 `GET developers/access/?status=` (paginated, newest first): `{id, status, intended_use, purpose,
