@@ -1132,9 +1132,10 @@ flowchart LR
   counted, so a new name must be added there, and its key builder to the contract test in
   `tests/test_download_paths.py`, which checks that built keys are recognised.
 - **Channel** (first match): `publisher_site` (any tenant-API route), `gallery` (`?download=`
-  links), `cli` (`quran-pm/` or the older `itqan-cli/` user agent, or an install header), `app_identified` (a known app slug), `web` (browsers), `app_unidentified`
-  (Android/iOS media players and HTTP libraries), `script` (curl, python, node…), `other`. Bots
-  are kept but flagged and excluded.
+  links), `cli` (`quran-pm/` or the older `itqan-cli/` user agent, or an install header),
+  `app_identified` (a known app slug), `web` (browsers), `app_unidentified` (Android/iOS media
+  players and HTTP libraries), `script` (curl, python, node…), `other`. Bots are kept but flagged
+  and excluded.
 - **App attribution:** `UsageApp` gives each API key an integer id and a public slug (kept when
   the key is deleted). `AppTaggingMiddleware` adds `?c=<slug>` to storage URLs in API-key JSON
   responses, sets `X-Fanar-App: <slug>` and the deprecated `X-Itqan-App: <slug>` (captured by
@@ -1183,13 +1184,18 @@ flowchart LR
   newer audio file names. `manage.py backfill_missing_usage --since YYYY-MM-DD --until YYYY-MM-DD
   [--apply] [--workers N]` re-reads the already imported Logpush files of those days (`--until`
   before today, `--since` within event retention; the last run must have `--until` on the deploy
-  day, UTC), adds only those requests and updates their rollups without repricing stored
-  listening time. It is a dry run unless `--apply` is given. Each day is one transaction; a day
-  with a file that still cannot be read on the third try is skipped and named: run those dates
-  again. The monthly unique listeners and end users of a month are rebuilt once the first day of
-  the next one is finished, and at the end. If a run stops or is killed, start again from the last
-  finished day: stored events are not added twice. Do not use `rebuild_traffic_rollups` over old
-  hours instead: it recalculates listening time from today's files and can lower it.
+  day, UTC), adds only those requests and updates their rollups without repricing stored listening
+  time. It also recounts `edge_requests` on the `R2ObjectReadsHourly` rows those requests belong to.
+  It is a dry run unless `--apply` is given. Each day is one transaction, which also holds the locks
+  of the import, fold-in, maintenance and reconciliation jobs; while one of them runs, or imported
+  files are not in the rollups yet, it waits up to 30 minutes. A day with a file that still cannot
+  be read on the third try is skipped and named at the end: run those dates again (after a killed
+  run, search its output for "day skipped"). Files the import itself recorded with `error` are left
+  out and listed, without skipping their day. The monthly unique listeners and end users of a month
+  are rebuilt once the first day of the next one is finished, and at the end. If a run stops or is
+  killed, start again from the last finished day: stored events are not added twice. Do not use
+  `rebuild_traffic_rollups` over old hours instead: it recalculates listening time from today's
+  files and can lower it.
 
 ### Usage reports: API
 
