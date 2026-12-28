@@ -271,7 +271,12 @@ class TestAssetVersionNotifierAppUsers(BaseTestCase):
         asset = self._asset(is_open_access=False)
         expired = baker.make(User, email="expired@example.com", preferred_language=LanguageChoice.ENGLISH)
         live = baker.make(User, email="live@example.com", preferred_language=LanguageChoice.ENGLISH)
-        for user, expires_at in ((expired, timezone.now() - timedelta(days=1)), (live, None)):
+        expiring = baker.make(User, email="expiring@example.com", preferred_language=LanguageChoice.ENGLISH)
+        for user, expires_at in (
+            (expired, timezone.now() - timedelta(days=1)),
+            (live, None),
+            (expiring, timezone.now() + timedelta(days=1)),
+        ):
             request = baker.make(AssetAccessRequest, developer_user=user, asset=asset, status="approved")
             baker.make(
                 AssetAccess,
@@ -287,7 +292,7 @@ class TestAssetVersionNotifierAppUsers(BaseTestCase):
         AssetVersionNotifier().notify_new_version(version.pk)
 
         # Assert
-        self.assertEqual([["live@example.com"]], [m.to for m in mail.outbox])
+        self.assertEqual([["expiring@example.com"], ["live@example.com"]], [m.to for m in mail.outbox])
 
     def test_notify_new_version_where_holder_send_fails_should_still_email_app_owners(self):
         # Arrange
@@ -313,6 +318,27 @@ class TestAssetVersionNotifierAppUsers(BaseTestCase):
 
         # Assert
         self.assertEqual([["user@example.com"]], sent)
+
+    def test_notify_new_version_where_asset_restricted_before_sending_should_not_email_app_owners(self):
+        # Arrange: the publisher restricts the asset while the worker is sending
+        asset = self._asset()
+        holder = baker.make(User, email="holder@example.com", preferred_language=LanguageChoice.ENGLISH)
+        request = baker.make(AssetAccessRequest, developer_user=holder, asset=asset, status="approved")
+        baker.make(AssetAccess, asset_access_request=request, user=holder, asset=asset, effective_license="CC0")
+        self._used_by(baker.make(User, email="user@example.com", preferred_language=LanguageChoice.ENGLISH), asset)
+        version = self._new_version(asset)
+        send = email_service.send_email
+
+        def restrict_then_send(**kwargs):
+            Asset.objects.filter(pk=asset.pk).update(is_open_access=False)
+            return send(**kwargs)
+
+        # Act
+        with patch.object(email_service, "send_email", side_effect=restrict_then_send):
+            AssetVersionNotifier().notify_new_version(version.pk)
+
+        # Assert
+        self.assertEqual([["holder@example.com"]], [m.to for m in mail.outbox])
 
     def test_notify_new_version_where_restricted_asset_used_without_grant_should_not_email(self):
         # Arrange
