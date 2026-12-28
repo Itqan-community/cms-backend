@@ -29,7 +29,12 @@ from apps.usage_tracking.models import (
     UniqueMeasure,
     UniqueScope,
 )
-from apps.usage_tracking.repositories.traffic import _ROLLUP_DAY_LOCK_BASE, LOGPUSH_JOB, TrafficRepository
+from apps.usage_tracking.repositories.traffic import (
+    _ROLLUP_DAY_LOCK_BASE,
+    LOGPUSH_JOB,
+    TrafficRepository,
+    touched_hours,
+)
 
 H10 = datetime(2026, 10, 18, 10, tzinfo=UTC)
 H11 = H10 + timedelta(hours=1)
@@ -510,6 +515,290 @@ class TestRangeClipListening(BaseTestCase):
         assert track_queries(without_clips) == 2  # the stored track and ayah file lookups
         assert track_queries(with_clips) == 3
         assert len(with_clips) == len(without_clips) + 1
+
+
+class TestApplyAddedEvents(BaseTestCase):
+    """Late events update the rollups of their own (kind, asset) pairs and nothing else."""
+
+    BYTES_PER_SECOND = 16_000
+
+    def setUp(self):
+        super().setUp()
+        self.repo = TrafficRepository()
+        self.asset = baker.make(
+            Asset, category=CategoryChoice.RECITATION, reciter=baker.make(Reciter), qiraah=baker.make(Qiraah)
+        )
+        self.quality = RecitationQuality.objects.get(asset=self.asset, is_default=True)
+        self.track = _surah_track(self.quality, size=60 * self.BYTES_PER_SECOND)
+
+    def _play(self, ray: str, at: datetime, *, seconds: int = 10, **overrides) -> TrafficEvent:
+        values = {
+            "asset_id": self.asset.id,
+            "path": f"/media/{self.track.audio_file.name}",
+            "bytes": seconds * self.BYTES_PER_SECOND,
+        }
+        return _event(ray, at, **{**values, **overrides})
+
+    def _call(self, ray: str, at: datetime, **overrides) -> TrafficEvent:
+        """An API call without an asset, as list and publisher-site calls are stored."""
+        values = {
+            "kind": TrafficKind.API_CALL,
+            "asset_id": None,
+            "surah": None,
+            "path": "/recitations",
+            "endpoint": "/recitations/",
+        }
+        return _event(ray, at, **{**values, **overrides})
+
+    def _count(self, *events: TrafficEvent) -> None:
+        """Store events and roll their hours up, as the hourly import did."""
+        TrafficEvent.objects.bulk_create(events)
+        self.repo.rebuild_hours(touched_hours(events, WINDOW), WINDOW)
+
+    def _add(self, *events: TrafficEvent) -> None:
+        TrafficEvent.objects.bulk_create(events)
+        self.repo.apply_added_events(list(events), WINDOW)
+
+    def _rows(self) -> list[dict]:
+        """Every rollup row without its primary key, in a stable order."""
+        rows = [
+            {name: value for name, value in row.items() if name != "id"}
+            for model in (TrafficHourly, TrafficDaily)
+            for row in model.objects.values()
+        ]
+        return sorted(rows, key=repr)
+
+    def _assert_same_as_full_rebuild(self) -> None:
+        rows = self._rows()
+        assert rows
+        self.repo.rebuild_hours(self.repo.event_hours_since(H10 - timedelta(days=1)), WINDOW)
+        assert rows == self._rows()
+
+    def test_apply_added_events_where_tracks_still_exist_should_match_full_rebuild(self):
+        # Arrange
+        self._count(
+            self._play("r1", H10),
+            self._play("r2", H11, country="EG"),
+            self._call("c1", H10),
+            _event("i1", H11, kind=TrafficKind.CLI_INSTALL, surah=None, asset_version_id=7, install_id="i" * 64),
+        )
+
+        # Act (the earlier install takes "first of the day" from the one already counted)
+        self._add(
+            self._play("r3", H10 + timedelta(minutes=2), seconds=20),
+            self._play("r4", H11 + timedelta(minutes=30), country="EG", language="ar"),
+            self._call("c2", H10),
+            _event("i2", H10, kind=TrafficKind.CLI_INSTALL, surah=None, asset_version_id=7, install_id="i" * 64),
+        )
+
+        # Assert
+        installs = TrafficHourly.objects.filter(kind=TrafficKind.CLI_INSTALL)
+        assert dict(installs.values_list("hour", "sessions")) == {H10: 1, H11: 0}
+        self._assert_same_as_full_rebuild()
+
+    def test_apply_added_events_where_old_track_was_deleted_should_keep_its_listening_seconds(self):
+        # Arrange (the stored play's track is gone, so today's tracks would give it 0 seconds)
+        self._count(self._play("r1", H10, path="/media/uploads/assets/13/recitations/old.mp3"))
+        TrafficHourly.objects.update(listened_seconds=999)
+        TrafficDaily.objects.update(listened_seconds=999)
+
+        # Act
+        self._add(self._play("r2", H10 + timedelta(minutes=30), country="EG", seconds=10))
+
+        # Assert
+        assert dict(TrafficHourly.objects.values_list("country", "listened_seconds")) == {"SA": 999, "EG": 10}
+        assert dict(TrafficDaily.objects.values_list("country", "listened_seconds")) == {"SA": 999, "EG": 10}
+
+    def test_apply_added_events_where_key_has_stored_seconds_should_add_only_the_added_ones(self):
+        # Arrange
+        self._count(self._play("r1", H10))
+        TrafficHourly.objects.update(listened_seconds=999)
+
+        # Act
+        self._add(self._play("r2", H10 + timedelta(minutes=1), seconds=20))
+
+        # Assert
+        assert TrafficHourly.objects.get().listened_seconds == 1019
+        assert TrafficDaily.objects.get().listened_seconds == 1019
+
+    def test_apply_added_events_where_stored_key_has_no_events_left_should_keep_its_seconds(self):
+        # Arrange
+        self._count(self._play("r1", H10))
+        TrafficEvent.objects.all().delete()
+
+        # Act
+        self._add(self._play("r2", H10, country="EG", seconds=20))
+
+        # Assert
+        assert dict(TrafficHourly.objects.values_list("country", "listened_seconds")) == {"SA": 10, "EG": 20}
+        assert dict(TrafficDaily.objects.values_list("country", "listened_seconds")) == {"SA": 10, "EG": 20}
+
+    def test_apply_added_events_where_request_joins_a_counted_play_should_not_add_a_play(self):
+        # Arrange
+        self._count(self._play("r1", H10))
+
+        # Act
+        self._add(self._play("r2", H10 + timedelta(minutes=2), status_class=PARTIAL))
+
+        # Assert
+        for row in (TrafficHourly.objects.get(), TrafficDaily.objects.get()):
+            assert (row.requests, row.sessions, row.listened_seconds) == (2, 1, 20)
+
+    def test_apply_added_events_where_other_assets_and_kinds_should_be_untouched(self):
+        # Arrange: (audio, 13) and (api_call, asset) are not added pairs, though each half is added
+        self._count(
+            _event("other-asset", H10),
+            self._call("other-kind", H10, asset_id=self.asset.id),
+            self._call("other-call", H10, asset_id=14),
+        )
+        before = [list(model.objects.order_by("id").values()) for model in (TrafficHourly, TrafficDaily)]
+
+        # Act
+        self._add(self._play("r1", H10), self._call("c1", H10, asset_id=13), self._call("c2", H10))
+
+        # Assert
+        ids = [[row["id"] for row in rows] for rows in before]
+        after = [
+            list(model.objects.filter(id__in=model_ids).order_by("id").values())
+            for model, model_ids in zip((TrafficHourly, TrafficDaily), ids, strict=True)
+        ]
+        assert after == before
+        assert (TrafficHourly.objects.count(), TrafficDaily.objects.count()) == (6, 6)
+
+    def test_apply_added_events_where_calls_have_no_asset_should_update_their_rows(self):
+        # Arrange
+        self._count(self._call("c1", H10), self._call("c2", H10, asset_id=13))
+        with_asset = TrafficHourly.objects.get(asset_id=13)
+
+        # Act
+        self._add(self._call("c3", H10))
+
+        # Assert
+        for model in (TrafficHourly, TrafficDaily):
+            row = model.objects.get(asset_id=None)
+            assert (row.requests, row.sessions, row.bytes) == (2, 2, 200)
+        assert TrafficHourly.objects.get(asset_id=13).id == with_asset.id
+
+    def test_apply_added_events_where_pair_was_absent_should_create_its_rows(self):
+        # Act
+        self._add(self._play("r1", H10))
+
+        # Assert
+        for row in (TrafficHourly.objects.get(hour=H10), TrafficDaily.objects.get(day=H10.date())):
+            assert (row.asset_id, row.requests, row.sessions, row.listened_seconds) == (self.asset.id, 1, 1, 10)
+
+    def test_apply_added_events_where_events_span_two_days_should_update_both_under_ordered_locks(self):
+        # Arrange
+        next_day = H10 + timedelta(days=1)
+        self._count(self._play("r1", H10), self._play("r2", next_day))
+
+        # Act
+        with CaptureQueriesContext(connection) as queries:
+            self._add(self._play("r3", next_day + timedelta(minutes=30)), self._play("r4", H10 + timedelta(minutes=30)))
+
+        # Assert
+        assert dict(TrafficDaily.objects.values_list("day", "sessions")) == {H10.date(): 2, next_day.date(): 2}
+        locks = [query["sql"] for query in queries.captured_queries if "pg_advisory_xact_lock" in query["sql"]]
+        assert locks == [
+            f"SELECT pg_advisory_xact_lock({_ROLLUP_DAY_LOCK_BASE + day.toordinal()})"
+            for day in (H10.date(), next_day.date())
+        ]
+        self._assert_same_as_full_rebuild()
+
+    def test_apply_added_events_where_event_joins_a_play_of_the_next_hour_should_move_the_play(self):
+        # Arrange (the play was counted on the next day's first hour)
+        midnight = datetime(2026, 10, 19, tzinfo=UTC)
+        self._count(self._play("r1", midnight + timedelta(minutes=1)))
+
+        # Act
+        self._add(self._play("r2", midnight - timedelta(minutes=2)))
+
+        # Assert
+        assert dict(TrafficHourly.objects.values_list("hour", "sessions")) == {
+            midnight - timedelta(hours=1): 1,
+            midnight: 0,
+        }
+        assert dict(TrafficDaily.objects.values_list("day", "sessions")) == {
+            date(2026, 10, 18): 1,
+            date(2026, 10, 19): 0,
+        }
+        assert set(TrafficHourly.objects.values_list("listened_seconds", flat=True)) == {10}
+
+    def test_apply_added_events_where_range_clip_is_added_should_count_its_listening(self):
+        # Act
+        self._add(_clip_event("r1", self.quality, 10 * self.BYTES_PER_SECOND))
+
+        # Assert
+        assert TrafficHourly.objects.get().listened_seconds == 10
+        assert TrafficDaily.objects.get().listened_seconds == 10
+
+    def test_apply_added_events_where_called_twice_for_an_hour_should_match_one_call(self):
+        # Arrange
+        def added() -> tuple[TrafficEvent, TrafficEvent]:
+            return self._play("r2", H10 + timedelta(minutes=2)), self._play("r3", H10 + timedelta(minutes=30))
+
+        self._count(self._play("r1", H10))
+        for event in added():
+            self._add(event)
+        twice = self._rows()
+        TrafficEvent.objects.all().delete()
+        TrafficHourly.objects.all().delete()
+        TrafficDaily.objects.all().delete()
+
+        # Act
+        self._count(self._play("r1", H10))
+        self._add(*added())
+
+        # Assert
+        assert [row["listened_seconds"] for row in twice] == [30, 30]
+        assert twice == self._rows()
+
+    def test_apply_added_events_where_bot_or_error_should_change_no_totals(self):
+        # Arrange
+        self._count(self._play("r1", H10))
+        before = self._rows()
+
+        # Act
+        self._add(
+            self._play("bot", H10 + timedelta(minutes=30), is_bot=True),
+            self._play("404", H10 + timedelta(minutes=30), status_class=TrafficStatusClass.CLIENT_ERROR),
+            self._call("bot-call", H10, is_bot=True),
+        )
+
+        # Assert
+        assert self._rows() == before
+
+    def test_apply_added_events_where_nothing_added_should_run_no_query(self):
+        # Act / Assert
+        with self.assertNumQueries(0):
+            self.repo.apply_added_events([], WINDOW)
+
+    def test_apply_added_events_where_more_pairs_added_should_run_the_same_number_of_queries(self):
+        # Arrange: every pair already has rollup rows, so all of them are updated
+        def events(suffix: str, at: datetime, pairs: int) -> list[TrafficEvent]:
+            assets = [self.asset.id, *range(100_001, 100_000 + pairs)]
+            return [self._play(f"r{suffix}{at.hour}-{asset}", at, asset_id=asset) for asset in assets] + [
+                self._call(f"c{suffix}{at.hour}-{asset}", at, asset_id=asset if asset != self.asset.id else None)
+                for asset in assets
+            ]
+
+        self._count(*events("old", H10, 1), *events("old", H11, 150))
+        few, many = events("new", H10, 1), events("new", H11, 150)
+        TrafficEvent.objects.bulk_create([*few, *many])
+
+        # Act
+        with CaptureQueriesContext(connection) as few_pairs:
+            self.repo.apply_added_events(few, WINDOW)
+        with CaptureQueriesContext(connection) as many_pairs:
+            self.repo.apply_added_events(many, WINDOW)
+
+        # Assert
+        assert set(TrafficHourly.objects.values_list("requests", flat=True)) == {2}
+        assert TrafficHourly.objects.filter(hour=H11).count() == 300
+        # Per hour: 3 event counts, stored rows, added listening and its 2 track lookups, upsert.
+        # Per day: savepoint and its release, lock, sum of the hours, upsert.
+        assert len(few_pairs) == 8 + 5
+        assert len(many_pairs) == len(few_pairs)
 
 
 class TestRangeClipRate:
