@@ -260,10 +260,23 @@ class TrafficRepository:
         a play already counted. Only rows of the (kind, asset) pairs in `added` change.
 
         `added` must hold only events the caller really inserted and has not applied before: passing
-        an event that is already counted adds its listening time twice.
+        an event that is already counted adds its listening time twice. The caller must also:
+
+        - insert the events and call this in one transaction: events stored without their rollups
+          would look already counted to a later run;
+        - hold the import's lock and finish the pending rollups first (`pending_rollups`): their hours
+          have no listening time stored yet;
+        - never pass an event of an hour whose raw events were purged: its requests are recalculated
+          from the events left;
+        - call it once per day, with all of its events: added seconds are rounded on every call.
+
+        Raises ValueError for installs, before changing anything: whether one counts depends on the
+        same installation's events of both install kinds, so updating one pair's rows is not enough.
 
         One transaction per day, oldest first, under the same day lock as `rebuild_hours`.
         """
+        if refused := {event.kind for event in added if event.kind in INSTALL_KINDS}:
+            raise ValueError(f"apply_added_events cannot count installs: {', '.join(sorted(refused))}")
         events_by_pair: dict[KindAsset, list[TrafficEvent]] = defaultdict(list)
         ray_ids_by_hour: dict[datetime, list[str]] = defaultdict(list)
         for event in added:
