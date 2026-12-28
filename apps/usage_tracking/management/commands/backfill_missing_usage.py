@@ -1,4 +1,4 @@
-"""Recover the requests the Logpush import dropped until 2026-12-28 (one-time backfill)."""
+"""Recover the requests the Logpush import dropped until its new rules were deployed (one-time backfill)."""
 
 from collections.abc import Iterable, Iterator
 from datetime import UTC, date, datetime, timedelta
@@ -33,11 +33,13 @@ class _UniquesError(Exception):
 
 class Command(BaseCommand):
     help = (
-        "Re-read the Logpush files imported for --since..--until and add the requests the import used to drop: "
-        "publisher-site calls, API calls without a final slash and the newer audio file names. A dry run unless "
-        "--apply is given. One day at a time, each complete or untouched; the monthly unique listeners and end "
-        "users of a month are rebuilt once the first day of the next one is finished, and at the end. If a run "
-        "stops or is killed, start again from the last finished day. Skipped days are named: run those dates again."
+        "Re-read the Logpush files imported for --since..--until and add the requests the import dropped "
+        "until its new rules were deployed: publisher-site calls, API calls without a final slash and the newer "
+        "audio file names. The last run must have --until on the deploy day (UTC), so it runs on the next UTC day "
+        "or later. A dry run unless --apply is given. One day at a time, each complete or untouched; the monthly "
+        "unique listeners and end users of a month are rebuilt once the first day of the next one is finished, and "
+        "at the end. If a run stops or is killed, start again from the last finished day. Skipped days are named: "
+        "run those dates again."
     )
 
     def add_arguments(self, parser) -> None:

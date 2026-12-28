@@ -1,10 +1,10 @@
-"""Recover the requests the Logpush import dropped until 2026-12-28 (one-time backfill).
+"""Recover the requests the Logpush import dropped until its new rules were deployed (one-time backfill).
 
-The import did not know publisher-site calls, API calls served without a final slash, and the newer
-audio file names. This re-reads the files already imported for a day, keeps only those requests, adds
-the ones not stored yet and updates their rollups with `apply_added_events`, so everything already
-counted (listening time above all) stays as it is. The edge counts R2 reconciliation stored without
-them are recounted too.
+Before that deploy the import did not know publisher-site calls, API calls served without a final slash,
+and the newer audio file names. This re-reads the files already imported for a day, keeps only those
+requests, adds the ones not stored yet and updates their rollups with `apply_added_events`, so everything
+already counted (listening time above all) stays as it is. The edge counts R2 reconciliation stored
+without them are recounted too.
 
 A day is one log folder and one transaction, committed only when the totals moved by exactly what was
 added. The monthly uniques of a month are rebuilt once the first day of the next one is finished, and
@@ -54,7 +54,7 @@ from apps.usage_tracking.services.traffic_maintenance import retention_cutoff
 
 logger = logging.getLogger(__name__)
 
-# The only audio names the import knew before 2026-12-28. Never update them with `download_paths`.
+# The only audio names the import knew before its new rules. Never update them with `download_paths`.
 _OLD_SURAH_RE = re.compile(r"^/media/uploads/assets/(?P<asset_id>\d+)/recitations/(?P<surah>\d{3})\.[A-Za-z0-9]+$")
 _OLD_AYAH_RE = re.compile(
     r"^/media/uploads/assets/(?P<asset_id>\d+)/recitations/\d+/(?P<surah>\d{3})/ayah_\d{3}\.[A-Za-z0-9]+$"
@@ -116,7 +116,7 @@ def check_range(since: date, until: date, today: date) -> None:
 
 
 def was_dropped(request: ParsedRequest) -> bool:
-    """Whether the import's rules before 2026-12-28 left this request out.
+    """Whether the import's old rules, in use until the new ones were deployed, left this request out.
 
     `path` is cut at 512 characters, so a longer slash URL looks dropped although it was kept. That is
     harmless: it is stored under the same ray id, so it is not new.

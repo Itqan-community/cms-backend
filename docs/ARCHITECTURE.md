@@ -1178,11 +1178,12 @@ flowchart LR
 - **Publisher sites:** tenant-API calls (channel `publisher_site`) count in `api_calls`,
   `public_api_calls`, `requests` and `bytes`, but not in `usage`: the site's server makes several
   calls per page view, and search bots crawling the site are hidden behind it.
-- **Recovering dropped requests** (one-time): until 2026-12-28 the import left out publisher-site
-  calls, API calls without a trailing slash and the newer audio file names. `manage.py
-  backfill_missing_usage --since YYYY-MM-DD --until YYYY-MM-DD [--apply] [--workers N]` re-reads
-  the already imported Logpush files of those days (`--until` before today, `--since` within event
-  retention), adds only those requests and updates their rollups without repricing stored
+- **Recovering dropped requests** (one-time): until the release that added the rules above was
+  deployed, the import left out publisher-site calls, API calls without a trailing slash and the
+  newer audio file names. `manage.py backfill_missing_usage --since YYYY-MM-DD --until YYYY-MM-DD
+  [--apply] [--workers N]` re-reads the already imported Logpush files of those days (`--until`
+  before today, `--since` within event retention; the last run must have `--until` on the deploy
+  day, UTC), adds only those requests and updates their rollups without repricing stored
   listening time. It is a dry run unless `--apply` is given. Each day is one transaction; a day
   with a file that still cannot be read on the third try is skipped and named: run those dates
   again. The monthly unique listeners and end users of a month are rebuilt once the first day of
