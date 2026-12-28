@@ -575,17 +575,21 @@ class TrafficRepository:
         hour = floor_hour(hour)
         return self.edge_requests_by_hour_and_object(hour, hour + _HOUR).get(hour, {})
 
-    def edge_requests_by_hour_and_object(self, start: datetime, end: datetime) -> dict[datetime, dict[str, int]]:
-        """Edge file requests per hour and path from `start`'s hour to `end`, in one query."""
+    def edge_requests_by_hour_and_object(
+        self, start: datetime, end: datetime, paths: Collection[str] | None = None
+    ) -> dict[datetime, dict[str, int]]:
+        """Edge file requests per hour and path (of `paths`, if given) from `start`'s hour to `end`, in one query."""
+        events = TrafficEvent.objects.filter(
+            source=TrafficSource.EDGE,
+            occurred_at__gte=floor_hour(start),
+            occurred_at__lt=end,
+            kind__in=FILE_SESSION_KINDS,
+            status_class__in=(*SESSION_STATUSES, TrafficStatusClass.SUCCESS),
+        )
+        if paths is not None:
+            events = events.filter(path__in=paths)
         rows = (
-            TrafficEvent.objects.filter(
-                source=TrafficSource.EDGE,
-                occurred_at__gte=floor_hour(start),
-                occurred_at__lt=end,
-                kind__in=FILE_SESSION_KINDS,
-                status_class__in=(*SESSION_STATUSES, TrafficStatusClass.SUCCESS),
-            )
-            .annotate(hour=TruncHour("occurred_at", tzinfo=UTC))
+            events.annotate(hour=TruncHour("occurred_at", tzinfo=UTC))
             .values("hour", "path")
             .annotate(total=Count("id"))
             .order_by()
@@ -594,6 +598,30 @@ class TrafficRepository:
         for row in rows:
             counts[row["hour"]][row["path"]] = row["total"]
         return counts
+
+    def refresh_edge_requests(self, added: Iterable[TrafficEvent]) -> None:
+        """Recount `edge_requests` of the stored R2 rows these inserted events belong to; adds no rows.
+
+        For events stored after `reconcile_r2_reads` counted their hour. Hold its lock: a running
+        reconciliation would write its older count back.
+        """
+        keys_by_hour: dict[datetime, set[str]] = defaultdict(set)
+        for event in added:
+            if event.kind in FILE_SESSION_KINDS:
+                keys_by_hour[floor_hour(event.occurred_at)].add(event.path.removeprefix("/")[:512])
+        changed: list[R2ObjectReadsHourly] = []
+        for hour, keys in sorted(keys_by_hour.items()):
+            rows = list(R2ObjectReadsHourly.objects.filter(hour=hour, object_key__in=keys))
+            if not rows:
+                continue
+            paths = {f"/{row.object_key}" for row in rows}
+            counts = self.edge_requests_by_hour_and_object(hour, hour + _HOUR, paths).get(hour, {})
+            for row in rows:
+                count = counts.get(f"/{row.object_key}", 0)
+                if row.edge_requests != count:
+                    row.edge_requests = count
+                    changed.append(row)
+        R2ObjectReadsHourly.objects.bulk_update(changed, ["edge_requests"], batch_size=1000)
 
     def replace_r2_reads(self, hour: datetime, rows: list[R2ObjectReadsHourly]) -> None:
         hour = floor_hour(hour)

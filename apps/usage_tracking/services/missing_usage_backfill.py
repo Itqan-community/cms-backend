@@ -3,7 +3,8 @@
 The import did not know publisher-site calls, API calls served without a final slash, and the newer
 audio file names. This re-reads the files already imported for a day, keeps only those requests, adds
 the ones not stored yet and updates their rollups with `apply_added_events`, so everything already
-counted (listening time above all) stays as it is.
+counted (listening time above all) stays as it is. The edge counts R2 reconciliation stored without
+them are recounted too.
 
 A day is one log folder and one transaction, committed only when the totals moved by exactly what was
 added. The monthly uniques of a month are rebuilt once the first day of the next one is finished, and
@@ -42,6 +43,7 @@ from apps.usage_tracking.repositories.traffic import (
     DJANGO_FOLDIN_JOB,
     LOGPUSH_JOB,
     MAINTENANCE_JOB,
+    R2_RECONCILIATION_JOB,
     TrafficRepository,
     touched_hours,
 )
@@ -57,8 +59,8 @@ _OLD_SURAH_RE = re.compile(r"^/media/uploads/assets/(?P<asset_id>\d+)/recitation
 _OLD_AYAH_RE = re.compile(
     r"^/media/uploads/assets/(?P<asset_id>\d+)/recitations/\d+/(?P<surah>\d{3})/ayah_\d{3}\.[A-Za-z0-9]+$"
 )
-# The jobs that write or rebuild the same events and rollups: never write alongside them.
-_WRITER_JOBS = (LOGPUSH_JOB, DJANGO_FOLDIN_JOB, MAINTENANCE_JOB)
+# The jobs that write or rebuild the same events, rollups and R2 rows: never write alongside them.
+_WRITER_JOBS = (LOGPUSH_JOB, DJANGO_FOLDIN_JOB, MAINTENANCE_JOB, R2_RECONCILIATION_JOB)
 _LOCK_WAIT_SECONDS = 30 * 60
 _LOCK_POLL_SECONDS = 5
 # Seconds to wait before reading a file a second and a third time.
@@ -313,7 +315,7 @@ def _stored_ray_ids(ray_ids: Collection[str]) -> set[str]:
 def _add(
     repo: TrafficRepository, day: date, new: list[TrafficEvent], play_window: timedelta
 ) -> tuple[dict[DayKind, Totals], dict[DayKind, Totals]]:
-    """Insert the events and update their rollups; returns the daily totals before and after.
+    """Insert the events, update their rollups and edge counts; returns the daily totals before and after.
 
     Runs in the caller's transaction and raises BackfillError when the totals do not add up.
     """
@@ -332,6 +334,8 @@ def _add(
     if inserted != len(new):
         raise BackfillError(f"Only {inserted} of {len(new)} new events were inserted.")
     repo.apply_added_events(new, play_window)
+    # Reconciliation may already have counted these hours without the new events.
+    repo.refresh_edge_requests(new)
 
     after = _daily_totals(days)
     if problems := total_problems(before, after, new, play_window):

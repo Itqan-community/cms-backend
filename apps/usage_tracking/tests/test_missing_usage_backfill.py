@@ -18,6 +18,7 @@ from apps.core.tests.base import BaseTestCase
 from apps.usage_tracking.management.commands import backfill_missing_usage
 from apps.usage_tracking.models import (
     LogFileImport,
+    R2ObjectReadsHourly,
     TrafficDaily,
     TrafficEvent,
     TrafficHourly,
@@ -32,10 +33,11 @@ from apps.usage_tracking.repositories.traffic import (
     DJANGO_FOLDIN_JOB,
     LOGPUSH_JOB,
     MAINTENANCE_JOB,
+    R2_RECONCILIATION_JOB,
     TrafficRepository,
     touched_hours,
 )
-from apps.usage_tracking.services import missing_usage_backfill
+from apps.usage_tracking.services import missing_usage_backfill, r2_reconciliation
 from apps.usage_tracking.services.logpush_import import build_events
 from apps.usage_tracking.services.logpush_parser import parse_line
 from apps.usage_tracking.services.missing_usage_backfill import (
@@ -49,6 +51,8 @@ from apps.usage_tracking.services.missing_usage_backfill import (
     was_dropped,
 )
 from apps.usage_tracking.services.r2_logs_client import R2LogsClient
+from apps.usage_tracking.services.r2_reads_client import R2ReadsClient
+from apps.usage_tracking.services.r2_reconciliation import reconcile_r2_reads
 from apps.usage_tracking.tests.test_logpush_import import _SETTINGS, PREFIX, _line
 
 DAY = date(2026, 10, 19)
@@ -356,7 +360,9 @@ class BackfillTestCase(BaseTestCase):
         return sorted(rows, key=repr)
 
     def _everything(self) -> list[dict]:
-        return self._rows(TrafficEvent, TrafficHourly, TrafficDaily, TrafficMonthlyUniques, LogFileImport)
+        return self._rows(
+            TrafficEvent, TrafficHourly, TrafficDaily, TrafficMonthlyUniques, LogFileImport, R2ObjectReadsHourly
+        )
 
     def _rays(self) -> set[str]:
         return set(TrafficEvent.objects.values_list("ray_id", flat=True))
@@ -693,6 +699,134 @@ class TestBackfillDay(BackfillTestCase):
         assert self._everything() == before
 
 
+@override_settings(
+    ENABLE_USAGE_R2_RECONCILIATION=True,
+    CF_ACCOUNT_ID="acc",
+    USAGE_ANALYTICS_API_TOKEN="token",
+    CLOUDFLARE_R2_BUCKET="assets",
+)
+class TestBackfillEdgeRequests(BackfillTestCase):
+    """The edge counts reconciliation stored before the dropped events were recovered."""
+
+    H10 = datetime(2026, 10, 19, 10, tzinfo=UTC)
+    H11 = H10 + timedelta(hours=1)
+
+    def _reconcile(self) -> None:
+        """Run the real reconciliation over the day; R2 reports 9 reads of both files in every hour."""
+        client = MagicMock(spec=R2ReadsClient)
+        client.fetch_reads.return_value = ({self.flat_uri[1:]: 9, self.quality_uri[1:]: 9}, False)
+        with patch.object(r2_reconciliation, r2_reconciliation._build_client.__name__, return_value=client):
+            assert reconcile_r2_reads(self.H10 + timedelta(hours=10)).error == ""
+
+    def _edge(self, hour: datetime, uri: str) -> int:
+        return R2ObjectReadsHourly.objects.get(hour=hour, object_key=uri[1:]).edge_requests
+
+    def _import_plays(self) -> None:
+        """Two counted plays of the old name; of the new name, three served, one failed and one by a bot."""
+        self._import(
+            _key(DAY),
+            self._play("p1", _at(DAY, "10:00"), self.flat_uri),
+            self._play("p2", _at(DAY, "11:00"), self.flat_uri),
+            self._play("q1", _at(DAY, "10:10"), self.quality_uri),
+            self._play("q2", _at(DAY, "10:20"), self.quality_uri, EdgeResponseStatus=206),
+            self._play("q3", _at(DAY, "11:10"), self.quality_uri),
+            self._play("q4", _at(DAY, "10:30"), self.quality_uri, EdgeResponseStatus=404),
+            self._play("q5", _at(DAY, "10:40"), self.quality_uri, ClientRequestUserAgent=BOT),
+        )
+
+    def test_backfill_day_where_edge_counts_are_stale_should_store_what_reconciliation_would(self):
+        # Arrange
+        self._import_plays()
+        self._reconcile()
+        assert self._edge(self.H10, self.quality_uri) == 0
+
+        # Act
+        self._apply()
+
+        # Assert (reconciliation counts bots, not errors)
+        assert self._edge(self.H10, self.quality_uri) == 3
+        assert self._edge(self.H11, self.quality_uri) == 1
+        assert self._edge(self.H10, self.flat_uri) == 1
+        refreshed = self._rows(R2ObjectReadsHourly)
+        self._reconcile()
+        assert self._rows(R2ObjectReadsHourly) == refreshed
+
+    def test_backfill_day_where_rows_are_of_other_objects_or_hours_should_leave_them(self):
+        # Arrange (a wrong count in each: any recount would change it)
+        self._import_plays()
+        self._reconcile()
+        stale = R2ObjectReadsHourly.objects.filter(hour__in=[self.H10, self.H11], object_key=self.quality_uri[1:])
+        others = R2ObjectReadsHourly.objects.exclude(pk__in=list(stale.values_list("pk", flat=True)))
+        others.update(edge_requests=77)
+        before = list(others.order_by("pk").values())
+
+        # Act
+        self._apply()
+
+        # Assert
+        assert len(before) > 40
+        assert list(others.order_by("pk").values()) == before
+        assert list(stale.order_by("hour").values_list("edge_requests", flat=True)) == [3, 1]
+
+    def test_backfill_day_where_the_object_has_no_row_should_create_none(self):
+        # Arrange
+        self._import_plays()
+
+        # Act
+        result = self._apply()
+
+        # Assert
+        assert result.inserted == 5
+        assert not R2ObjectReadsHourly.objects.exists()
+
+    def test_backfill_day_where_dry_run_should_leave_edge_counts(self):
+        # Arrange
+        self._import_plays()
+        self._reconcile()
+        before = self._everything()
+
+        # Act
+        backfill_day(DAY, apply=False, workers=2)
+
+        # Assert
+        assert self._everything() == before
+
+    def test_backfill_day_where_only_api_calls_are_added_should_not_count_file_requests(self):
+        # Arrange
+        self._import(_key(DAY), self._call("c1", _at(DAY, "10:00")))
+
+        # Act
+        with patch.object(
+            TrafficRepository, TrafficRepository.edge_requests_by_hour_and_object.__name__
+        ) as count_requests:
+            self._apply()
+
+        # Assert
+        count_requests.assert_not_called()
+
+    def test_backfill_day_where_the_object_key_is_at_the_length_limit_should_match_reconciliation(self):
+        # Arrange (511 characters fit in an event's path with its slash, 512 do not)
+        folder = f"/media/uploads/assets/{self.asset.id}/versions/7/"
+        keys = [f"{folder}{'x' * (length - len(folder) + 1)}"[1:] for length in (511, 512, 600)]
+        events = [
+            build_events([_parsed(f"/{key}", RayID=f"long{index}", EdgeStartTimestamp=_at(DAY, "10:00"))])[0]
+            for index, key in enumerate(keys)
+        ]
+        client = MagicMock(spec=R2ReadsClient)
+        client.fetch_reads.return_value = (dict.fromkeys(keys[:2], 9), False)
+        with patch.object(r2_reconciliation, r2_reconciliation._build_client.__name__, return_value=client):
+            reconcile_r2_reads(self.H10 + timedelta(hours=10))
+            TrafficEvent.objects.bulk_create(events)
+
+            # Act
+            self.repo.refresh_edge_requests(events)
+
+            # Assert
+            refreshed = self._rows(R2ObjectReadsHourly)
+            reconcile_r2_reads(self.H10 + timedelta(hours=10))
+        assert self._rows(R2ObjectReadsHourly) == refreshed
+
+
 def _locks_held(database: BaseDatabaseWrapper) -> set[int]:
     """Ids of the job locks any connection holds in this database, as `database` sees them."""
     with database.cursor() as cursor:
@@ -714,7 +848,7 @@ def _session_lock(database: BaseDatabaseWrapper, job: str, *, release: bool = Fa
 class TestBackfillLocks(BackfillTestCase):
     """The real locks, with a second database connection as the other job."""
 
-    WRITERS = (LOGPUSH_JOB, DJANGO_FOLDIN_JOB, MAINTENANCE_JOB)
+    WRITERS = (LOGPUSH_JOB, DJANGO_FOLDIN_JOB, MAINTENANCE_JOB, R2_RECONCILIATION_JOB)
 
     def setUp(self):
         super().setUp()
