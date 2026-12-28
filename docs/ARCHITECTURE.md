@@ -807,7 +807,7 @@ plus the last 2 days of the hourly one; API calls and quran-pm installs only, si
 name their app by a public tag anyone can set), whose email says why they get it; those owners are emailed
 only while the version is still the one served (`DeveloperAccessService.latest_versions`; for a
 recitation, its own quality's published version, so a later generated copy does not hide it). Both
-checks run again from fresh rows right before the owners' send, so a publisher who restricts the
+checks run again from fresh rows right before the owners' send, so a publisher who restricts or drafts the
 asset or withdraws the version while holders are being emailed stops it. The
 dashboard counts an open asset's first use from the end of the first hour it was requested, since
 the rollup keeps no finer time. Holders and app owners get separate emails, and a failed send to
