@@ -382,12 +382,21 @@ class TestMaintenanceHelpers(BaseTestCase):
         assert self.repo.get_watermark(LOGPUSH_JOB) == H10
 
 
+def _ffmpeg(*args: str) -> None:
+    subprocess.run(["ffmpeg", *args], check=True, capture_output=True)
+
+
 def _quality(asset: Asset, name: str) -> RecitationQuality:
     return RecitationQuality.objects.create(asset=asset, name=name, slug=name)
 
 
 def _surah_track(
-    quality: RecitationQuality, *, size: int, duration_ms: int = 60_000, is_published: bool = True
+    quality: RecitationQuality,
+    *,
+    size: int,
+    duration_ms: int = 60_000,
+    bitrate_kbps: int | None = None,
+    is_published: bool = True,
 ) -> RecitationSurahTrack:
     return RecitationSurahTrack.objects.create(
         asset=quality.asset,
@@ -396,6 +405,7 @@ def _surah_track(
         audio_file=f"uploads/assets/{quality.asset_id}/recitations/{quality.id}/091-{int(is_published)}.mp3",
         size_bytes=size,
         duration_ms=duration_ms,
+        bitrate_kbps=bitrate_kbps,
         is_published=is_published,
     )
 
@@ -493,6 +503,57 @@ class TestRangeClipListening(BaseTestCase):
         # Assert
         row = TrafficHourly.objects.get(hour=H10)
         assert (row.requests, row.bytes, row.sessions, row.listened_seconds) == (1, 160_000, 1, 0)
+
+    def test_rebuild_hour_where_clip_track_size_includes_a_cover_image_should_use_the_bitrate(self):
+        # Arrange
+        _surah_track(self.quality, size=960_000 + 1_300_000, bitrate_kbps=128)
+
+        # Act
+        self._rebuild(_clip_event("r1", self.quality, 160_000))
+
+        # Assert
+        assert TrafficHourly.objects.get(hour=H10).listened_seconds == 10
+
+    def test_rebuild_hour_where_clip_track_bitrate_is_not_standard_should_use_the_nearest_standard_rate(self):
+        # Arrange (the encoder turns a 136 kbps average source into a 128 kbps clip)
+        _surah_track(self.quality, size=1_020_000, bitrate_kbps=136)
+
+        # Act
+        self._rebuild(_clip_event("r1", self.quality, 160_000))
+
+        # Assert
+        assert TrafficHourly.objects.get(hour=H10).listened_seconds == 10
+
+    def test_rebuild_hour_where_clip_track_has_no_bitrate_should_use_duration_and_size(self):
+        # Arrange
+        _surah_track(self.quality, size=480_000, bitrate_kbps=None)
+
+        # Act
+        self._rebuild(_clip_event("r1", self.quality, 160_000))
+
+        # Assert
+        assert TrafficHourly.objects.get(hour=H10).listened_seconds == 20
+
+    def test_rebuild_hour_where_clip_track_has_a_bitrate_but_no_size_or_duration_should_count_listening(self):
+        # Arrange
+        _surah_track(self.quality, size=0, duration_ms=0, bitrate_kbps=128)
+
+        # Act
+        self._rebuild(_clip_event("r1", self.quality, 160_000))
+
+        # Assert
+        assert TrafficHourly.objects.get(hour=H10).listened_seconds == 10
+
+    def test_rebuild_hour_where_published_clip_track_is_unusable_and_draft_usable_should_count_zero_seconds(self):
+        # Arrange
+        _surah_track(self.quality, size=0)
+        _surah_track(self.quality, size=960_000, bitrate_kbps=128, is_published=False)
+
+        # Act
+        self._rebuild(_clip_event("r1", self.quality, 160_000))
+
+        # Assert
+        assert TrafficHourly.objects.get(hour=H10).listened_seconds == 0
 
     def test_rebuild_hour_where_hour_has_clips_should_add_one_track_query(self):
         # Arrange
@@ -805,23 +866,30 @@ class TestRangeClipRate:
     """The assumption behind a clip's listening time. No database, so it runs wherever ffmpeg does."""
 
     @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is not installed")
-    def test_listened_seconds_where_real_clip_length_should_match_within_two_percent(self):
+    @pytest.mark.parametrize("has_cover", [False, True], ids=["plain", "cover"])
+    def test_listened_seconds_where_real_clip_length_should_match_within_two_percent(self, has_cover):
         # Arrange
         with tempfile.TemporaryDirectory() as folder:
             source, clip = Path(folder, "source.mp3"), Path(folder, "clip.mp3")
-            subprocess.run(
+            _ffmpeg(
                 # fmt: off
-                ["ffmpeg", "-f", "lavfi", "-i", "sine=frequency=440:duration=60", "-ar", "44100", "-ac", "2",
-                 "-c:a", "libmp3lame", "-b:a", "128k", str(source)],
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=60", "-ar", "44100", "-ac", "2",
+                "-c:a", "libmp3lame", "-b:a", "128k", str(source),
                 # fmt: on
-                check=True,
-                capture_output=True,
             )
+            if has_cover:
+                cover, plain = Path(folder, "cover.jpg"), source.rename(Path(folder, "plain.mp3"))
+                noise = "nullsrc=s=600x600,geq=random(1)*255:128:128"
+                _ffmpeg("-f", "lavfi", "-i", noise, "-frames:v", "1", str(cover))
+                _ffmpeg("-i", str(plain), "-i", str(cover), "-map", "0", "-map", "1", "-c", "copy", str(source))
+                assert source.stat().st_size > plain.stat().st_size + cover.stat().st_size
             service = RecitationRangeService()
+            params = service._probe_audio_params(source)
 
             # Act
-            service._run_ffmpeg_cut(source, clip, 10_000, 25_000, service._probe_audio_params(source))
-            estimated_ms = clip.stat().st_size * (60_000 / source.stat().st_size)
+            service._run_ffmpeg_cut(source, clip, 10_000, 25_000, params)
+            rate = TrafficRepository._clip_rate(params["bitrate"] // 1000, 60_000, source.stat().st_size)
+            estimated_ms = clip.stat().st_size * rate
 
         # Assert
         assert estimated_ms == pytest.approx(15_000, rel=0.02)
