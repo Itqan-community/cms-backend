@@ -679,25 +679,6 @@ class TestBackfillDay(BackfillTestCase):
         # Assert
         assert (result.files, result.missing_files, result.errored_files, result.inserted) == (1, 0, 1, 3)
 
-    def test_backfill_day_where_rollups_are_pending_should_stop(self):
-        # Arrange
-        self._import_two_days()
-        LogFileImport.objects.create(
-            key=_key(date(2026, 12, 1)),
-            rows=1,
-            rolled_up=False,
-            first_hour=datetime(2026, 12, 1, tzinfo=UTC),
-            last_hour=datetime(2026, 12, 1, tzinfo=UTC),
-        )
-        before = self._everything()
-
-        # Act
-        with pytest.raises(BackfillError, match="1 imported file"):
-            self._apply()
-
-        # Assert
-        assert self._everything() == before
-
 
 @override_settings(
     ENABLE_USAGE_R2_RECONCILIATION=True,
@@ -859,6 +840,12 @@ class TestBackfillLocks(BackfillTestCase):
         self.depth = len(connection.savepoint_ids)
         self.waits: list[tuple[int, set[int]]] = []  # open savepoints and held locks, at every wait
         self.release_at: tuple[float, str] | None = None
+        self.roll_up_at: float | None = None
+
+    def _add_pending_file(self) -> None:
+        """A file the import stored without updating its rollups yet."""
+        hour = datetime(2026, 12, 1, tzinfo=UTC)
+        LogFileImport.objects.create(key=_key(hour.date()), rows=1, rolled_up=False, first_hour=hour, last_hour=hour)
 
     def _sleep(self, seconds: float) -> None:
         super()._sleep(seconds)
@@ -866,6 +853,8 @@ class TestBackfillLocks(BackfillTestCase):
         if self.release_at and self.clock >= self.release_at[0]:
             _session_lock(self.other, self.release_at[1], release=True)
             self.release_at = None
+        if self.roll_up_at and self.clock >= self.roll_up_at:
+            LogFileImport.objects.update(rolled_up=True)
 
     def _assert_gave_up(self, job: str) -> None:
         """It waited 30 minutes, with no transaction open and only the other job's lock held."""
@@ -938,6 +927,57 @@ class TestBackfillLocks(BackfillTestCase):
         assert self.clock == 60
         assert result.inserted == 3
         assert held_while_writing == [{_LOCK_IDS[job] for job in self.WRITERS}]
+
+    def test_backfill_day_where_rollups_stay_pending_should_give_up_after_30_minutes_and_say_so(self):
+        # Arrange
+        self._add_pending_file()
+        before = self._everything()
+
+        # Act
+        with pytest.raises(BackfillError, match="1 imported file.* not in the rollups after 30 minutes"):
+            self._apply()
+
+        # Assert (no lock is kept while waiting, or the import could never finish them)
+        assert 1790 <= self.clock <= 1810
+        assert len(self.waits) > 100
+        assert all(wait == (0, set()) for wait in self.waits)
+        assert self._everything() == before
+
+    def test_backfill_day_where_pending_rollups_are_finished_should_go_on(self):
+        # Arrange
+        self._add_pending_file()
+        self.roll_up_at = 60
+
+        # Act
+        result = self._apply()
+
+        # Assert
+        assert self.clock == 60
+        assert result.inserted == 3
+
+    def test_backfill_day_where_a_lock_then_rollups_are_waited_for_should_share_one_limit(self):
+        # Arrange
+        self._add_pending_file()
+        _session_lock(self.other, LOGPUSH_JOB)
+        self.release_at = (1200, LOGPUSH_JOB)
+
+        # Act (the error names what it waited for last)
+        with pytest.raises(BackfillError, match="not in the rollups"):
+            self._apply()
+
+        # Assert
+        assert 1790 <= self.clock <= 1810
+
+    def test_rebuild_uniques_where_rollups_are_pending_should_not_wait(self):
+        # Arrange
+        self._add_pending_file()
+
+        # Act
+        rebuilt = rebuild_uniques([date(2026, 10, 1)])
+
+        # Assert
+        assert rebuilt == [date(2026, 10, 1)]
+        assert self.waits == []
 
     def test_backfill_day_where_files_are_read_should_hold_no_lock(self):
         # Arrange
