@@ -8,7 +8,7 @@ from django.utils import timezone
 from django.utils.text import format_lazy
 from django.utils.translation import gettext_lazy as _
 
-from apps.content.models import Asset, AssetAccess, AssetLanguage, AssetVersion, StatusChoice, VersionStateChoice
+from apps.content.models import AssetAccess, AssetLanguage, AssetVersion, StatusChoice, VersionStateChoice
 from apps.content.services.developer_access import DeveloperAccessService
 from apps.core.services.email import email_service
 from apps.usage_tracking.repositories.app_asset_usage import AppAssetUsageRepository
@@ -36,6 +36,12 @@ class AssetVersionNotifier:
             )
         served = DeveloperAccessService().latest_versions([asset_version.asset_id]).get(asset_version.asset_id)
         return served is not None and served.version_id == asset_version.pk
+
+    def _still_announced_to_app_owners(self, asset_version_id: int) -> bool:
+        """Read the asset and version again: the publisher may have restricted the asset or withdrawn
+        the version since the job started, and app owners hold no grant to cover either."""
+        fresh = AssetVersion.objects.select_related("asset", "recitation_quality").filter(pk=asset_version_id).first()
+        return fresh is not None and fresh.asset.is_open_access and self._is_served(fresh)
 
     def notify_new_version(self, asset_version_id: int) -> None:
         logger.info(f"Notifying subscribers [asset_version_id={asset_version_id}]")
@@ -100,9 +106,10 @@ class AssetVersionNotifier:
         for recipients, via_usage in ((holders, False), (users, True)):
             if not recipients:
                 continue
-            # The publisher may have restricted the asset since it was read: app owners hold no grant.
-            if via_usage and not Asset.objects.filter(pk=asset_version.asset_id, is_open_access=True).exists():
-                logger.info(f"Asset no longer open, skipping app owners [asset_version_id={asset_version_id}]")
+            if via_usage and not self._still_announced_to_app_owners(asset_version_id):
+                logger.info(
+                    f"Asset no longer open or version withdrawn, skipping app owners [asset_version_id={asset_version_id}]"
+                )
                 continue
             try:
                 email_service.send_email(
