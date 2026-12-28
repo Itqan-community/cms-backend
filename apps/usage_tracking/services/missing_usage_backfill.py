@@ -61,8 +61,9 @@ _OLD_AYAH_RE = re.compile(
 )
 # The jobs that write or rebuild the same events, rollups and R2 rows: never write alongside them.
 _WRITER_JOBS = (LOGPUSH_JOB, DJANGO_FOLDIN_JOB, MAINTENANCE_JOB, R2_RECONCILIATION_JOB)
-_LOCK_WAIT_SECONDS = 30 * 60
-_LOCK_POLL_SECONDS = 5
+# How long to wait for those jobs, and for the import to finish its rollups.
+_WAIT_SECONDS = 30 * 60
+_WAIT_POLL_SECONDS = 5
 # Seconds to wait before reading a file a second and a third time.
 _READ_RETRY_PAUSES = (1, 3)
 _RAY_ID_BATCH = 5000
@@ -149,8 +150,7 @@ def backfill_day(day: date, *, apply: bool, workers: int) -> DayResult:
     del requests
 
     if apply:
-        with _locked_transaction(repo, _WRITER_JOBS):
-            _refuse_pending_rollups(repo)
+        with _locked_transaction(repo, _WRITER_JOBS, after_rollups=True):
             new = _not_stored(events)
             before, after = _add(repo, day, new, play_window)
     else:
@@ -269,33 +269,41 @@ def _dropped_requests(client: R2LogsClient, key: str) -> list[ParsedRequest] | N
 
 
 @contextmanager
-def _locked_transaction(repo: TrafficRepository, jobs: tuple[str, ...]) -> Iterator[None]:
+def _locked_transaction(
+    repo: TrafficRepository, jobs: tuple[str, ...], *, after_rollups: bool = False
+) -> Iterator[None]:
     """Run the block in one transaction that holds these jobs' locks, all or none, until it ends.
 
-    While a lock is busy, the transaction is rolled back before waiting, so nothing is held between
-    tries. Only a busy lock is tried again: an error in the block rolls back and is raised.
-    `durable` refuses an outer transaction, which would keep the locks and stay open while waiting.
+    With `after_rollups`, also wait until every imported file is in the rollups. The transaction is
+    rolled back before each wait, so nothing is held between tries. Only waiting is tried again: an
+    error in the block rolls back and is raised. `durable` refuses an outer transaction, which would
+    keep the locks and stay open while waiting.
     """
-    deadline = monotonic() + _LOCK_WAIT_SECONDS
+    deadline = monotonic() + _WAIT_SECONDS
     while True:
         with transaction.atomic(durable=True):
-            if repo.try_transaction_locks(jobs):
+            problem = _reason_to_wait(repo, jobs, after_rollups)
+            if problem is None:
                 yield
                 return
             transaction.set_rollback(True)
         if monotonic() >= deadline:
-            raise BackfillError(
-                f"The usage jobs were busy for {_LOCK_WAIT_SECONDS // 60} minutes; run it again when they finish."
-            )
-        sleep(_LOCK_POLL_SECONDS)
+            raise BackfillError(problem)
+        sleep(_WAIT_POLL_SECONDS)
 
 
-def _refuse_pending_rollups(repo: TrafficRepository) -> None:
-    file_ids, _ = repo.pending_rollups()
-    if file_ids:
-        raise BackfillError(
-            f"{len(file_ids)} imported file(s) are not in the rollups yet; let the hourly import finish them first."
+def _reason_to_wait(repo: TrafficRepository, jobs: tuple[str, ...], after_rollups: bool) -> str | None:
+    """Take the locks in the open transaction; returns None, or what the run could not get past."""
+    minutes = _WAIT_SECONDS // 60
+    if not repo.try_transaction_locks(jobs):
+        return f"The usage jobs were busy for {minutes} minutes; run it again when they finish."
+    # Checked under the import's lock, so no new file can become pending before the block ends.
+    if after_rollups and (file_ids := repo.pending_rollups()[0]):
+        return (
+            f"{len(file_ids)} imported file(s) were still not in the rollups after {minutes} minutes; "
+            "let the hourly import finish them first."
         )
+    return None
 
 
 def _not_stored(events: dict[str, TrafficEvent]) -> list[TrafficEvent]:
