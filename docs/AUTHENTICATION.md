@@ -26,7 +26,7 @@ The `cms-api` is designed for **Publishers** and **staff members** who manage th
 - **Headless Mode**: API-first authentication using JWT tokens
 - **Social Authentication**: Login with Google, GitHub, etc.
 - **Email/Password**: Traditional email-based authentication
-- **Multi-Factor Authentication (MFA)**: Optional TOTP, recovery codes, and WebAuthn. Authenticator apps and passkey prompts show the account as "Fanar" (`MFA_TOTP_ISSUER`)
+- **Multi-Factor Authentication (MFA)**: Optional TOTP, recovery codes, and WebAuthn. Authenticator apps and passkey prompts show the account as "Fanar" (`MFA_TOTP_ISSUER`). Passkeys belong to `cms.itqan.dev` (`WEBAUTHN_RP_ID`) and also work on `fanar.itqan.dev`: the server accepts the origins in `WEBAUTHN_RELATED_ORIGINS`, and the browser checks the same list at `https://cms.itqan.dev/.well-known/webauthn`, so that file must stay reachable without a redirect
 - **Session Management**: Track and manage active sessions
 
 ### Authentication Flow
