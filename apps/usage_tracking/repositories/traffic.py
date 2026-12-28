@@ -53,8 +53,12 @@ _HOUR = timedelta(hours=1)
 # Storage URLs are `<CDN host>/media/<file name>` (see `public_media_url`).
 _MEDIA_PREFIX = "/media/"
 _DIMENSION_COLUMNS = ", ".join(TRAFFIC_DIMENSIONS)
-# The constant bitrates an MPEG-1 Layer III file can have.
-_MP3_BITRATES_KBPS = (32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)
+# The constant bitrates an MP3 can have, by its lowest sample rate (MPEG-1, MPEG-2, MPEG-2.5).
+_MP3_BITRATES_KBPS = (
+    (32_000, (32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)),
+    (16_000, (8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)),
+    (0, (8, 16, 24, 32, 40, 48, 56, 64)),
+)
 _METRICS = ("requests", "bytes", "sessions", "listened_seconds")
 
 DimensionKey = tuple[object, ...]
@@ -445,7 +449,13 @@ class TrafficRepository:
             )
             # The last row of a key wins: published over draft, then newest.
             .order_by("is_published", "id").values_list(
-                "asset_id", "quality_id", "surah_number", "bitrate_kbps", "duration_ms", "size_bytes"
+                "asset_id",
+                "quality_id",
+                "surah_number",
+                "bitrate_kbps",
+                "sample_rate_hz",
+                "duration_ms",
+                "size_bytes",
             )
         }
         return {
@@ -456,14 +466,19 @@ class TrafficRepository:
         }
 
     @staticmethod
-    def _clip_rate(bitrate_kbps: int | None, duration_ms: int, size_bytes: int) -> float | None:
+    def _clip_rate(
+        bitrate_kbps: int | None, sample_rate_hz: int | None, duration_ms: int, size_bytes: int
+    ) -> float | None:
         """Milliseconds of audio per byte of a clip cut from a track with these values.
 
-        A clip is encoded at the standard bitrate nearest its source's. The source's duration / size
-        is only the fallback: its size includes the cover image, which clips do not carry.
+        A clip is encoded at its source's sample rate and the nearest bitrate that rate allows; an
+        unknown one is taken as 32 kHz or more. The source's duration / size is only the fallback: its
+        size includes the cover image, which clips do not carry.
         """
         if bitrate_kbps:
-            return 8 / min(_MP3_BITRATES_KBPS, key=lambda standard: abs(standard - bitrate_kbps))
+            sample_rate_hz = sample_rate_hz or 44_100
+            allowed = next(rates for lowest, rates in _MP3_BITRATES_KBPS if sample_rate_hz >= lowest)
+            return 8 / min(allowed, key=lambda standard: abs(standard - bitrate_kbps))
         return duration_ms / size_bytes if duration_ms and size_bytes else None
 
     def _sessions(self, hour: datetime, end: datetime, play_window: timedelta) -> dict[DimensionKey, int]:

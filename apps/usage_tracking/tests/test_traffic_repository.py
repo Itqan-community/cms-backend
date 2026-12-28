@@ -431,6 +431,7 @@ def _surah_track(
     size: int,
     duration_ms: int = 60_000,
     bitrate_kbps: int | None = None,
+    sample_rate_hz: int | None = None,
     is_published: bool = True,
 ) -> RecitationSurahTrack:
     return RecitationSurahTrack.objects.create(
@@ -441,6 +442,7 @@ def _surah_track(
         size_bytes=size,
         duration_ms=duration_ms,
         bitrate_kbps=bitrate_kbps,
+        sample_rate_hz=sample_rate_hz,
         is_published=is_published,
     )
 
@@ -568,6 +570,16 @@ class TestRangeClipListening(BaseTestCase):
 
         # Assert
         assert TrafficHourly.objects.get(hour=H10).listened_seconds == 100
+
+    def test_rebuild_hour_where_clip_track_has_a_low_sample_rate_should_use_its_low_bitrate(self):
+        # Arrange (60 s at 16 kbps; the lowest rate at 44.1 kHz, 32 kbps, would make it 30 s)
+        _surah_track(self.quality, size=120_000, bitrate_kbps=16, sample_rate_hz=22_050)
+
+        # Act
+        self._rebuild(_clip_event("r1", self.quality, 120_000))
+
+        # Assert
+        assert TrafficHourly.objects.get(hour=H10).listened_seconds == 60
 
     def test_rebuild_hour_where_clip_track_bitrate_is_zero_should_use_duration_and_size(self):
         # Arrange
@@ -941,6 +953,26 @@ class TestApplyAddedEvents(BaseTestCase):
 class TestRangeClipRate:
     """The assumption behind a clip's listening time. No database, so it runs wherever ffmpeg does."""
 
+    # Checked against ffmpeg's libmp3lame: the bitrate asked for, and the one the file got.
+    @pytest.mark.parametrize(
+        ("sample_rate_hz", "bitrate_kbps", "encoded_kbps"),
+        [
+            (11_025, 8, 8),
+            (11_025, 136, 64),
+            (16_000, 24, 24),
+            (24_000, 136, 128),
+            (24_000, 144, 144),
+            (32_000, 16, 32),
+            (44_100, 16, 32),
+            (44_100, 144, 128),
+            (None, 16, 32),
+        ],
+    )
+    def test_clip_rate_where_sample_rate_varies_should_use_the_bitrate_the_encoder_picks(
+        self, sample_rate_hz, bitrate_kbps, encoded_kbps
+    ):
+        assert TrafficRepository._clip_rate(bitrate_kbps, sample_rate_hz, 0, 0) == 8 / encoded_kbps
+
     @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is not installed")
     @pytest.mark.parametrize("has_cover", [False, True], ids=["plain", "cover"])
     def test_listened_seconds_where_real_clip_length_should_match_within_two_percent(self, has_cover):
@@ -964,7 +996,7 @@ class TestRangeClipRate:
 
             # Act
             service._run_ffmpeg_cut(source, clip, 10_000, 25_000, params)
-            rate = TrafficRepository._clip_rate(params["bitrate"] // 1000, 60_000, source.stat().st_size)
+            rate = TrafficRepository._clip_rate(params["bitrate"] // 1000, 44_100, 60_000, source.stat().st_size)
             estimated_ms = clip.stat().st_size * rate
 
         # Assert
