@@ -6,7 +6,8 @@ the ones not stored yet and updates their rollups with `apply_added_events`, so 
 counted (listening time above all) stays as it is.
 
 A day is one log folder and one transaction, committed only when the totals moved by exactly what was
-added. A run killed at any point leaves whole days; running the same dates again finishes the rest.
+added. The monthly uniques of a month are rebuilt once the first day of the next one is finished, and
+at the end. If a run stops or is killed, start again from the last finished day: that is always enough.
 """
 
 from __future__ import annotations
@@ -60,6 +61,8 @@ _OLD_AYAH_RE = re.compile(
 _WRITER_JOBS = (LOGPUSH_JOB, DJANGO_FOLDIN_JOB, MAINTENANCE_JOB)
 _LOCK_WAIT_SECONDS = 30 * 60
 _LOCK_POLL_SECONDS = 5
+# Seconds to wait before reading a file a second and a third time.
+_READ_RETRY_PAUSES = (1, 3)
 _RAY_ID_BATCH = 5000
 # The monthly uniques recovered requests can change. Not DOWNLOADERS: only a hand-made `?download` URL
 # on the newer audio names adds a download, and the command names those months.
@@ -93,7 +96,7 @@ class DayResult:
     requests_before: int = 0
     requests_after: int = 0
     play_changes: dict[date, int] = field(default_factory=dict)
-    # Months of every event found, stored or not, so a repeated run can finish the uniques of a killed one.
+    # Months of every event found, stored or not, so repeating a day can finish the uniques of a killed run.
     months: frozenset[date] = frozenset()
     download_months: frozenset[date] = frozenset()
 
@@ -171,12 +174,19 @@ def backfill_day(day: date, *, apply: bool, workers: int) -> DayResult:
     )
 
 
-def rebuild_uniques(months: Iterable[date]) -> None:
-    """Rebuild the monthly uniques recovered requests can change, holding off maintenance (it writes them too)."""
+def rebuild_uniques(months: Iterable[date]) -> list[date]:
+    """Rebuild the monthly uniques recovered requests can change; returns the months rebuilt.
+
+    Holds off maintenance, which writes them too. Leaves out months whose raw events were purged:
+    rebuilding those would erase their counts.
+    """
     repo = TrafficRepository()
     with _locks(repo, (MAINTENANCE_JOB,)):
-        for month in sorted(months):
+        cutoff = retention_cutoff(datetime.now(UTC).date())
+        kept = sorted(month for month in months if month >= cutoff)
+        for month in kept:
             repo.rebuild_month_uniques(month, measures=_MEASURES)
+    return kept
 
 
 def total_problems(
@@ -240,16 +250,21 @@ def _read_dropped_requests(keys: list[str], workers: int) -> tuple[list[ParsedRe
 
 
 def _dropped_requests(client: R2LogsClient, key: str) -> list[ParsedRequest] | None:
-    """The file's dropped requests, or None when it cannot be read to its end."""
-    try:
-        return [
-            request
-            for line in client.iter_lines(key)
-            if (request := parse_line(line)) is not None and was_dropped(request)
-        ]
-    except Exception as exc:  # noqa: BLE001 - any failure means the same: the day is incomplete
-        logger.warning("backfill_missing_usage: could not read %s (%s)", key, type(exc).__name__)
-        return None
+    """The file's dropped requests, or None when no try could read it to its end."""
+    for pause in (*_READ_RETRY_PAUSES, None):
+        try:
+            return [
+                request
+                for line in client.iter_lines(key)
+                if (request := parse_line(line)) is not None and was_dropped(request)
+            ]
+        # Any failure is tried again: a cut connection can look like a corrupt file.
+        except Exception as exc:  # noqa: BLE001
+            if pause is None:
+                logger.warning("backfill_missing_usage: could not read %s (%s)", key, type(exc).__name__)
+            else:
+                sleep(pause)
+    return None
 
 
 @contextmanager

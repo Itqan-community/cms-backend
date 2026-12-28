@@ -8,11 +8,13 @@ from django.core.management import CommandError, call_command
 from django.db import transaction
 from django.db.models import Model
 from django.test import override_settings
+from freezegun import freeze_time
 from model_bakery import baker
 import pytest
 
 from apps.content.models import Asset, CategoryChoice, Qiraah, RecitationQuality, RecitationSurahTrack, Reciter
 from apps.core.tests.base import BaseTestCase
+from apps.usage_tracking.management.commands import backfill_missing_usage
 from apps.usage_tracking.models import (
     LogFileImport,
     TrafficDaily,
@@ -40,6 +42,7 @@ from apps.usage_tracking.services.missing_usage_backfill import (
     Totals,
     backfill_day,
     check_range,
+    rebuild_uniques,
     total_problems,
     was_dropped,
 )
@@ -278,6 +281,9 @@ class BackfillTestCase(BaseTestCase):
         )
         build_client.start()
         self.addCleanup(build_client.stop)
+        sleep = patch.object(missing_usage_backfill, missing_usage_backfill.sleep.__name__)
+        self.sleep = sleep.start()
+        self.addCleanup(sleep.stop)
 
     def _iter_lines(self, key: str) -> Iterator[bytes]:
         if key in self.unreadable:
@@ -497,6 +503,29 @@ class TestBackfillDay(BackfillTestCase):
         # Assert
         assert (result.files, result.missing_files, result.inserted) == (2, 1, 0)
         assert self._everything() == before
+        assert [call.args[0] for call in self.sleep.call_args_list] == [1, 3]
+
+    def test_backfill_day_where_a_file_reads_on_the_third_try_should_use_only_that_try(self):
+        # Arrange (each failed try had already given its first request)
+        self._import(_key(DAY), self._call("c1", _at(DAY, "10:00")), self._call("c2", _at(DAY, "10:00")))
+        tries = []
+
+        def cut_twice(key: str) -> Iterator[bytes]:
+            tries.append(key)
+            yield self.files[key][0]
+            if len(tries) < 3:
+                raise ConnectionResetError
+            yield from self.files[key][1:]
+
+        client = MagicMock(spec=R2LogsClient)
+        client.iter_lines.side_effect = cut_twice
+
+        # Act
+        requests = missing_usage_backfill._dropped_requests(client, _key(DAY))
+
+        # Assert
+        assert [request.ray_id for request in requests] == ["c1", "c2"]
+        assert len(tries) == 3
 
     def test_backfill_day_where_totals_do_not_add_up_should_roll_back(self):
         # Arrange
@@ -658,10 +687,10 @@ class TestBackfillLocks(BackfillTestCase):
         self.held_while_waiting: list[list[str]] = []
         self.clock = 0.0
         self.free_at = float("inf")
+        self.sleep.side_effect = self._sleep
         for owner, attribute, replacement in (
             (TrafficRepository, TrafficRepository.try_lock.__name__, self._try_lock),
             (TrafficRepository, TrafficRepository.unlock.__name__, self.held.remove),
-            (missing_usage_backfill, missing_usage_backfill.sleep.__name__, self._sleep),
             (missing_usage_backfill, missing_usage_backfill.monotonic.__name__, lambda: self.clock),
         ):
             patcher = patch.object(owner, attribute, side_effect=replacement)
@@ -772,11 +801,11 @@ class TestBackfillCommand(BackfillTestCase):
         self.unreadable = {_key(DAY)}
 
         # Act
-        with pytest.raises(CommandError, match="2026-10-19") as error:
+        with pytest.raises(CommandError) as error:
             self._command("--apply", until=NEXT_DAY)
 
         # Assert
-        assert "2026-10-20" not in str(error.value)
+        assert str(error.value) == "Skipped, because files could not be read: 2026-10-19. Run those dates again."
         assert self._rays() == {"p1", "c1", "c3", "p3", "c4"}
 
     def test_command_where_a_day_fails_its_checks_should_stop_and_still_rebuild_months(self):
@@ -787,10 +816,11 @@ class TestBackfillCommand(BackfillTestCase):
         TrafficDaily.objects.filter(day=NEXT_DAY).update(requests=77)
 
         # Act
-        with pytest.raises(CommandError, match="2026-10-20"):
+        with pytest.raises(CommandError, match="Stopped at 2026-10-20") as error:
             self._command("--apply", until=third)
 
         # Assert
+        assert "To go on, start again from the last finished day: --since 2026-10-19." in str(error.value)
         assert self._rays() == {"p1", "p2", "c1", "c2", "t1", "c3"}
         listeners = TrafficMonthlyUniques.objects.get(measure=UniqueMeasure.LISTENERS, scope=UniqueScope.ALL)
         assert (listeners.month, listeners.count) == (date(2026, 10, 1), 1)
@@ -809,6 +839,7 @@ class TestBackfillCommand(BackfillTestCase):
 
         # Assert
         assert "secret" not in str(error.value) + self.out.getvalue()
+        assert "No day was finished: start again with the same dates." in str(error.value)
         assert "c2" not in self._rays()
 
     def test_command_where_nothing_new_is_inserted_should_still_rebuild_only_the_two_measures(self):
@@ -858,8 +889,166 @@ class TestBackfillCommand(BackfillTestCase):
         assert TrafficDaily.objects.get().kind == TrafficKind.GALLERY_DOWNLOAD
         assert "downloaders were not rebuilt for 2026-10" in output
 
+    def test_command_where_the_import_could_not_read_files_should_list_them_and_succeed(self):
+        # Arrange
+        self._import_two_days()
+        for name, day in (("x", DAY), ("y", DAY), ("z", NEXT_DAY)):
+            LogFileImport.objects.create(key=_key(day, name), rows=0, error="EOFError: truncated")
+
+        # Act
+        output = self._command("--apply", until=NEXT_DAY)
+
+        # Assert
+        assert "Files the import itself could not read, left out: 2026-10-19 (2), 2026-10-20 (1)." in output
+        assert {"c2", "c4"} <= self._rays()
+
+    def test_command_where_workers_is_below_one_should_refuse(self):
+        # Act / Assert
+        for workers in ("0", "-1"):
+            with pytest.raises(CommandError, match="--workers must be at least 1"):
+                self._command("--workers", workers)
+
     def test_command_where_range_is_not_allowed_should_read_nothing(self):
         # Act / Assert
         with pytest.raises(CommandError, match="after"):
             self._command("--apply", since=NEXT_DAY, until=DAY)
         missing_usage_backfill._build_client.assert_not_called()
+
+
+class TestBackfillUniquesByMonth(BackfillTestCase):
+    """Uniques are finished month by month, so a stopped run only needs its last finished day again."""
+
+    OCT_30, OCT_31, NOV_1, NOV_2 = (date(2026, 10, 30), date(2026, 10, 31), date(2026, 11, 1), date(2026, 11, 2))
+    OCTOBER, NOVEMBER = date(2026, 10, 1), date(2026, 11, 1)
+
+    def setUp(self):
+        super().setUp()
+        for number, day in enumerate((self.OCT_30, self.OCT_31, self.NOV_1, self.NOV_2)):
+            self._import(
+                _key(day),
+                self._play(f"kept{number}", _at(day, "09:00"), self.flat_uri),
+                self._play(f"new{number}", _at(day, "10:00"), self.quality_uri, ClientIP=f"203.0.113.{number}"),
+            )
+
+    def _run(self, since: date) -> str:
+        return self._command("--apply", since=since, until=self.NOV_2)
+
+    def _clean_run(self) -> list[dict]:
+        with self._undone():
+            self._run(self.OCT_30)
+            return self._everything()
+
+    def _listeners(self) -> dict[date, int]:
+        rows = TrafficMonthlyUniques.objects.filter(measure=UniqueMeasure.LISTENERS, scope=UniqueScope.ALL)
+        return dict(rows.values_list("month", "count"))
+
+    def _kill(self, name: str, when):
+        """Interrupt the run at the first call of this command function for which `when` holds."""
+        real = getattr(backfill_missing_usage, name)
+
+        def run_or_die(first, **kwargs):
+            if when(first):
+                raise KeyboardInterrupt
+            return real(first, **kwargs)
+
+        return patch.object(backfill_missing_usage, name, side_effect=run_or_die)
+
+    def test_command_where_a_month_ends_should_rebuild_it_after_the_first_day_of_the_next(self):
+        # Arrange (November's first folder also holds a request of October's last minute)
+        late = self._play("late", _at(self.OCT_31, "23:59"), self.quality_uri, ClientIP="203.0.113.99")
+        self._import(_key(self.NOV_1, "b"), late)
+        steps = []
+        real_day, real_uniques = backfill_day, rebuild_uniques
+
+        def day_spy(day, **kwargs):
+            steps.append(day)
+            return real_day(day, **kwargs)
+
+        def uniques_spy(months):
+            steps.append(sorted(months))
+            return real_uniques(months)
+
+        # Act
+        with (
+            patch.object(backfill_missing_usage, real_day.__name__, side_effect=day_spy),
+            patch.object(backfill_missing_usage, real_uniques.__name__, side_effect=uniques_spy),
+        ):
+            self._run(self.OCT_30)
+
+        # Assert
+        assert steps == [self.OCT_30, self.OCT_31, self.NOV_1, [self.OCTOBER], self.NOV_2, [self.NOVEMBER]]
+        assert self._listeners() == {self.OCTOBER: 4, self.NOVEMBER: 3}
+
+    def test_command_where_killed_after_the_last_day_of_a_month_should_finish_from_that_day(self):
+        # Arrange
+        clean = self._clean_run()
+        with self._kill(backfill_day.__name__, lambda day: day == self.NOV_1), pytest.raises(KeyboardInterrupt):
+            self._run(self.OCT_30)
+        assert "new1" in self._rays()
+        assert "new2" not in self._rays()
+        assert self._listeners() == {}
+
+        # Act
+        self._run(self.OCT_31)
+
+        # Assert
+        assert self._everything() == clean
+
+    def test_command_where_killed_after_the_first_day_of_a_month_should_finish_from_that_day(self):
+        # Arrange
+        clean = self._clean_run()
+        with self._kill(rebuild_uniques.__name__, lambda months: True), pytest.raises(KeyboardInterrupt):
+            self._run(self.OCT_30)
+        assert "new2" in self._rays()
+        assert self._listeners() == {}
+
+        # Act
+        self._run(self.NOV_1)
+
+        # Assert
+        assert self._everything() == clean
+
+    def test_command_where_the_first_day_of_a_month_is_skipped_should_still_finish_the_month_before(self):
+        # Arrange: killed on the next day, whose own month and day before are both November
+        self.unreadable = {_key(self.NOV_1)}
+        with self._kill(backfill_day.__name__, lambda day: day == self.NOV_2), pytest.raises(KeyboardInterrupt):
+            # Act
+            self._run(self.OCT_30)
+
+        # Assert
+        assert self._listeners() == {self.OCTOBER: 3}
+
+    def test_command_where_uniques_fail_should_stop_there_and_not_try_them_again(self):
+        # Arrange
+        failure = BackfillError("The usage jobs were busy")
+
+        # Act
+        with (
+            patch.object(backfill_missing_usage, rebuild_uniques.__name__, side_effect=failure) as rebuild,
+            pytest.raises(CommandError) as error,
+        ):
+            self._run(self.OCT_30)
+
+        # Assert
+        rebuild.assert_called_once()
+        assert "new3" not in self._rays()
+        assert str(error.value).splitlines() == [
+            "Stopped: the monthly uniques were not rebuilt. The usage jobs were busy",
+            "To go on, start again from the last finished day: --since 2026-11-01.",
+        ]
+
+    @override_settings(USAGE_EVENT_RETENTION_MONTHS=1)
+    def test_command_where_the_month_before_the_range_was_purged_should_leave_its_uniques(self):
+        # Arrange
+        TrafficEvent.objects.filter(occurred_at__lt=datetime(2026, 11, 1, tzinfo=UTC)).delete()
+        TrafficMonthlyUniques.objects.create(
+            month=self.OCTOBER, scope=UniqueScope.ALL, scope_id=0, measure=UniqueMeasure.LISTENERS, count=500
+        )
+
+        # Act
+        with freeze_time("2026-12-28"):
+            output = self._run(self.NOV_1)
+
+        # Assert
+        assert self._listeners() == {self.OCTOBER: 500, self.NOVEMBER: 3}
+        assert "2026-10" not in output
