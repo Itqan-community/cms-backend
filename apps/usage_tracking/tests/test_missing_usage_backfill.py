@@ -1168,6 +1168,7 @@ class TestBackfillCommand(BackfillTestCase):
 
         # Assert
         assert str(error.value) == "Skipped, because files could not be read: 2026-10-19. Run those dates again."
+        assert "2026-10-19: 1 file(s), 1 unreadable; day skipped" in self.out.getvalue()
         assert self._rays() == {"p1", "c1", "c3", "p3", "c4"}
 
     def test_command_where_a_day_fails_its_checks_should_stop_and_still_rebuild_months(self):
