@@ -5,7 +5,8 @@ import io
 from unittest.mock import MagicMock, patch
 
 from django.core.management import CommandError, call_command
-from django.db import transaction
+from django.db import connection, connections, transaction
+from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.models import Model
 from django.test import override_settings
 from freezegun import freeze_time
@@ -27,6 +28,7 @@ from apps.usage_tracking.models import (
     UniqueScope,
 )
 from apps.usage_tracking.repositories.traffic import (
+    _LOCK_IDS,
     DJANGO_FOLDIN_JOB,
     LOGPUSH_JOB,
     MAINTENANCE_JOB,
@@ -281,9 +283,25 @@ class BackfillTestCase(BaseTestCase):
         )
         build_client.start()
         self.addCleanup(build_client.stop)
-        sleep = patch.object(missing_usage_backfill, missing_usage_backfill.sleep.__name__)
+        # Waiting moves a fake clock, so a test never waits for real.
+        self.clock = 0.0
+        sleep = patch.object(missing_usage_backfill, missing_usage_backfill.sleep.__name__, side_effect=self._sleep)
         self.sleep = sleep.start()
         self.addCleanup(sleep.stop)
+        clock = patch.object(
+            missing_usage_backfill, missing_usage_backfill.monotonic.__name__, side_effect=lambda: self.clock
+        )
+        clock.start()
+        self.addCleanup(clock.stop)
+        # A test's transaction never ends, so neither would these locks: TestBackfillLocks takes the real ones.
+        self.lock_patch = patch.object(
+            TrafficRepository, TrafficRepository.try_transaction_locks.__name__, return_value=True
+        )
+        self.try_locks = self.lock_patch.start()
+        self.addCleanup(self.lock_patch.stop)
+
+    def _sleep(self, seconds: float) -> None:
+        self.clock += seconds
 
     def _iter_lines(self, key: str) -> Iterator[bytes]:
         if key in self.unreadable:
@@ -352,7 +370,9 @@ class BackfillTestCase(BaseTestCase):
     @contextmanager
     def _undone(self):
         """Run a block and undo everything it wrote."""
-        with transaction.atomic():
+        block = transaction.atomic()
+        block._from_testcase = True  # like the test's own transaction, it may hold durable ones
+        with block:
             yield
             transaction.set_rollback(True)
 
@@ -481,11 +501,10 @@ class TestBackfillDay(BackfillTestCase):
         before = self._everything()
 
         # Act
-        with patch.object(TrafficRepository, TrafficRepository.try_lock.__name__) as try_lock:
-            result = backfill_day(DAY, apply=False, workers=2)
+        result = backfill_day(DAY, apply=False, workers=2)
 
         # Assert
-        try_lock.assert_not_called()
+        self.try_locks.assert_not_called()
         assert (result.files, result.found, result.stored, result.inserted) == (2, 4, 1, 0)
         assert result.new_by_kind == {TrafficKind.API_CALL: 2, TrafficKind.AUDIO_SURAH: 1}
         assert self._everything() == before
@@ -536,14 +555,12 @@ class TestBackfillDay(BackfillTestCase):
         # Act
         with (
             patch.object(TrafficRepository, real.__name__, autospec=True, side_effect=lambda *a: real(*a)[1:]),
-            patch.object(TrafficRepository, TrafficRepository.unlock.__name__) as unlock,
             pytest.raises(BackfillError, match="requests"),
         ):
             self._apply()
 
         # Assert
         assert self._everything() == before
-        assert unlock.call_count == 3
 
     def test_backfill_day_where_fewer_rows_are_inserted_should_roll_back(self):
         # Arrange
@@ -676,60 +693,107 @@ class TestBackfillDay(BackfillTestCase):
         assert self._everything() == before
 
 
+def _locks_held(database: BaseDatabaseWrapper) -> set[int]:
+    """Ids of the job locks any connection holds in this database, as `database` sees them."""
+    with database.cursor() as cursor:
+        cursor.execute(
+            "SELECT (classid::bigint << 32) | objid::bigint FROM pg_locks WHERE locktype = 'advisory' AND granted "
+            "AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+        )
+        return {lock_id for (lock_id,) in cursor.fetchall()} & set(_LOCK_IDS.values())
+
+
+def _session_lock(database: BaseDatabaseWrapper, job: str, *, release: bool = False) -> None:
+    """Take or release a job's lock as the job itself does: for the session, not the transaction."""
+    function = "pg_advisory_unlock" if release else "pg_try_advisory_lock"
+    with database.cursor() as cursor:
+        cursor.execute(f"SELECT {function}(%s)", [_LOCK_IDS[job]])  # noqa: S608 - one of two constants
+        assert cursor.fetchone() == (True,)
+
+
 class TestBackfillLocks(BackfillTestCase):
-    """Advisory locks are re-entrant in one session, so another holder is simulated."""
+    """The real locks, with a second database connection as the other job."""
+
+    WRITERS = (LOGPUSH_JOB, DJANGO_FOLDIN_JOB, MAINTENANCE_JOB)
 
     def setUp(self):
         super().setUp()
+        self.lock_patch.stop()
         self._import_two_days()
-        self.held: list[str] = []
-        self.busy = {MAINTENANCE_JOB}
-        self.held_while_waiting: list[list[str]] = []
-        self.clock = 0.0
-        self.free_at = float("inf")
-        self.sleep.side_effect = self._sleep
-        for owner, attribute, replacement in (
-            (TrafficRepository, TrafficRepository.try_lock.__name__, self._try_lock),
-            (TrafficRepository, TrafficRepository.unlock.__name__, self.held.remove),
-            (missing_usage_backfill, missing_usage_backfill.monotonic.__name__, lambda: self.clock),
-        ):
-            patcher = patch.object(owner, attribute, side_effect=replacement)
-            patcher.start()
-            self.addCleanup(patcher.stop)
-
-    def _try_lock(self, job: str) -> bool:
-        if job in self.busy and self.clock < self.free_at:
-            return False
-        self.held.append(job)
-        return True
+        self.other = connection.copy()
+        self.addCleanup(self.other.close)
+        self.depth = len(connection.savepoint_ids)
+        self.waits: list[tuple[int, set[int]]] = []  # open savepoints and held locks, at every wait
+        self.release_at: tuple[float, str] | None = None
 
     def _sleep(self, seconds: float) -> None:
-        self.held_while_waiting.append(list(self.held))
-        self.clock += seconds
+        super()._sleep(seconds)
+        self.waits.append((len(connection.savepoint_ids) - self.depth, _locks_held(self.other)))
+        if self.release_at and self.clock >= self.release_at[0]:
+            _session_lock(self.other, self.release_at[1], release=True)
+            self.release_at = None
 
-    def test_backfill_day_where_a_job_keeps_its_lock_should_give_up_after_30_minutes(self):
-        # Arrange
+    def _assert_gave_up(self, job: str) -> None:
+        """It waited 30 minutes, with no transaction open and only the other job's lock held."""
+        assert 1790 <= self.clock <= 1810
+        assert len(self.waits) > 100
+        assert all(wait == (0, {_LOCK_IDS[job]}) for wait in self.waits)
+        assert _locks_held(self.other) == {_LOCK_IDS[job]}
+
+    def test_backfill_day_where_another_connection_keeps_a_jobs_lock_should_give_up_after_30_minutes(self):
+        for job in self.WRITERS:
+            with self.subTest(job=job):
+                # Arrange
+                self.clock, self.waits = 0.0, []
+                before = self._everything()
+                _session_lock(self.other, job)
+
+                # Act
+                with pytest.raises(BackfillError, match="usage jobs were busy for 30 minutes"):
+                    self._apply()
+
+                # Assert
+                self._assert_gave_up(job)
+                assert self._everything() == before
+                _session_lock(self.other, job, release=True)
+
+    def test_backfill_day_where_our_own_connection_holds_a_jobs_lock_should_give_up(self):
+        # Arrange (behind a pooler the job's session and our transaction can share a server connection)
         before = self._everything()
+        _session_lock(connection, MAINTENANCE_JOB)
+        self.addCleanup(_session_lock, connection, MAINTENANCE_JOB, release=True)
 
         # Act
-        with pytest.raises(BackfillError, match="30 minutes"):
+        with pytest.raises(BackfillError, match="usage jobs were busy"):
             self._apply()
 
-        # Assert (nothing was held between tries, nor at the end)
-        assert 1790 <= self.clock <= 1810
-        assert len(self.held_while_waiting) > 100
-        assert not any(self.held_while_waiting)
-        assert self.held == []
+        # Assert
+        self._assert_gave_up(MAINTENANCE_JOB)
         assert self._everything() == before
 
-    def test_backfill_day_where_the_lock_is_freed_should_hold_all_three_while_writing(self):
+    def test_backfill_day_where_a_lock_is_taken_after_the_check_should_keep_none(self):
+        # Arrange (the check sees no lock, then taking the last one fails)
+        _session_lock(self.other, self.WRITERS[-1])
+
+        # Act
+        with (
+            patch.object(TrafficRepository, TrafficRepository._any_lock_held.__name__, return_value=False),
+            pytest.raises(BackfillError, match="usage jobs were busy"),
+        ):
+            self._apply()
+
+        # Assert
+        self._assert_gave_up(self.WRITERS[-1])
+
+    def test_backfill_day_where_the_lock_is_freed_should_hold_every_lock_while_writing(self):
         # Arrange
-        self.free_at = 60
+        _session_lock(self.other, LOGPUSH_JOB)
+        self.release_at = (60, LOGPUSH_JOB)
         held_while_writing = []
         real = TrafficRepository.apply_added_events
 
         def spy(repo, added, window):
-            held_while_writing.extend(self.held)
+            held_while_writing.append(_locks_held(self.other))
             real(repo, added, window)
 
         # Act
@@ -737,27 +801,151 @@ class TestBackfillLocks(BackfillTestCase):
             result = self._apply()
 
         # Assert
+        assert self.clock == 60
         assert result.inserted == 3
-        assert set(held_while_writing) == {LOGPUSH_JOB, DJANGO_FOLDIN_JOB, MAINTENANCE_JOB}
-        assert self.held == []
+        assert held_while_writing == [{_LOCK_IDS[job] for job in self.WRITERS}]
 
     def test_backfill_day_where_files_are_read_should_hold_no_lock(self):
         # Arrange
-        self.busy = set()
-        held_while_reading = []
-        real = missing_usage_backfill.parse_line
+        held = []
+        real = missing_usage_backfill._read_dropped_requests
 
-        def spy(line):
-            held_while_reading.append(list(self.held))
-            return real(line)
+        def spy(keys, workers):
+            found = real(keys, workers)
+            held.append((len(connection.savepoint_ids) - self.depth, _locks_held(self.other)))
+            return found
 
         # Act
         with patch.object(missing_usage_backfill, real.__name__, side_effect=spy):
             self._apply()
 
         # Assert
-        assert len(held_while_reading) == 5
-        assert not any(held_while_reading)
+        assert held == [(0, set())]
+
+    def test_rebuild_uniques_where_maintenance_runs_should_wait_then_hold_its_lock_for_every_month(self):
+        # Arrange
+        _session_lock(self.other, MAINTENANCE_JOB)
+        self.release_at = (10, MAINTENANCE_JOB)
+        months = [date(2026, 10, 1), date(2026, 11, 1)]
+        steps = []
+        real = TrafficRepository.rebuild_month_uniques
+
+        def spy(repo, month, **options):
+            real(repo, month, **options)
+            steps.append((month, len(connection.savepoint_ids) - self.depth, _locks_held(self.other)))
+
+        # Act
+        with patch.object(TrafficRepository, real.__name__, autospec=True, side_effect=spy):
+            rebuilt = rebuild_uniques(months)
+
+        # Assert
+        assert rebuilt == months
+        assert self.clock == 10
+        assert steps == [(month, 1, {_LOCK_IDS[MAINTENANCE_JOB]}) for month in months]
+        assert TrafficMonthlyUniques.objects.filter(month=months[0]).exists()
+
+    def test_rebuild_uniques_where_a_month_fails_should_undo_the_months_before_it(self):
+        # Arrange
+        real = TrafficRepository.rebuild_month_uniques
+
+        def fail_on_november(repo, month, **options):
+            real(repo, month, **options)
+            if month == date(2026, 11, 1):
+                raise RuntimeError
+
+        # Act
+        with (
+            patch.object(TrafficRepository, real.__name__, autospec=True, side_effect=fail_on_november),
+            pytest.raises(RuntimeError),
+        ):
+            rebuild_uniques([date(2026, 10, 1), date(2026, 11, 1)])
+
+        # Assert
+        assert not TrafficMonthlyUniques.objects.exists()
+        assert _locks_held(self.other) == set()
+
+
+class TestBackfillLocksCommitted(BackfillTestCase):
+    """Real commits: the default connection is replaced by one outside the test's transaction.
+
+    That connection sees no test data and must write none.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.lock_patch.stop()
+        self.other = connection.copy()
+        self.addCleanup(self.other.close)
+        original = connections["default"]
+        committing = connection.copy()
+        connections["default"] = committing
+        self.addCleanup(committing.close)
+        self.addCleanup(connections.__setitem__, "default", original)
+        self.in_transaction: list[bool] = []
+
+    def _sleep(self, seconds: float) -> None:
+        super()._sleep(seconds)
+        self.in_transaction.append(connection.in_atomic_block)
+
+    def test_backfill_day_where_it_commits_should_release_its_locks(self):
+        # Arrange
+        held = []
+        real = missing_usage_backfill._add
+
+        def spy(*args):
+            held.append(_locks_held(self.other))
+            return real(*args)
+
+        # Act (a leaked lock would make the second day wait)
+        with patch.object(missing_usage_backfill, real.__name__, side_effect=spy):
+            for day in (DAY, NEXT_DAY):
+                self._apply(day)
+
+        # Assert
+        assert held == [{_LOCK_IDS[job] for job in TestBackfillLocks.WRITERS}] * 2
+        assert _locks_held(self.other) == set()
+        self.sleep.assert_not_called()
+
+    def test_backfill_day_where_writing_fails_should_release_its_locks_and_not_retry(self):
+        for error in (RuntimeError("broken"), BackfillError("does not add up")):
+            with self.subTest(error=error):
+                # Act
+                with (
+                    patch.object(
+                        missing_usage_backfill, missing_usage_backfill._add.__name__, side_effect=error
+                    ) as add,
+                    pytest.raises(type(error), match=str(error)),
+                ):
+                    self._apply()
+
+                # Assert
+                add.assert_called_once()
+                self.sleep.assert_not_called()
+                assert _locks_held(self.other) == set()
+                assert not connection.in_atomic_block
+
+    def test_backfill_day_where_it_waits_should_have_no_transaction_open(self):
+        # Arrange
+        _session_lock(self.other, LOGPUSH_JOB)
+
+        # Act
+        with pytest.raises(BackfillError, match="usage jobs were busy"):
+            self._apply()
+
+        # Assert
+        assert len(self.in_transaction) > 100
+        assert not any(self.in_transaction)
+
+    def test_backfill_day_where_called_inside_a_transaction_should_refuse(self):
+        # Act / Assert (its locks would outlive it, and it would wait inside that transaction)
+        with transaction.atomic(), pytest.raises(RuntimeError, match="durable"):
+            self._apply()
+
+    def test_try_transaction_locks_where_no_transaction_is_open_should_raise(self):
+        # Act / Assert
+        with pytest.raises(transaction.TransactionManagementError):
+            self.repo.try_transaction_locks([LOGPUSH_JOB])
+        assert _locks_held(self.other) == set()
 
 
 class TestBackfillCommand(BackfillTestCase):

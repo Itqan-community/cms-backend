@@ -147,11 +147,10 @@ def backfill_day(day: date, *, apply: bool, workers: int) -> DayResult:
     del requests
 
     if apply:
-        with _locks(repo, _WRITER_JOBS):
+        with _locked_transaction(repo, _WRITER_JOBS):
             _refuse_pending_rollups(repo)
-            with transaction.atomic():
-                new = _not_stored(events)
-                before, after = _add(repo, day, new, play_window)
+            new = _not_stored(events)
+            before, after = _add(repo, day, new, play_window)
     else:
         new = _not_stored(events)
         before = after = _daily_totals(_affected_days(day, new, play_window))
@@ -177,11 +176,11 @@ def backfill_day(day: date, *, apply: bool, workers: int) -> DayResult:
 def rebuild_uniques(months: Iterable[date]) -> list[date]:
     """Rebuild the monthly uniques recovered requests can change; returns the months rebuilt.
 
-    Holds off maintenance, which writes them too. Leaves out months whose raw events were purged:
-    rebuilding those would erase their counts.
+    All months or none, in one transaction that holds off maintenance, which writes them too. Leaves out
+    months whose raw events were purged: rebuilding those would erase their counts.
     """
     repo = TrafficRepository()
-    with _locks(repo, (MAINTENANCE_JOB,)):
+    with _locked_transaction(repo, (MAINTENANCE_JOB,)):
         cutoff = retention_cutoff(datetime.now(UTC).date())
         kept = sorted(month for month in months if month >= cutoff)
         for month in kept:
@@ -268,32 +267,25 @@ def _dropped_requests(client: R2LogsClient, key: str) -> list[ParsedRequest] | N
 
 
 @contextmanager
-def _locks(repo: TrafficRepository, jobs: tuple[str, ...]) -> Iterator[None]:
-    """Hold these jobs' locks: all or none, so waiting for one job never blocks the others."""
+def _locked_transaction(repo: TrafficRepository, jobs: tuple[str, ...]) -> Iterator[None]:
+    """Run the block in one transaction that holds these jobs' locks, all or none, until it ends.
+
+    While a lock is busy, the transaction is rolled back before waiting, so nothing is held between
+    tries. Only a busy lock is tried again: an error in the block rolls back and is raised.
+    `durable` refuses an outer transaction, which would keep the locks and stay open while waiting.
+    """
     deadline = monotonic() + _LOCK_WAIT_SECONDS
-    while not _try_locks(repo, jobs):
+    while True:
+        with transaction.atomic(durable=True):
+            if repo.try_transaction_locks(jobs):
+                yield
+                return
+            transaction.set_rollback(True)
         if monotonic() >= deadline:
             raise BackfillError(
                 f"The usage jobs were busy for {_LOCK_WAIT_SECONDS // 60} minutes; run it again when they finish."
             )
         sleep(_LOCK_POLL_SECONDS)
-    try:
-        yield
-    finally:
-        _unlock(repo, jobs)
-
-
-def _try_locks(repo: TrafficRepository, jobs: tuple[str, ...]) -> bool:
-    for index, job in enumerate(jobs):
-        if not repo.try_lock(job):
-            _unlock(repo, jobs[:index])
-            return False
-    return True
-
-
-def _unlock(repo: TrafficRepository, jobs: tuple[str, ...]) -> None:
-    for job in reversed(jobs):
-        repo.unlock(job)
 
 
 def _refuse_pending_rollups(repo: TrafficRepository) -> None:
