@@ -443,6 +443,9 @@ MFA_TOTP_ISSUER = "Fanar"
 
 # WebAuthn Configuration
 WEBAUTHN_RP_ID = config("WEBAUTHN_RP_ID", default="localhost")
+# Web origins outside the RP ID's domain that may use its passkeys (see apps/users/webauthn.py). Keep in step
+# with the frontend's public/.well-known/webauthn, which browsers read from https://<WEBAUTHN_RP_ID>.
+WEBAUTHN_RELATED_ORIGINS: list[str] = []
 
 SOCIALACCOUNT_PROVIDERS = {
     "google": {
