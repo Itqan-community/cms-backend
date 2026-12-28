@@ -2,6 +2,7 @@ from datetime import date, timedelta
 
 from django.core import mail
 from django.utils import timezone
+from freezegun import freeze_time
 from model_bakery import baker
 
 from apps.content.models import (
@@ -9,10 +10,14 @@ from apps.content.models import (
     AssetAccess,
     AssetAccessRequest,
     AssetVersion,
+    Qiraah,
+    RecitationQuality,
+    Reciter,
     StatusChoice,
     VersionStateChoice,
 )
 from apps.content.repositories.asset_content import AssetContentRepository
+from apps.content.repositories.recitation_version import RecitationVersionRepository
 from apps.content.services.asset_version_notifier import AssetVersionNotifier
 from apps.core.tests.base import BaseTestCase
 from apps.usage_tracking.models import TrafficDaily, TrafficHourly, TrafficKind
@@ -220,6 +225,44 @@ class TestAssetVersionNotifierAppUsers(BaseTestCase):
 
         # Assert
         self.assertEqual([], mail.outbox)
+
+    def test_notify_new_version_where_recitation_has_a_later_quality_should_email_app_owners(self):
+        # Arrange: the source quality's update is announced after a generated copy published later
+        asset = baker.make(
+            Asset,
+            name="Open Recitation",
+            category="recitation",
+            status=StatusChoice.READY,
+            is_open_access=True,
+            reciter=baker.make(Reciter, name="Notifier Reciter", slug="notifier-reciter-2"),
+            qiraah=baker.make(Qiraah, name="Notifier Qiraah 2"),
+            riwayah=None,
+        )
+        asset.get_or_create_source_language()
+        source = RecitationQuality.objects.get(asset=asset, is_default=True)
+        copy = RecitationQuality.objects.create(asset=asset, name="64 kbps", name_en="64 kbps", generated_from=source)
+        repo = RecitationVersionRepository()
+        with freeze_time(timezone.now() - timedelta(hours=2)):
+            old = AssetVersion.objects.create(
+                asset=asset, recitation_quality=source, name="1.0", state=VersionStateChoice.PUBLISHED
+            )
+            repo.set_published_version(source, old, reason="")
+        with freeze_time(timezone.now() - timedelta(hours=1)):
+            version = AssetVersion.objects.create(
+                asset=asset, recitation_quality=source, name="1.1", state=VersionStateChoice.PUBLISHED
+            )
+            repo.set_published_version(source, version, reason="")
+        copied = AssetVersion.objects.create(
+            asset=asset, recitation_quality=copy, name="1.1", state=VersionStateChoice.PUBLISHED
+        )
+        repo.set_published_version(copy, copied, reason="")
+        self._used_by(baker.make(User, email="listener@example.com", preferred_language=LanguageChoice.ENGLISH), asset)
+
+        # Act
+        AssetVersionNotifier().notify_new_version(version.pk)
+
+        # Assert
+        self.assertEqual(["listener@example.com"], [m.to[0] for m in mail.outbox])
 
     def test_notify_new_version_where_restricted_asset_used_without_grant_should_not_email(self):
         # Arrange

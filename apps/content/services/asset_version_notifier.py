@@ -7,7 +7,7 @@ from django.utils import timezone
 from django.utils.text import format_lazy
 from django.utils.translation import gettext_lazy as _
 
-from apps.content.models import AssetAccess, AssetVersion, StatusChoice, VersionStateChoice
+from apps.content.models import AssetAccess, AssetLanguage, AssetVersion, StatusChoice, VersionStateChoice
 from apps.content.services.developer_access import DeveloperAccessService
 from apps.core.services.email import email_service
 from apps.usage_tracking.repositories.app_asset_usage import AppAssetUsageRepository
@@ -18,7 +18,21 @@ logger = logging.getLogger(__name__)
 class AssetVersionNotifier:
     @staticmethod
     def _is_served(asset_version: AssetVersion) -> bool:
-        """Whether consumers are served this version now (it may have been withdrawn since the job was queued)."""
+        """Whether consumers are served this version now (it may have been withdrawn since the job was queued).
+
+        A recitation serves each visible quality's published version, so its own quality decides:
+        a later quality (a generated bitrate copy, say) does not unserve it.
+        """
+        if asset_version.recitation_quality_id:
+            quality = asset_version.recitation_quality
+            asset = asset_version.asset
+            return (
+                quality.is_visible
+                and quality.published_version_id == asset_version.pk
+                and AssetLanguage.objects.filter(
+                    asset_id=asset.pk, language=asset.language, status=StatusChoice.READY
+                ).exists()
+            )
         served = DeveloperAccessService().latest_versions([asset_version.asset_id]).get(asset_version.asset_id)
         return served is not None and served.version_id == asset_version.pk
 
