@@ -11,7 +11,6 @@ answered it from its cache or not; a failed call stays one event without an asse
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 import gzip
@@ -23,8 +22,8 @@ import zlib
 from django.conf import settings
 
 from apps.content.models import Asset, AssetVersion
-from apps.usage_tracking.models import COUNTED_STATUSES, INSTALL_KINDS, TrafficEvent, TrafficSource
-from apps.usage_tracking.repositories.traffic import LOGPUSH_JOB, TrafficRepository, floor_hour
+from apps.usage_tracking.models import COUNTED_STATUSES, TrafficEvent, TrafficSource
+from apps.usage_tracking.repositories.traffic import LOGPUSH_JOB, TrafficRepository, touched_hours
 from apps.usage_tracking.services.logpush_parser import TENANT_PREFIX, ParsedRequest, parse_lines
 from apps.usage_tracking.services.r2_logs_client import R2LogsClient
 from apps.usage_tracking.services.traffic_classify import channel_for, is_bot_user_agent, platform_for, ua_family
@@ -33,7 +32,6 @@ from apps.usage_tracking.services.usage_apps import slug_ids
 
 logger = logging.getLogger(__name__)
 
-_HOUR = timedelta(hours=1)
 # Folders older than the watermark day minus this are assumed complete.
 _RELIST_DAYS = 1
 _DAY_FOLDER_RE = re.compile(r"^\d{8}/$")
@@ -145,24 +143,6 @@ def build_events(parsed: list[ParsedRequest]) -> list[TrafficEvent]:
     if missing_ip:
         logger.warning("import_logpush: %d request(s) without ClientIP; each counts as its own listener", missing_ip)
     return events
-
-
-def touched_hours(events: Iterable[TrafficEvent], play_window: timedelta) -> set[datetime]:
-    """Hours whose rollups change when these events are added."""
-    hours: set[datetime] = set()
-    for event in events:
-        hour = floor_hour(event.occurred_at)
-        hours.add(hour)
-        if event.kind in INSTALL_KINDS:
-            # An earlier install moves "first of the day" out of later hours of the same day.
-            day_end = datetime.combine(hour.date() + timedelta(days=1), time.min, tzinfo=UTC)
-            next_hour = hour + _HOUR
-            while next_hour < day_end:
-                hours.add(next_hour)
-                next_hour += _HOUR
-        elif event.occurred_at >= hour + _HOUR - play_window:
-            hours.add(hour + _HOUR)  # a play may continue into the next hour
-    return hours
 
 
 def _build_client() -> R2LogsClient:

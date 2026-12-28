@@ -8,7 +8,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from time import monotonic
 
 from django.db import connection, transaction
-from django.db.models import Count, Sum
+from django.db.models import Count, Q, QuerySet, Sum
 from django.db.models.functions import TruncHour
 
 from apps.content.models import Asset, RecitationAyahTiming, RecitationSurahTrack
@@ -53,12 +53,47 @@ _HOUR = timedelta(hours=1)
 # Storage URLs are `<CDN host>/media/<file name>` (see `public_media_url`).
 _MEDIA_PREFIX = "/media/"
 _DIMENSION_COLUMNS = ", ".join(TRAFFIC_DIMENSIONS)
+_METRICS = ("requests", "bytes", "sessions", "listened_seconds")
 
 DimensionKey = tuple[object, ...]
+# (kind, asset id); the asset is None for list calls and publisher-site calls.
+KindAsset = tuple[str, int | None]
 
 
 def floor_hour(value: datetime) -> datetime:
     return value.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+
+
+def touched_hours(events: Iterable[TrafficEvent], play_window: timedelta) -> set[datetime]:
+    """Hours whose rollups change when these events are added."""
+    hours: set[datetime] = set()
+    for event in events:
+        hour = floor_hour(event.occurred_at)
+        hours.add(hour)
+        if event.kind in INSTALL_KINDS:
+            # An earlier install moves "first of the day" out of later hours of the same day.
+            day_end = datetime.combine(hour.date() + timedelta(days=1), time.min, tzinfo=UTC)
+            next_hour = hour + _HOUR
+            while next_hour < day_end:
+                hours.add(next_hour)
+                next_hour += _HOUR
+        elif event.occurred_at >= hour + _HOUR - play_window:
+            hours.add(hour + _HOUR)  # a play may continue into the next hour
+    return hours
+
+
+def _kind_asset_filter(pairs: set[KindAsset]) -> Q:
+    """Rollup rows of exactly these pairs (`IN` alone never matches a NULL asset)."""
+    assets_by_kind: dict[str, set[int | None]] = defaultdict(set)
+    for kind, asset_id in pairs:
+        assets_by_kind[kind].add(asset_id)
+    condition = Q(pk__in=[])  # no pairs match nothing, not everything
+    for kind, assets in assets_by_kind.items():
+        matches_asset = Q(asset_id__in=assets - {None})
+        if None in assets:
+            matches_asset |= Q(asset_id__isnull=True)
+        condition |= Q(kind=kind) & matches_asset
+    return condition
 
 
 def _month_start(month: date) -> datetime:
@@ -207,15 +242,87 @@ class TrafficRepository:
                 break
             day_hours = sorted(by_day[day])
             with transaction.atomic():
-                with connection.cursor() as cursor:
-                    cursor.execute("SELECT pg_advisory_xact_lock(%s)", [_ROLLUP_DAY_LOCK_BASE + day.toordinal()])
+                self._lock_day(day)
                 for hour in day_hours:
                     self._rebuild_hourly(hour, play_window)
                 self._rebuild_day(day)
             rebuilt.extend(day_hours)
         return rebuilt
 
+    def apply_added_events(self, added: list[TrafficEvent], play_window: timedelta) -> None:
+        """Update the rollups for events just inserted, without losing listening time already counted.
+
+        Unlike `rebuild_hours`, which prices every event with today's tracks, this keeps the stored
+        `listened_seconds` (their tracks may be replaced or deleted since) and adds only the seconds
+        of `added`. Requests, bytes and sessions are recalculated: a late request can join, or move,
+        a play already counted. Only rows of the (kind, asset) pairs in `added` change.
+
+        `added` must hold only events the caller really inserted and has not applied before: passing
+        an event that is already counted adds its listening time twice.
+
+        One transaction per day, oldest first, under the same day lock as `rebuild_hours`.
+        """
+        events_by_pair: dict[KindAsset, list[TrafficEvent]] = defaultdict(list)
+        ray_ids_by_hour: dict[datetime, list[str]] = defaultdict(list)
+        for event in added:
+            events_by_pair[(event.kind, event.asset_id)].append(event)
+            ray_ids_by_hour[floor_hour(event.occurred_at)].append(event.ray_id)
+        pairs_by_day: dict[date, dict[datetime, set[KindAsset]]] = defaultdict(lambda: defaultdict(set))
+        for pair, events in events_by_pair.items():
+            for hour in touched_hours(events, play_window):
+                pairs_by_day[hour.date()][hour].add(pair)
+
+        for day, pairs_by_hour in sorted(pairs_by_day.items()):
+            with transaction.atomic():
+                self._lock_day(day)
+                for hour, pairs in sorted(pairs_by_hour.items()):
+                    self._add_to_hourly(hour, play_window, pairs, ray_ids_by_hour.get(hour, []))
+                day_pairs = _kind_asset_filter(set().union(*pairs_by_hour.values()))
+                self._upsert(TrafficDaily, "day", self._daily_rows(day, day_pairs))
+
+    def _lock_day(self, day: date) -> None:
+        """Hold the day's rollup lock until the current transaction ends."""
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(%s)", [_ROLLUP_DAY_LOCK_BASE + day.toordinal()])
+
     def _rebuild_hourly(self, hour: datetime, play_window: timedelta) -> None:
+        metrics = self._event_metrics(hour, play_window)
+        for key, seconds in self._listened_seconds(hour, hour + _HOUR).items():
+            metrics[key][3] += seconds
+        TrafficHourly.objects.filter(hour=hour).delete()
+        TrafficHourly.objects.bulk_create(self._hourly_rows(hour, metrics))
+
+    def _add_to_hourly(
+        self, hour: datetime, play_window: timedelta, pairs: set[KindAsset], added_ray_ids: list[str]
+    ) -> None:
+        """Update the hour's rows of `pairs`: stored listening seconds plus those of the added events.
+
+        A stored row stays even when no event has its key any more, so its seconds are never lost.
+        """
+        metrics = self._event_metrics(hour, play_window)
+        for key in list(metrics):
+            dimensions = dict(zip(TRAFFIC_DIMENSIONS, key, strict=True))
+            if (dimensions["kind"], dimensions["asset_id"]) not in pairs:
+                del metrics[key]
+        stored = TrafficHourly.objects.filter(_kind_asset_filter(pairs), hour=hour)
+        for *key, seconds in stored.values_list(*TRAFFIC_DIMENSIONS, "listened_seconds"):
+            metrics[tuple(key)][3] += seconds
+        added = TrafficEvent.objects.filter(ray_id__in=added_ray_ids)
+        for key, seconds in self._listened_seconds(hour, hour + _HOUR, added).items():
+            metrics[key][3] += seconds
+        self._upsert(TrafficHourly, "hour", self._hourly_rows(hour, metrics))
+
+    def _upsert(self, model: type[TrafficHourly | TrafficDaily], period: str, rows: list) -> None:
+        """Insert rollup rows, or update the metrics of those already stored, in one query.
+
+        Not delete and insert: deleting runs one query per 100 rows, and new rows get new ids.
+        """
+        model.objects.bulk_create(
+            rows, update_conflicts=True, unique_fields=[period, *TRAFFIC_DIMENSIONS], update_fields=_METRICS
+        )
+
+    def _event_metrics(self, hour: datetime, play_window: timedelta) -> dict[DimensionKey, list[int]]:
+        """[requests, bytes, sessions, 0] per dimension key of the hour; callers fill in the listened seconds."""
         end = hour + _HOUR
         metrics: dict[DimensionKey, list[int]] = defaultdict(lambda: [0, 0, 0, 0])
         for row in self._totals(hour, end):
@@ -226,23 +333,17 @@ class TrafficRepository:
                 entry[2] += row["total_requests"]
         for key, sessions in self._sessions(hour, end, play_window).items():
             metrics[key][2] += sessions
-        for key, seconds in self._listened_seconds(hour, end).items():
-            metrics[key][3] += seconds
+        return metrics
 
-        TrafficHourly.objects.filter(hour=hour).delete()
-        TrafficHourly.objects.bulk_create(
-            [
-                TrafficHourly(
-                    hour=hour,
-                    **dict(zip(TRAFFIC_DIMENSIONS, key, strict=True)),
-                    requests=requests,
-                    bytes=bytes_,
-                    sessions=sessions,
-                    listened_seconds=listened,
-                )
-                for key, (requests, bytes_, sessions, listened) in metrics.items()
-            ]
-        )
+    def _hourly_rows(self, hour: datetime, metrics: dict[DimensionKey, list[int]]) -> list[TrafficHourly]:
+        return [
+            TrafficHourly(
+                hour=hour,
+                **dict(zip(TRAFFIC_DIMENSIONS, key, strict=True)),
+                **dict(zip(_METRICS, values, strict=True)),
+            )
+            for key, values in metrics.items()
+        ]
 
     def _totals(self, start: datetime, end: datetime):
         return (
@@ -254,14 +355,20 @@ class TrafficRepository:
             .order_by()
         )
 
-    def _listened_seconds(self, start: datetime, end: datetime) -> dict[DimensionKey, int]:
+    def _listened_seconds(
+        self, start: datetime, end: datetime, events: QuerySet[TrafficEvent] | None = None
+    ) -> dict[DimensionKey, int]:
         """Seconds of audio delivered per dimension key: bytes x duration / size of the requested file.
+
+        Counts every event of the period, or only those in `events`.
 
         A combined ayah-range clip has no row of its own and uses its surah track's rate.
         Other paths that are not a stored surah track or ayah file (renamed, deleted) add nothing.
         """
+        if events is None:
+            events = TrafficEvent.objects.all()
         rows = list(
-            TrafficEvent.objects.filter(
+            events.filter(
                 occurred_at__gte=start,
                 occurred_at__lt=end,
                 is_bot=False,
@@ -357,9 +464,14 @@ class TrafficRepository:
         return sessions
 
     def _rebuild_day(self, day: date) -> None:
+        TrafficDaily.objects.filter(day=day).delete()
+        TrafficDaily.objects.bulk_create(self._daily_rows(day))
+
+    def _daily_rows(self, day: date, only: Q = Q()) -> list[TrafficDaily]:
+        """The day's rows, summed from its hourly rows (those matching `only`)."""
         day_start = datetime.combine(day, time.min, tzinfo=UTC)
         rows = (
-            TrafficHourly.objects.filter(hour__gte=day_start, hour__lt=day_start + timedelta(days=1))
+            TrafficHourly.objects.filter(only, hour__gte=day_start, hour__lt=day_start + timedelta(days=1))
             .values(*TRAFFIC_DIMENSIONS)
             .annotate(
                 total_requests=Sum("requests"),
@@ -369,20 +481,17 @@ class TrafficRepository:
             )
             .order_by()
         )
-        TrafficDaily.objects.filter(day=day).delete()
-        TrafficDaily.objects.bulk_create(
-            [
-                TrafficDaily(
-                    day=day,
-                    **{dimension: row[dimension] for dimension in TRAFFIC_DIMENSIONS},
-                    requests=row["total_requests"],
-                    bytes=row["total_bytes"],
-                    sessions=row["total_sessions"],
-                    listened_seconds=row["total_listened"],
-                )
-                for row in rows
-            ]
-        )
+        return [
+            TrafficDaily(
+                day=day,
+                **{dimension: row[dimension] for dimension in TRAFFIC_DIMENSIONS},
+                requests=row["total_requests"],
+                bytes=row["total_bytes"],
+                sessions=row["total_sessions"],
+                listened_seconds=row["total_listened"],
+            )
+            for row in rows
+        ]
 
     def rebuild_month_uniques(self, month: date) -> None:
         start, end = _month_start(month), _month_start(_next_month(month))
