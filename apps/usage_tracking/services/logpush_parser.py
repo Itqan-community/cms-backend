@@ -33,6 +33,9 @@ _FILE_KINDS = {
 _EXCLUDED_API_PATHS = frozenset({"/token/", "/revoke/"})
 # Epoch values above this are unixnano (Logpush default); below are seconds.
 _NANOSECOND_THRESHOLD = 10**11
+# A no-slash URL answered with one of these was not served there: the client follows it to the slash
+# URL, which is logged and counted itself. 304 is not one of them (the caller's copy was served).
+_REDIRECT_STATUSES = frozenset({301, 302, 307, 308})
 # The developer-API route that serves several text assets per call (`apps.content.api.public.ayah_text`).
 AYAH_TEXT_ENDPOINT = "/ayahs/{ayah_key}/"
 
@@ -86,10 +89,18 @@ def _api_routes() -> tuple[_Route, ...]:
 _Located = tuple[str, int | None, int | None, int | None, str, str]
 
 
-def _locate(path: str, params: dict[str, list[str]]) -> _Located | None:
+def _locate(path: str, params: dict[str, list[str]], status: int) -> _Located | None:
     if file := parse_download_path(path):
         kind = TrafficKind.GALLERY_DOWNLOAD if "download" in params else _FILE_KINDS[file.file_kind]
         return kind, file.asset_id, file.surah, file.asset_version_id, "", ""
+    located = _locate_api_route(path)
+    # Some no-slash URLs are served as they are (Caddy rewrites them), but logged as requested.
+    if located is None and not path.endswith("/") and status not in _REDIRECT_STATUSES:
+        located = _locate_api_route(f"{path}/")
+    return located
+
+
+def _locate_api_route(path: str) -> _Located | None:
     for route in _api_routes():
         if match := route.pattern.match(path):
             values = match.groupdict()
@@ -154,7 +165,8 @@ def parse_line(line: bytes | str) -> ParsedRequest | None:
         uri = _text(record.get("ClientRequestURI") or record.get("ClientRequestPath"), 4096)
         path, _, query = uri.partition("?")
         params = parse_qs(query, keep_blank_values=True)
-        located = _locate(path, params)
+        status = int(record.get("EdgeResponseStatus") or 0)
+        located = _locate(path, params, status)
         if located is None:
             return None
         kind, asset_id, surah, version_id, slug, endpoint = located
@@ -172,7 +184,7 @@ def parse_line(line: bytes | str) -> ParsedRequest | None:
             endpoint=endpoint,
             path=path[:512],
             country=normalize_country(record.get("ClientCountry")),
-            status_class=status_class_for(int(record.get("EdgeResponseStatus") or 0)),
+            status_class=status_class_for(status),
             bytes=int(record.get("EdgeResponseBytes") or 0),
             cache_status=_text(record.get("CacheCacheStatus"), 16),
             ip=_text(record.get("ClientIP"), 64),

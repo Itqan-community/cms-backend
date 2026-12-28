@@ -152,6 +152,52 @@ class TestParseLines:
         assert (len(parsed), skipped) == (1, 2)
 
 
+class TestParseLineWithoutTrailingSlash:
+    def test_parse_line_where_recitation_has_no_slash_should_count(self):
+        # Act
+        parsed = parse_line(_line(ClientRequestURI="/recitations/13?page_size=114", EdgeResponseStatus=200))
+
+        # Assert
+        assert parsed is not None
+        assert (parsed.kind, parsed.asset_id, parsed.endpoint, parsed.path) == (
+            TrafficKind.API_CALL,
+            13,
+            "/recitations/{asset_id}/",
+            "/recitations/13",
+        )
+
+    def test_parse_line_where_range_has_no_slash_should_count(self):
+        # Act
+        parsed = parse_line(_line(ClientRequestURI="/recitations/13/67/range", EdgeResponseStatus=200))
+
+        # Assert
+        assert parsed is not None
+        assert (parsed.asset_id, parsed.surah) == (13, 67)
+
+    def test_parse_line_where_no_slash_not_modified_should_count(self):
+        # Act
+        parsed = parse_line(_line(ClientRequestURI="/recitations/13", EdgeResponseStatus=304))
+
+        # Assert
+        assert parsed is not None
+
+    def test_parse_line_where_no_slash_redirected_should_be_dropped(self):
+        # Act / Assert
+        for status in (301, 302, 307, 308):
+            assert parse_line(_line(ClientRequestURI="/reciters", EdgeResponseStatus=status)) is None, status
+
+    def test_parse_line_where_slash_path_should_be_unchanged(self):
+        # Act / Assert
+        for status in (200, 304):
+            parsed = parse_line(_line(ClientRequestURI="/recitations/13/", EdgeResponseStatus=status))
+            assert parsed is not None, status
+            assert (parsed.asset_id, parsed.endpoint, parsed.path) == (
+                13,
+                "/recitations/{asset_id}/",
+                "/recitations/13/",
+            )
+
+
 class TestRouteCoverage:
     def test_parse_line_where_any_public_route_should_map_to_its_template(self):
         # Arrange
@@ -163,6 +209,19 @@ class TestRouteCoverage:
         for template in templates:
             path = re.sub(r"\{[^}]+\}", "7", template)
             parsed = parse_line(_line(ClientRequestURI=path))
+            assert parsed is not None, template
+            assert parsed.endpoint == template
+
+    def test_parse_line_where_any_public_route_has_no_slash_should_map_to_its_template(self):
+        # Arrange
+        from config.developers_api import developers_api
+
+        templates = [p for p in developers_api.get_openapi_schema()["paths"] if p not in ("/token/", "/revoke/")]
+
+        # Act / Assert
+        for template in templates:
+            path = re.sub(r"\{[^}]+\}", "7", template).removesuffix("/")
+            parsed = parse_line(_line(ClientRequestURI=path, EdgeResponseStatus=200))
             assert parsed is not None, template
             assert parsed.endpoint == template
 
