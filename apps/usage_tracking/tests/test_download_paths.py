@@ -1,5 +1,11 @@
+from unittest.mock import MagicMock
+from urllib.parse import urlsplit
+
 import pytest
 
+from apps.content.models import RecitationAyahTiming, RecitationSurahTrack
+from apps.content.repositories.recitation import RecitationRepository
+from apps.content.services.recitation import RecitationService
 from apps.content.services.recitation_range import RecitationRangeService
 from apps.core.uploads import recitation_ayah_slice_key, recitation_draft_audio_key
 from apps.usage_tracking.models import AssetDownloadFileKind
@@ -62,6 +68,14 @@ class TestParseDownloadPath:
 _RECITATIONS = "/media/uploads/assets/11/recitations/"
 
 
+def _built_range_key() -> str:
+    """A range key as `RecitationRangeService` names it, its version token included."""
+    service = RecitationRangeService()
+    track = RecitationSurahTrack(audio_file="uploads/assets/11/recitations/106/013.mp3")
+    timings = [RecitationAyahTiming(ayah_key="13:1", start_ms=0, end_ms=1000)]
+    return service.build_range_key(11, 106, 13, 1, 7, service._source_version(track, timings))
+
+
 class TestParseDownloadPathStoredAudioNames:
     @pytest.mark.parametrize(
         "name",
@@ -118,7 +132,7 @@ class TestParseDownloadPathStoredAudioNames:
                 AssetDownloadFileKind.SURAH,
             ),
             (recitation_ayah_slice_key(11, 106, 13, 27, "track.mp3", 0, 1000), AssetDownloadFileKind.AYAH),
-            (RecitationRangeService().build_range_key(11, 106, 13, 1, 7, "abc123"), AssetDownloadFileKind.AYAH),
+            (_built_range_key(), AssetDownloadFileKind.AYAH),
         ],
         ids=["surah_track", "replacement_track", "ayah_slice", "range_clip"],
     )
@@ -128,6 +142,19 @@ class TestParseDownloadPathStoredAudioNames:
 
         # Assert
         assert parsed == DownloadFile(11, file_kind, 13, None)
+
+    def test_parse_download_path_where_ayah_is_not_sliced_yet_should_recognize_the_url_we_return(self):
+        # Arrange (the service names the file itself while the timing row has none)
+        repo = MagicMock(spec=RecitationRepository)
+        repo.get_asset_object.return_value.recitation_qualities.filter.return_value.first.return_value.id = 106
+        repo.get_ayah_timing_for_asset.return_value = RecitationAyahTiming(size_bytes=1000)
+
+        # Act
+        audio_url = RecitationService(repo).get_ayah_audio_data(11, "13:27")["audio_url"]
+        parsed = parse_download_path(urlsplit(audio_url).path)
+
+        # Assert
+        assert parsed == DownloadFile(11, AssetDownloadFileKind.AYAH, 13, None)
 
 
 class TestNormalizeCountry:
