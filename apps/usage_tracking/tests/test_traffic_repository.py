@@ -1,12 +1,18 @@
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
 from time import monotonic
 from unittest.mock import patch
 
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from model_bakery import baker
+import pytest
 
-from apps.content.models import Asset, CategoryChoice
+from apps.content.models import Asset, CategoryChoice, Qiraah, RecitationQuality, RecitationSurahTrack, Reciter
+from apps.content.services.recitation_range import RecitationRangeService
 from apps.core.tests.base import BaseTestCase
 from apps.publishers.models import Publisher
 from apps.usage_tracking.models import (
@@ -369,3 +375,164 @@ class TestMaintenanceHelpers(BaseTestCase):
         # Assert
         assert acquired is True
         assert self.repo.get_watermark(LOGPUSH_JOB) == H10
+
+
+def _quality(asset: Asset, name: str) -> RecitationQuality:
+    return RecitationQuality.objects.create(asset=asset, name=name, slug=name)
+
+
+def _surah_track(
+    quality: RecitationQuality, *, size: int, duration_ms: int = 60_000, is_published: bool = True
+) -> RecitationSurahTrack:
+    return RecitationSurahTrack.objects.create(
+        asset=quality.asset,
+        quality=quality,
+        surah_number=91,
+        audio_file=f"uploads/assets/{quality.asset_id}/recitations/{quality.id}/091-{int(is_published)}.mp3",
+        size_bytes=size,
+        duration_ms=duration_ms,
+        is_published=is_published,
+    )
+
+
+def _clip_event(ray: str, quality: RecitationQuality, size: int) -> TrafficEvent:
+    return _event(
+        ray,
+        H10,
+        kind=TrafficKind.AUDIO_AYAH,
+        asset_id=quality.asset_id,
+        bytes=size,
+        path=f"/media/uploads/assets/{quality.asset_id}/recitations/{quality.id}/091/range_001_005_b2_0a1b2c.mp3",
+    )
+
+
+class TestRangeClipListening(BaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.repo = TrafficRepository()
+        self.asset = baker.make(
+            Asset,
+            category=CategoryChoice.RECITATION,
+            reciter=baker.make(Reciter),
+            qiraah=baker.make(Qiraah),
+        )
+        self.quality = RecitationQuality.objects.get(asset=self.asset, is_default=True)
+
+    def _rebuild(self, *events: TrafficEvent) -> None:
+        self.repo.store_file("http/production/20261018/a.log.gz", list(events))
+        self.repo.rebuild_hour(H10, WINDOW)
+
+    def test_rebuild_hour_where_range_clip_is_played_should_count_listening_from_its_track(self):
+        # Arrange
+        _surah_track(self.quality, size=960_000)  # 16 bytes per ms
+
+        # Act
+        self._rebuild(_clip_event("r1", self.quality, 160_000))
+
+        # Assert
+        assert TrafficHourly.objects.get(hour=H10).listened_seconds == 10
+        assert TrafficDaily.objects.get(day=H10.date()).listened_seconds == 10
+
+    def test_rebuild_hour_where_clip_quality_differs_should_use_that_qualitys_track(self):
+        # Arrange
+        low = _quality(self.asset, "64kbps")
+        _surah_track(self.quality, size=960_000)
+        _surah_track(low, size=480_000)
+
+        # Act
+        self._rebuild(
+            _clip_event("r1", self.quality, 160_000),
+            _event(
+                "r2",
+                H10,
+                country="EG",
+                kind=TrafficKind.AUDIO_AYAH,
+                asset_id=self.asset.id,
+                bytes=160_000,
+                path=f"/media/uploads/assets/{self.asset.id}/recitations/{low.id}/091/range_001_005_b2_0a1b2c.mp3",
+            ),
+        )
+
+        # Assert
+        assert dict(TrafficHourly.objects.values_list("country", "listened_seconds")) == {"SA": 10, "EG": 20}
+
+    def test_rebuild_hour_where_clip_has_draft_and_published_tracks_should_use_the_published_one(self):
+        # Arrange
+        _surah_track(self.quality, size=960_000)
+        _surah_track(self.quality, size=480_000, is_published=False)  # newer than the published row
+
+        # Act
+        self._rebuild(_clip_event("r1", self.quality, 160_000))
+
+        # Assert
+        assert TrafficHourly.objects.get(hour=H10).listened_seconds == 10
+
+    def test_rebuild_hour_where_clip_has_only_a_draft_track_should_use_it(self):
+        # Arrange
+        _surah_track(self.quality, size=960_000, is_published=False)
+
+        # Act
+        self._rebuild(_clip_event("r1", self.quality, 160_000))
+
+        # Assert
+        assert TrafficHourly.objects.get(hour=H10).listened_seconds == 10
+
+    def test_rebuild_hour_where_clip_has_no_track_should_count_the_play_with_zero_seconds(self):
+        # Arrange
+        _surah_track(_quality(self.asset, "64kbps"), size=960_000)  # another quality's track
+        _surah_track(self.quality, size=0)
+
+        # Act
+        self._rebuild(_clip_event("r1", self.quality, 160_000))
+
+        # Assert
+        row = TrafficHourly.objects.get(hour=H10)
+        assert (row.requests, row.bytes, row.sessions, row.listened_seconds) == (1, 160_000, 1, 0)
+
+    def test_rebuild_hour_where_hour_has_clips_should_add_one_track_query(self):
+        # Arrange
+        low = _quality(self.asset, "64kbps")
+        track = _surah_track(self.quality, size=960_000)
+        _surah_track(low, size=480_000)
+        self._rebuild(_event("r1", H10, asset_id=self.asset.id, path=f"/media/{track.audio_file.name}"))
+        with CaptureQueriesContext(connection) as without_clips:
+            self.repo.rebuild_hour(H10, WINDOW)
+        self.repo.store_file("b", [_clip_event("r2", self.quality, 100), _clip_event("r3", low, 100)])
+
+        # Act
+        with CaptureQueriesContext(connection) as with_clips:
+            self.repo.rebuild_hour(H10, WINDOW)
+
+        # Assert
+        def track_queries(context: CaptureQueriesContext) -> int:
+            return sum(RecitationSurahTrack._meta.db_table in query["sql"] for query in context.captured_queries)
+
+        assert track_queries(without_clips) == 2  # the stored track and ayah file lookups
+        assert track_queries(with_clips) == 3
+        assert len(with_clips) == len(without_clips) + 1
+
+
+class TestRangeClipRate:
+    """The assumption behind a clip's listening time. No database, so it runs wherever ffmpeg does."""
+
+    @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is not installed")
+    def test_listened_seconds_where_real_clip_length_should_match_within_two_percent(self):
+        # Arrange
+        with tempfile.TemporaryDirectory() as folder:
+            source, clip = Path(folder, "source.mp3"), Path(folder, "clip.mp3")
+            subprocess.run(
+                # fmt: off
+                ["ffmpeg", "-f", "lavfi", "-i", "sine=frequency=440:duration=60", "-ar", "44100", "-ac", "2",
+                 "-c:a", "libmp3lame", "-b:a", "128k", str(source)],
+                # fmt: on
+                check=True,
+                capture_output=True,
+            )
+            service = RecitationRangeService()
+
+            # Act
+            service._run_ffmpeg_cut(source, clip, 10_000, 25_000, service._probe_audio_params(source))
+            estimated_ms = clip.stat().st_size * (60_000 / source.stat().st_size)
+
+        # Assert
+        assert estimated_ms == pytest.approx(15_000, rel=0.02)

@@ -34,6 +34,7 @@ from apps.usage_tracking.models import (
     UniqueScope,
     UsageImportState,
 )
+from apps.usage_tracking.services.download_paths import parse_range_clip_path
 
 LOGPUSH_JOB = "logpush"
 R2_RECONCILIATION_JOB = "r2_reconciliation"
@@ -256,7 +257,8 @@ class TrafficRepository:
     def _listened_seconds(self, start: datetime, end: datetime) -> dict[DimensionKey, int]:
         """Seconds of audio delivered per dimension key: bytes x duration / size of the requested file.
 
-        Paths that are not a stored surah track or ayah file (renamed, deleted) add nothing.
+        A combined ayah-range clip has no row of its own and uses its surah track's rate.
+        Other paths that are not a stored surah track or ayah file (renamed, deleted) add nothing.
         """
         rows = list(
             TrafficEvent.objects.filter(
@@ -271,10 +273,19 @@ class TrafficRepository:
             .annotate(total_bytes=Sum("bytes"))
             .order_by()
         )
+        ms_per_byte = self._ms_per_byte(rows)
+        totals: dict[DimensionKey, float] = defaultdict(float)
+        for row in rows:
+            if rate := ms_per_byte.get(row["path"]):
+                totals[tuple(row[dimension] for dimension in TRAFFIC_DIMENSIONS)] += row["total_bytes"] * rate / 1000
+        return {key: round(seconds) for key, seconds in totals.items()}
+
+    def _ms_per_byte(self, rows: list[dict]) -> dict[str, float]:
+        """Milliseconds of audio per byte for each requested path (rows of path, asset_id, surah)."""
         names = {row["path"][len(_MEDIA_PREFIX) :] for row in rows if row["path"].startswith(_MEDIA_PREFIX)}
         assets = {row["asset_id"] for row in rows if row["asset_id"] is not None}
         surahs = {row["surah"] for row in rows if row["surah"] is not None}
-        ms_per_byte: dict[str, float] = {}
+        ms_per_byte = self._clip_ms_per_byte({row["path"] for row in rows})
         if names and assets and surahs:
             # Narrowed by (asset, surah) first: both are indexed, the file name is not.
             tracks = RecitationSurahTrack.objects.filter(asset_id__in=assets, surah_number__in=surahs)
@@ -284,11 +295,35 @@ class TrafficRepository:
                     audio_file__in=names, size_bytes__gt=0, duration_ms__gt=0
                 ).values_list("audio_file", "duration_ms", "size_bytes"):
                     ms_per_byte[_MEDIA_PREFIX + name] = duration_ms / size_bytes
-        totals: dict[DimensionKey, float] = defaultdict(float)
-        for row in rows:
-            if rate := ms_per_byte.get(row["path"]):
-                totals[tuple(row[dimension] for dimension in TRAFFIC_DIMENSIONS)] += row["total_bytes"] * rate / 1000
-        return {key: round(seconds) for key, seconds in totals.items()}
+        return ms_per_byte
+
+    def _clip_ms_per_byte(self, paths: Iterable[str]) -> dict[str, float]:
+        """Rates of the range clips in `paths`, in one query (none without clips).
+
+        A clip is encoded at its source track's bitrate, so it has the track's milliseconds per byte.
+        """
+        clips = {path: clip for path in paths if (clip := parse_range_clip_path(path))}
+        if not clips:
+            return {}
+        rates = {
+            (asset_id, quality_id, surah): duration_ms / size_bytes
+            for asset_id, quality_id, surah, duration_ms, size_bytes in RecitationSurahTrack.objects.filter(
+                asset_id__in={clip.asset_id for clip in clips.values()},
+                quality_id__in={clip.quality_id for clip in clips.values()},
+                surah_number__in={clip.surah for clip in clips.values()},
+                size_bytes__gt=0,
+                duration_ms__gt=0,
+            )
+            # The last row of a key wins: published over draft, then newest.
+            .order_by("is_published", "id").values_list(
+                "asset_id", "quality_id", "surah_number", "duration_ms", "size_bytes"
+            )
+        }
+        return {
+            path: rates[key]
+            for path, clip in clips.items()
+            if (key := (clip.asset_id, clip.quality_id, clip.surah)) in rates
+        }
 
     def _sessions(self, hour: datetime, end: datetime, play_window: timedelta) -> dict[DimensionKey, int]:
         table = TrafficEvent._meta.db_table
