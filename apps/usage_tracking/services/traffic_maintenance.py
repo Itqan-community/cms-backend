@@ -26,6 +26,11 @@ def add_months(month: date, months: int) -> date:
     return date(month.year + years, index + 1, 1)
 
 
+def retention_cutoff(today: date) -> date:
+    """First day whose raw events are kept; always the first day of a month."""
+    return add_months(today.replace(day=1), -settings.USAGE_EVENT_RETENTION_MONTHS)
+
+
 def run_usage_maintenance(now: datetime | None = None) -> int:
     now = now or datetime.now(UTC)
     repo = TrafficRepository()
@@ -36,7 +41,7 @@ def run_usage_maintenance(now: datetime | None = None) -> int:
         # The previous month too: late Logpush files can still land in it during the first days.
         for month in (add_months(this_month, -1), this_month):
             repo.rebuild_month_uniques(month)
-        cutoff = datetime.combine(add_months(this_month, -settings.USAGE_EVENT_RETENTION_MONTHS), time.min, tzinfo=UTC)
+        cutoff = datetime.combine(retention_cutoff(now.date()), time.min, tzinfo=UTC)
         deleted = repo.purge_events_before(cutoff)
         logger.info("usage_maintenance: rebuilt monthly uniques; purged %d event(s) before %s", deleted, cutoff)
         return deleted
