@@ -149,13 +149,21 @@ class DeveloperDashboardTest(BaseTestCase):
         api_key, _raw = APIKey.objects.create_key(name=name, user=user or self.user, **kwargs)
         return api_key, app_for_key(api_key)
 
-    def _event(self, app_id, status_class=TrafficStatusClass.CLIENT_ERROR, endpoint="/assets/", at=None, **kwargs):
+    def _event(
+        self,
+        app_id,
+        status_class=TrafficStatusClass.CLIENT_ERROR,
+        endpoint="/assets/",
+        at=None,
+        kind=TrafficKind.API_CALL,
+        **kwargs,
+    ):
         self._event_seq += 1
         return TrafficEvent.objects.create(
             ray_id=f"test-{self._event_seq}",
             occurred_at=at or timezone.now() - timedelta(hours=1),
             app_id=app_id,
-            kind=TrafficKind.API_CALL,
+            kind=kind,
             endpoint=endpoint,
             status_class=status_class,
             country="QA",
@@ -571,6 +579,7 @@ class DeveloperDashboardTest(BaseTestCase):
         self._event(app.id, endpoint="/assets/", at=now - timedelta(days=8))
         self._event(app.id, TrafficStatusClass.FULL, endpoint="/assets/")
         self._event(app.id, endpoint="/assets/", is_bot=True)
+        self._event(app.id, endpoint="/media/file.zip", kind=TrafficKind.VERSION_FILE)  # app named by a public tag
         self._event(other_app.id, endpoint="/assets/")
 
         # Act
