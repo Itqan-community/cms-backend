@@ -38,10 +38,15 @@ class AssetVersionNotifier:
         return served is not None and served.version_id == asset_version.pk
 
     def _still_announced_to_app_owners(self, asset_version_id: int) -> bool:
-        """Read the asset and version again: the publisher may have restricted the asset or withdrawn
-        the version since the job started, and app owners hold no grant to cover either."""
+        """Read the asset and version again: the publisher may have restricted or hidden the asset, or
+        withdrawn the version, since the job started, and app owners hold no grant to cover any of it."""
         fresh = AssetVersion.objects.select_related("asset", "recitation_quality").filter(pk=asset_version_id).first()
-        return fresh is not None and fresh.asset.is_open_access and self._is_served(fresh)
+        return (
+            fresh is not None
+            and fresh.asset.status == StatusChoice.READY
+            and fresh.asset.is_open_access
+            and self._is_served(fresh)
+        )
 
     def notify_new_version(self, asset_version_id: int) -> None:
         logger.info(f"Notifying subscribers [asset_version_id={asset_version_id}]")
