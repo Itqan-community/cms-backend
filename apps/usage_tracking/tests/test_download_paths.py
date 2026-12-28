@@ -3,7 +3,13 @@ import pytest
 from apps.content.services.recitation_range import RecitationRangeService
 from apps.core.uploads import recitation_ayah_slice_key, recitation_draft_audio_key
 from apps.usage_tracking.models import AssetDownloadFileKind
-from apps.usage_tracking.services.download_paths import DownloadFile, normalize_country, parse_download_path
+from apps.usage_tracking.services.download_paths import (
+    DownloadFile,
+    RangeClip,
+    normalize_country,
+    parse_download_path,
+    parse_range_clip_path,
+)
 
 
 class TestParseDownloadPath:
@@ -154,3 +160,32 @@ class TestParseDownloadPathBounds:
         assert parse_download_path("/media/uploads/assets/13/recitations/999.mp3") is None
         assert parse_download_path("/media/uploads/assets/13/recitations/1/115/ayah_001.mp3") is None
         assert parse_download_path("/media/uploads/assets/13/recitations/114.mp3") is not None
+
+
+class TestParseRangeClipPath:
+    def test_parse_range_clip_path_where_built_key_should_return_asset_quality_and_surah(self):
+        # Arrange
+        key = RecitationRangeService().build_range_key(5, 12, 67, 1, 4, "0a1b2c3d4e5f")
+
+        # Act
+        parsed = parse_range_clip_path(f"/media/{key}")
+
+        # Assert
+        assert parsed == RangeClip(asset_id=5, quality_id=12, surah=67)
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/media/uploads/assets/5/recitations/12/002/ayah_255.mp3",
+            "/media/uploads/assets/99999999999/recitations/12/002/range_001_004_b2_ab.mp3",
+            "/media/uploads/assets/5/recitations/99999999999/002/range_001_004_b2_ab.mp3",
+            "/media/uploads/assets/5/recitations/12/115/range_001_004_b2_ab.mp3",
+            "/media/uploads/assets/5/recitations/12/000/range_001_004_b2_ab.mp3",
+        ],
+    )
+    def test_parse_range_clip_path_where_path_is_not_a_storable_clip_should_return_none(self, path):
+        # Act
+        parsed = parse_range_clip_path(path)
+
+        # Assert
+        assert parsed is None
