@@ -332,6 +332,40 @@ class TestMonthlyUniques(BaseTestCase):
             (UniqueScope.APP, 2): 1,
         }
 
+    def test_rebuild_month_uniques_where_measures_given_should_replace_only_theirs(self):
+        # Arrange
+        self.repo.store_file("k", [_event("r1", H10, asset_id=self.asset.id)])
+        month = date(2026, 10, 1)
+        TrafficMonthlyUniques.objects.bulk_create(
+            TrafficMonthlyUniques(month=month, scope=UniqueScope.ALL, scope_id=0, measure=measure, count=500)
+            for measure in UniqueMeasure.values
+        )
+
+        # Act
+        self.repo.rebuild_month_uniques(month, measures=(UniqueMeasure.LISTENERS, UniqueMeasure.END_USERS))
+
+        # Assert
+        rows = TrafficMonthlyUniques.objects.filter(scope=UniqueScope.ALL)
+        assert dict(rows.values_list("measure", "count")) == {
+            UniqueMeasure.LISTENERS: 1,
+            UniqueMeasure.DOWNLOADERS: 500,
+            UniqueMeasure.INSTALLS: 500,
+        }
+
+    def test_rebuild_month_uniques_where_no_measures_given_should_replace_all(self):
+        # Arrange
+        self.repo.store_file("k", [_event("r1", H10, asset_id=self.asset.id)])
+        month = date(2026, 10, 1)
+        TrafficMonthlyUniques.objects.create(
+            month=month, scope=UniqueScope.ALL, scope_id=0, measure=UniqueMeasure.INSTALLS, count=500
+        )
+
+        # Act
+        self.repo.rebuild_month_uniques(month)
+
+        # Assert
+        assert set(TrafficMonthlyUniques.objects.values_list("measure", flat=True)) == {UniqueMeasure.LISTENERS}
+
 
 class TestMaintenanceHelpers(BaseTestCase):
     def setUp(self):
