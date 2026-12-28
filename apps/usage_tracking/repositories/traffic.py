@@ -150,6 +150,16 @@ GROUP BY 1
 HAVING {scope} IS NOT NULL
 """  # nosec B608 — only constant identifiers are interpolated
 
+# pg_locks splits a bigint advisory lock id in two halves and marks it with objsubid 1.
+_LOCK_HELD_SQL = """
+SELECT EXISTS (
+    SELECT 1 FROM pg_locks
+    WHERE locktype = 'advisory' AND granted AND objsubid = 1
+      AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+      AND ((classid::bigint << 32) | objid::bigint) = ANY(%s)
+)
+"""
+
 _UNIQUE_SCOPES = {
     UniqueScope.ALL: "0",
     UniqueScope.ASSET: "e.asset_id",
@@ -604,6 +614,34 @@ class TrafficRepository:
     def unlock(self, job: str) -> None:
         with connection.cursor() as cursor:
             cursor.execute("SELECT pg_advisory_unlock(%s)", [_LOCK_IDS[job]])
+
+    def try_transaction_locks(self, jobs: Collection[str]) -> bool:
+        """Take these jobs' locks until the current transaction ends; False when any of them is busy.
+
+        For work behind a transaction pooler, where a session lock (`try_lock`) can stay on a server
+        connection the job no longer has. For the same reason a lock held by our own connection counts
+        as busy: it can be the session lock of another job, and Postgres would grant it to us again.
+        So call this once per transaction.
+
+        After False some locks may be held: roll the transaction back.
+        """
+        if not connection.in_atomic_block:
+            raise transaction.TransactionManagementError("try_transaction_locks needs an open transaction.")
+        lock_ids = [_LOCK_IDS[job] for job in jobs]
+        if self._any_lock_held(lock_ids):
+            return False
+        with connection.cursor() as cursor:
+            for lock_id in lock_ids:
+                cursor.execute("SELECT pg_try_advisory_xact_lock(%s)", [lock_id])
+                if not cursor.fetchone()[0]:
+                    return False
+        return True
+
+    def _any_lock_held(self, lock_ids: list[int]) -> bool:
+        """Whether any server connection, ours included, holds one of these advisory locks."""
+        with connection.cursor() as cursor:
+            cursor.execute(_LOCK_HELD_SQL, [lock_ids])
+            return bool(cursor.fetchone()[0])
 
     def get_state(self, key: str) -> UsageImportState:
         state, _ = UsageImportState.objects.get_or_create(key=key)
