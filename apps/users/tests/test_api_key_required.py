@@ -36,7 +36,16 @@ class ApiKeyRequiredTest(BaseTestCase):
 
     def test_public_api_where_no_key_should_return_401_authentication_required(self):
         # Arrange
-        clients = [BROWSER, "node", "curl/8.7.1", "Dart/3.13 (dart:io)", "okhttp/4.11.0", "okhttp/5.0.0", ""]
+        clients = [
+            BROWSER,
+            "node",
+            "curl/8.7.1",
+            "Dart/3.13 (dart:io)",
+            "okhttp/4.11.0",
+            "okhttp/5.0.0",
+            "quran-pm/0.10.0",
+            "",
+        ]
 
         for user_agent in clients:
             with self.subTest(user_agent=user_agent):
