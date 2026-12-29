@@ -86,7 +86,8 @@ def _cache_control(refs: list[PublicAssetRef]) -> str:
         | NinjaErrorResponse[Literal["invalid_ayah_range"]]
         | NinjaErrorResponse[Literal["asset_not_text"], AssetSlugsExtra]
         | NinjaErrorResponse[Literal["asset_not_ayah_based"], AssetSlugsExtra],
-        401: NinjaErrorResponse[Literal["authentication_required"], AssetSlugsExtra],
+        401: NinjaErrorResponse[Literal["authentication_required"], AssetSlugsExtra]
+        | NinjaErrorResponse[Literal["invalid_api_key"]],
         403: NinjaErrorResponse[Literal["access_denied"], AssetSlugsExtra],
         404: NinjaErrorResponse[Literal["ayah_not_found"]]
         | NinjaErrorResponse[Literal["asset_not_found"], AssetSlugsExtra],
@@ -120,8 +121,8 @@ def get_ayah_text(
     (keys and labels) and the rows covering the ayahs: the ayah itself, its words, or the ayah /
     word groups that overlap it. Surah- and page-based assets can't be read per ayah.
 
-    Open assets need no API key. Restricted ones need an API key whose owner holds an approved
-    access request for each of them, like the recitation endpoints.
+    Every request needs an API key; open assets need nothing more. Restricted ones need a key whose
+    owner holds an approved access request for each of them, like the recitation endpoints.
     """
     surah, from_ayah = parse_ayah_key(ayah_key)
     slugs = parse_asset_slugs(assets)

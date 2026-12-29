@@ -11,7 +11,7 @@ description: اجلب صوت التلاوة والتوقيتات التي تخب
 :::tip في طلب واحد
 ```bash
 # سورة الملك (67) من التلاوة 7: الصوت وتوقيتات الآيات وتوقيتات الكلمات
-curl "{{API_BASE}}/recitations/7/?surah=67&include_words=true"
+curl -H "X-API-Key: YOUR_API_KEY" "{{API_BASE}}/recitations/7/?surah=67&include_words=true"
 ```
 كل توقيت **بالمللي ثانية من بداية ملف `audio_url` للمسار**، وكل قائمة **مرتّبة بترتيب التشغيل**.
 :::
@@ -49,7 +49,7 @@ Recitation                       GET /recitations/
 `GET /recitations/` يُعيد بيانات وصفية لجميع التلاوات المتاحة.
 
 ```bash
-curl {{API_BASE}}/recitations/
+curl -H "X-API-Key: YOUR_API_KEY" {{API_BASE}}/recitations/
 ```
 
 ```json
@@ -88,7 +88,7 @@ curl {{API_BASE}}/recitations/
 `GET /recitations/{id}/` يُعيد مسارات سور تلاوة واحدة: صوت كل سورة وتوقيتاته.
 
 ```bash
-curl {{API_BASE}}/recitations/7/
+curl -H "X-API-Key: YOUR_API_KEY" {{API_BASE}}/recitations/7/
 ```
 
 ```json
@@ -176,7 +176,7 @@ curl {{API_BASE}}/recitations/7/
 اطلبها بـ `include_words=true` و/أو `include_sentences=true`. توقيتات الكلمات كبيرة (في سورة البقرة أكثر من 6,000 كلمة)، لذلك **استخدمها مع `surah=`** واجلب السورة التي سيشغّلها تطبيقك:
 
 ```bash
-curl "{{API_BASE}}/recitations/7/?surah=67&include_words=true&include_sentences=true"
+curl -H "X-API-Key: YOUR_API_KEY" "{{API_BASE}}/recitations/7/?surah=67&include_words=true&include_sentences=true"
 ```
 
 ```json
@@ -295,7 +295,7 @@ const BASE = "{{API_BASE}}";
 // `ayahTexts` يربط كل "سورة:آية" من السورة بنصها بالرسم العثماني (من نسختك).
 async function playWithWords(recitationId, surahNumber, ayahTexts, container) {
   const url = `${BASE}/recitations/${recitationId}/?surah=${surahNumber}&include_words=true`;
-  const { results } = await (await fetch(url)).json();
+  const { results } = await (await fetch(url, { headers: { "X-API-Key": "YOUR_API_KEY" } })).json();
   const track = results[0];
   if (!track) throw new Error("هذه السورة ليست في التلاوة");
   if (!track.timing_levels.includes("word")) throw new Error("لا توجد توقيتات كلمات لهذه السورة");
@@ -349,7 +349,7 @@ async function playWithWords(recitationId, surahNumber, ayahTexts, container) {
 
 ```js
 async function playWithAyahs(recitationId, surahNumber) {
-  const { results } = await (await fetch(`${BASE}/recitations/${recitationId}/?surah=${surahNumber}`)).json();
+  const { results } = await (await fetch(`${BASE}/recitations/${recitationId}/?surah=${surahNumber}`, { headers: { "X-API-Key": "YOUR_API_KEY" } })).json();
   const track = results[0];
   const audio = new Audio(track.audio_url);
 
@@ -392,13 +392,13 @@ async function playWithAyahs(recitationId, surahNumber) {
 
 ```bash
 # الصيغة الافتراضية للتلاوة
-curl {{API_BASE}}/recitations/7/
+curl -H "X-API-Key: YOUR_API_KEY" {{API_BASE}}/recitations/7/
 
 # بالـ slug
-curl {{API_BASE}}/recitations/7/?quality=with-echo
+curl -H "X-API-Key: YOUR_API_KEY" {{API_BASE}}/recitations/7/?quality=with-echo
 
 # بالاسم (مرمّزًا للرابط)؛ الأسماء العربية تعمل أيضًا
-curl {{API_BASE}}/recitations/7/?quality=With%20echo
+curl -H "X-API-Key: YOUR_API_KEY" {{API_BASE}}/recitations/7/?quality=With%20echo
 ```
 
 | الحالة | النتيجة |
@@ -447,7 +447,7 @@ curl {{API_BASE}}/recitations/7/?quality=With%20echo
 اجلبها كأي جودة أخرى:
 
 ```bash
-curl "{{API_BASE}}/recitations/7/?quality=64-kbps"
+curl -H "X-API-Key: YOUR_API_KEY" "{{API_BASE}}/recitations/7/?quality=64-kbps"
 ```
 
 - النسخ مُعاد ترميزها من التسجيل نفسه، فتوقيتات آياتها `ayahs_timings` هي توقيتات المصدر وتطابق صوتها.
@@ -461,16 +461,16 @@ curl "{{API_BASE}}/recitations/7/?quality=64-kbps"
 
 ```bash
 # إصدارات الجودة الافتراضية، الأحدث أولًا
-curl {{API_BASE}}/recitations/7/versions/
+curl -H "X-API-Key: YOUR_API_KEY" {{API_BASE}}/recitations/7/versions/
 
 # إصدارات جودة أخرى
-curl "{{API_BASE}}/recitations/7/versions/?quality=with-echo"
+curl -H "X-API-Key: YOUR_API_KEY" "{{API_BASE}}/recitations/7/versions/?quality=with-echo"
 
 # المسارات وتوقيتات الآيات كما كانت في الإصدار 1.2
-curl "{{API_BASE}}/recitations/7/?version=1.2"
+curl -H "X-API-Key: YOUR_API_KEY" "{{API_BASE}}/recitations/7/?version=1.2"
 
 # توقيتات كلمات سورة الملك كما كانت في الإصدار 1.2
-curl "{{API_BASE}}/recitations/7/?version=1.2&surah=67&include_words=true"
+curl -H "X-API-Key: YOUR_API_KEY" "{{API_BASE}}/recitations/7/?version=1.2&surah=67&include_words=true"
 ```
 
 يعرض `/versions/` الإصدارات التي نُشرت. لكل عنصر `name` (الرقم الذي تمرّره في `?version=`) و`label` و`summary` (ما تغيّر، بلغة الطلب) و`tracks_count` و`created_at`. ومع `?version=` تبقى الاستجابة بالشكل نفسه، وتشير روابط `audio_url` فيها إلى ملفات ثابتة لذلك الإصدار.
@@ -487,7 +487,7 @@ curl "{{API_BASE}}/recitations/7/?version=1.2&surah=67&include_words=true"
 |---|---|---|
 | 400 | `validation_error` | `surah` ليس رقمًا من 1 إلى 114، أو قيمة منطقية ليست `true`/`false`، أو `page`/`page_size` خارج المدى |
 | 400 | `folder_param_renamed` | أُرسل المعامل القديم `?folder=`؛ استخدم `?quality=` |
-| 401 | `authentication_required` | التلاوة مقيّدة ولم يُرسَل مفتاح API |
+| 401 | `authentication_required` | لم يُرسَل أي مفتاح API |
 | 403 | `access_denied` | تطبيق مفتاح الـ API ليس له وصول معتمد إلى هذه التلاوة المقيّدة |
 | 404 | `asset_not_found` | لا توجد تلاوة منشورة بهذا المعرّف |
 | 404 | `quality_not_found` | `quality` لا يطابق جودة ظاهرة |

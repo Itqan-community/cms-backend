@@ -97,7 +97,7 @@ class RecitationSurahTrackPageOut(Schema):
     response={
         400: NinjaErrorResponse[Literal["folder_param_renamed"]] | NinjaErrorResponse[Literal["validation_error"]],
         200: RecitationSurahTrackPageOut,
-        401: NinjaErrorResponse[Literal["authentication_required"]],
+        401: NinjaErrorResponse[Literal["authentication_required"]] | NinjaErrorResponse[Literal["invalid_api_key"]],
         403: NinjaErrorResponse[Literal["access_denied"]],
         404: NinjaErrorResponse[Literal["asset_not_found"]]
         | NinjaErrorResponse[Literal["quality_not_found"]]
@@ -400,7 +400,7 @@ class RecitationVersionPublicOut(Schema):
     "recitations/{asset_id}/versions/",
     response={
         200: list[RecitationVersionPublicOut],
-        401: NinjaErrorResponse[Literal["authentication_required"]],
+        401: NinjaErrorResponse[Literal["authentication_required"]] | NinjaErrorResponse[Literal["invalid_api_key"]],
         403: NinjaErrorResponse[Literal["access_denied"]],
         404: NinjaErrorResponse[Literal["asset_not_found"]] | NinjaErrorResponse[Literal["quality_not_found"]],
     },

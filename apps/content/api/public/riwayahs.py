@@ -1,9 +1,12 @@
+from typing import Literal
+
 from django.db.models import Count, Q
 from ninja import Schema
 from ninja.pagination import paginate
 from pydantic import Field
 
 from apps.content.models import CategoryChoice, Riwayah, StatusChoice
+from apps.core.ninja_utils.errors import NinjaErrorResponse
 from apps.core.ninja_utils.ordering_base import ordering
 from apps.core.ninja_utils.request import Request
 from apps.core.ninja_utils.router import ItqanRouter
@@ -22,7 +25,13 @@ class RiwayahOut(Schema):
     )
 
 
-@router.get("riwayahs/", response=list[RiwayahOut])
+@router.get(
+    "riwayahs/",
+    response={
+        200: list[RiwayahOut],
+        401: NinjaErrorResponse[Literal["authentication_required"]] | NinjaErrorResponse[Literal["invalid_api_key"]],
+    },
+)
 @paginate
 @ordering(ordering_fields=["name"])
 def list_riwayahs(request: Request):

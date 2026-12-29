@@ -74,7 +74,7 @@ Surah-based and page-based assets have no per-ayah unit and are rejected (`asset
 
 The endpoint follows the same rules as the recitation endpoints:
 
-- Open assets need no API key.
+- Every request needs an API key (`X-API-Key`); open assets need nothing more.
 - Restricted assets need an API key (`X-API-Key`) whose owner holds an approved access request for **each** of them. Request access from the asset's page in the asset library.
 
 A successful call counts as one API call for **each** asset it returns, so every asset's usage report sees it; totals across assets count it once per asset. A failed call counts once, on no asset.
@@ -98,13 +98,13 @@ Errors apply to the whole request. When an error is about specific assets, `extr
 | 400 | `invalid_ayah_range` | `to` is before the first ayah, past the end of the surah, or the range is longer than 50 ayahs |
 | 400 | `asset_not_text` | a slug names an asset that is not a text asset (a recitation, mushaf, font, …) |
 | 400 | `asset_not_ayah_based` | a slug names a surah- or page-based text asset |
-| 401 | `authentication_required` | a restricted asset was requested without an API key |
+| 401 | `authentication_required` | no API key was sent |
 | 403 | `access_denied` | the API key's owner has no approved, unexpired access to a restricted asset |
 | 404 | `ayah_not_found` | the ayah key is malformed or the ayah does not exist |
 | 404 | `asset_not_found` | a slug is unknown, or the asset is not offered through the API or has nothing published |
 
-When several checks fail, the first in this order is returned: `asset_not_found`, `asset_not_text`, `asset_not_ayah_based`, `authentication_required`, `access_denied`.
+The API key is checked first. When several of the other checks fail, the first in this order is returned: `asset_not_found`, `asset_not_text`, `asset_not_ayah_based`, `access_denied`.
 
 ## Caching
 
-Responses are never stored by shared caches such as CDNs or proxies, so an asset that becomes restricted stops being served on the next request. Responses made only of open assets are `Cache-Control: private, max-age=300`, with or without an API key: your own client may reuse them for 5 minutes. A response with any restricted asset is `private, no-cache`. A newly published version can take up to 5 minutes to appear.
+Responses are never stored by shared caches such as CDNs or proxies, so an asset that becomes restricted stops being served on the next request. Responses made only of open assets are `Cache-Control: private, max-age=300`: your own client may reuse them for 5 minutes. A response with any restricted asset is `private, no-cache`. A newly published version can take up to 5 minutes to appear.

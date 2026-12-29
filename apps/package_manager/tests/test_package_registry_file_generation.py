@@ -1,6 +1,8 @@
 """Public package API: language-aware requests, absolute download URLs, and
 generating a version's file on its first download."""
 
+from unittest.mock import patch
+
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 from model_bakery import baker
@@ -20,6 +22,8 @@ from apps.content.models import (
 )
 from apps.content.tests.publishing import publish
 from apps.core.tests.base import BaseTestCase
+from apps.package_manager.services import download_links
+from apps.package_manager.services.download_links import download_token
 from apps.publishers.models import Publisher
 from apps.quran.models import Ayah, Surah
 from apps.users.models import APIKey, User
@@ -219,7 +223,7 @@ class PackageDownloadUrlApiTests(PackageApiTestCase):
         self.assertEqual(200, response.status_code, response.content)
         self.assertEqual(
             f"http://testserver/packages/download/{version.pk}/tafsir-ar-1.0.csv/",
-            response.json()["result"]["download_url"],
+            response.json()["result"]["download_url"].partition("?")[0],
         )
 
 
@@ -351,3 +355,86 @@ class DownloadPackageFileTests(PackageApiTestCase):
         self.assertEqual("authentication_required", response.json()["error_name"])
         version.refresh_from_db()
         self.assertFalse(version.file_url)
+
+
+@override_settings(ENABLE_API_KEY_AUTH=True, ENABLE_ANONYMOUS_TRAFFIC=False)
+class SignedDownloadLinkTests(PackageApiTestCase):
+    """`quran-pm` fetches `download_url` without its API key, so the link itself has to be enough."""
+
+    def _assert_key_required(self, response) -> None:
+        self.assertEqual(401, response.status_code, response.content)
+        self.assertEqual("authentication_required", response.json()["error_name"])
+
+    def test_download_package_file_where_link_comes_from_resolve_should_work_without_the_key(self):
+        # Arrange
+        self._pruned_version("1.0")
+        _, raw_key = APIKey.objects.create_key(name="CLI", user=baker.make(User))
+        for query in ("version=1.0", "version=1.0&format=json"):
+            with self.subTest(query=query):
+                resolved = self.client.get(f"/packages/resolve/tafsir/?{query}", headers={"x-api-key": raw_key})
+                url = resolved.json()["result"]["download_url"]
+
+                # Act
+                response = self.client.get(url)
+
+                # Assert
+                self.assertEqual(302, response.status_code, response.content)
+
+    def test_download_package_file_where_no_key_and_no_token_should_return_401(self):
+        # Arrange
+        version = self._version("1.0")
+
+        # Act
+        response = self.client.get(f"/packages/download/{version.pk}/tafsir-ar-1.0.csv/")
+
+        # Assert
+        self._assert_key_required(response)
+
+    def test_download_package_file_where_token_is_for_another_version_or_forged_should_return_401(self):
+        # Arrange
+        version = self._version("1.0")
+
+        for token in (download_token(version.pk + 1), "forged"):
+            with self.subTest(token=token):
+                # Act
+                response = self.client.get(f"/packages/download/{version.pk}/tafsir-ar-1.0.csv/?token={token}")
+
+                # Assert
+                self._assert_key_required(response)
+
+    def test_download_package_file_where_token_expired_should_return_401(self):
+        # Arrange
+        version = self._version("1.0")
+        token = download_token(version.pk)
+
+        # Act
+        with patch.object(download_links, "LINK_MAX_AGE_SECONDS", -1):
+            response = self.client.get(f"/packages/download/{version.pk}/tafsir-ar-1.0.csv/?token={token}")
+
+        # Assert
+        self._assert_key_required(response)
+
+    @override_settings(ENFORCE_ASSET_ACCESS_ON_PUBLIC_API=True)
+    def test_download_package_file_where_token_valid_but_asset_restricted_should_return_401(self):
+        # Arrange: the token stands for the key requirement, not for an access grant
+        version = self._version("1.0")
+        self.asset.is_open_access = False
+        self.asset.save()
+
+        # Act
+        response = self.client.get(
+            f"/packages/download/{version.pk}/tafsir-ar-1.0.csv/?token={download_token(version.pk)}"
+        )
+
+        # Assert
+        self._assert_key_required(response)
+
+    def test_resolve_where_no_key_should_not_accept_a_download_token(self):
+        # Arrange
+        version = self._version("1.0")
+
+        # Act
+        response = self.client.get(f"/packages/resolve/tafsir/?version=1.0&token={download_token(version.pk)}")
+
+        # Assert
+        self._assert_key_required(response)

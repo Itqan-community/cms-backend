@@ -333,7 +333,7 @@ We explicitly adopt the **Asynchronous On-Publish** strategy over on-demand buil
 ### Interim: Generating a Missing File on First Download
 Until artifacts are built, the registry serves each version's stored file (`AssetVersion.file_url`). Publishing prunes superseded versions down to their stored changes, deleting their file. Such a version stays installable:
 
-1. The Registry API returns, as its `download_url`, the download endpoint `GET /packages/download/<asset_version_id>/<slug>-<language>-<version>.csv/` in place of a file URL.
+1. The Registry API returns, as its `download_url`, the download endpoint `GET /packages/download/<asset_version_id>/<slug>-<language>-<version>.csv/` in place of a file URL. The link carries a `token` that is valid for one hour and for that version only, because the CLI fetches `download_url` without its API key; without the token the endpoint needs a key. A restricted asset still needs its access grant.
 2. The first request rebuilds the version's content from its stored changes, writes it as CSV (the same columns publishing stores — the unit columns, then the version's `column_keys`), saves it as the version's `file_url`, and redirects to it. The version row is locked while this happens, so concurrent first downloads build the file once.
 3. Later requests — and later resolutions, which now see a stored file — go straight to the file.
 
@@ -374,9 +374,9 @@ Lists what can be installed: READY, unrestricted assets that have at least one r
 
 * `?search=` — case-insensitive match on the asset's name, slug, description or publisher name.
 * `?category=` — only assets of one category (`mushaf`, `tafsir`, `translation`, …); an unknown value is a `400 validation_error`.
-* `?open_access=true` — only assets that need no API key (`false`: only gated ones).
+* `?open_access=true` — only assets that need no access request (`false`: only gated ones).
 
-Each result lists the asset's installable languages, source first, with the newest stable version in each, and what the caller can do with it. The catalog lists gated assets to everyone so they can be discovered; `access` is computed for the API key sent with the request (`X-API-Key`):
+Each result lists the asset's installable languages, source first, with the newest stable version in each, and what the caller can do with it. The catalog lists gated assets to every API key so they can be discovered; `access` is computed for the API key sent with the request (`X-API-Key`):
 
 | `access` | Meaning | Installable |
 |---|---|---|
@@ -384,7 +384,7 @@ Each result lists the asset's installable languages, source first, with the newe
 | `granted` | the key's owner has an active access grant | yes |
 | `pending` | their latest access request awaits the publisher | no |
 | `rejected` | their latest access request was rejected | no |
-| `none` | no request, an expired grant, or no API key | no |
+| `none` | no request or an expired grant | no |
 
 `access_request_url` is the asset's page in the CMS, where access is requested; it is `null` for open assets.
 

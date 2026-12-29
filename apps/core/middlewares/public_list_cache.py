@@ -51,7 +51,9 @@ class PublicListCacheMiddleware:
         # A tenant's /cms-api/ list is filtered to its publisher (X-Tenant or Origin), which a shared cache cannot key on.
         # Say so explicitly: a response with no Cache-Control would get a cache rule's default TTL and be shared.
         tenant_scoped = request.path.startswith("/cms-api/") and getattr(request, "publisher", None) is not None
-        personal = response.has_header(APP_HEADER) or bool(user and user.is_authenticated) or tenant_scoped
+        # Allowed without an API key only for this application: a shared copy would serve callers who must send one.
+        grace = getattr(request, "api_key_grace", False)
+        personal = response.has_header(APP_HEADER) or bool(user and user.is_authenticated) or tenant_scoped or grace
         scope = "private" if personal else "public"
         response["Cache-Control"] = f"{scope}, max-age={PUBLIC_LIST_MAX_AGE}"
         # The body depends on the key (app tagging, per-user fields) and on the tenant, so shared caches key on both.

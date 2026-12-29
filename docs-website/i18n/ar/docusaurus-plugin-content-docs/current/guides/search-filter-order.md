@@ -13,7 +13,7 @@ description: كيفية البحث وتصفية وترتيب النتائج عب
 بحث نصي حر عبر الاسم والوصف وأسماء الموارد المرتبطة (بالعربية والإنجليزية). المطابقة لا تراعي حالة الأحرف وتبحث عن السجلات التي تحتوي على المصطلح.
 
 ```bash
-curl "{{API_BASE}}/recitations/?search=مشاري"
+curl -H "X-API-Key: YOUR_API_KEY" "{{API_BASE}}/recitations/?search=مشاري"
 ```
 
 على `/recitations/`، يُطابق المعامل `search` مع:
@@ -43,7 +43,7 @@ curl "{{API_BASE}}/recitations/?search=مشاري"
 
 ```bash
 # تلاوات القارئ 12 أو القارئ 15
-curl "{{API_BASE}}/recitations/?reciter_id=12&reciter_id=15"
+curl -H "X-API-Key: YOUR_API_KEY" "{{API_BASE}}/recitations/?reciter_id=12&reciter_id=15"
 ```
 
 ## الترتيب (`ordering=`)
@@ -56,10 +56,10 @@ curl "{{API_BASE}}/recitations/?reciter_id=12&reciter_id=15"
 
 ```bash
 # أبجدياً حسب الاسم (تصاعدي)
-curl "{{API_BASE}}/recitations/?ordering=name"
+curl -H "X-API-Key: YOUR_API_KEY" "{{API_BASE}}/recitations/?ordering=name"
 
 # الأحدث تحديثاً أولاً
-curl "{{API_BASE}}/recitations/?ordering=-updated_at"
+curl -H "X-API-Key: YOUR_API_KEY" "{{API_BASE}}/recitations/?ordering=-updated_at"
 ```
 
 ### القراء (`/reciters/`) والروايات (`/riwayahs/`)
@@ -67,13 +67,13 @@ curl "{{API_BASE}}/recitations/?ordering=-updated_at"
 الحقل المسموح به: `name`
 
 ```bash
-curl "{{API_BASE}}/reciters/?ordering=-name"
+curl -H "X-API-Key: YOUR_API_KEY" "{{API_BASE}}/reciters/?ordering=-name"
 ```
 
 ## دمج الثلاثة
 
 ```bash
-curl "{{API_BASE}}/recitations/\
+curl -H "X-API-Key: YOUR_API_KEY" "{{API_BASE}}/recitations/\
 ?search=حفص\
 &publisher_id=3\
 &reciter_id=12\
@@ -103,7 +103,7 @@ params = urllib.parse.urlencode({
 })
 url = f"{{API_BASE}}/recitations/?{params}"
 
-with urllib.request.urlopen(url) as resp:
+with urllib.request.urlopen(urllib.request.Request(url, headers={"X-API-Key": "YOUR_API_KEY"})) as resp:
     data = json.load(resp)
 
 print(f"{data['count']} تلاوات مطابقة")
@@ -123,7 +123,7 @@ const params = new URLSearchParams({
   page: 1,
   page_size: 20,
 });
-const resp = await fetch(`{{API_BASE}}/recitations/?${params}`);
+const resp = await fetch(`{{API_BASE}}/recitations/?${params}`, { headers: { "X-API-Key": "YOUR_API_KEY" } });
 const { count, results } = await resp.json();
 
 console.log(`${count} تلاوات مطابقة`);

@@ -141,7 +141,8 @@ class PackageFormatApiTests(PackageApiTestCase):
         result = response.json()["result"]
         self.assertEqual("json", result["format"])
         self.assertEqual(
-            f"http://testserver/packages/download/{version.pk}/tafsir-ar-1.0.json/?format=json", result["download_url"]
+            f"http://testserver/packages/download/{version.pk}/tafsir-ar-1.0.json/?format=json",
+            result["download_url"].partition("&token=")[0],
         )
 
     def test_resolve_package_single_where_format_omitted_should_return_null_format(self):

@@ -1,4 +1,5 @@
 from typing import Literal
+from urllib.parse import urlencode
 
 from django.db.models.fields.files import FieldFile
 from django.http import HttpResponseRedirect
@@ -16,6 +17,7 @@ from apps.content.services.asset_access import AssetAccessRequestService, enforc
 from apps.content.services.asset_columns import version_structure
 from apps.content.services.recitation_quality_resolution import visible_asset_qualities
 from apps.content.timing_level import TIMING_LEVEL_DESCRIPTION, TimingLevel, timing_level
+from apps.core.ninja_utils.auth import PublicAuth
 from apps.core.ninja_utils.errors import ItqanError, NinjaErrorResponse
 from apps.core.ninja_utils.request import Request
 from apps.core.ninja_utils.router import ItqanRouter
@@ -23,6 +25,7 @@ from apps.core.ninja_utils.searching_base import searching
 from apps.core.ninja_utils.tags import NinjaTag
 from apps.core.utils.media_urls import public_media_url
 from apps.package_manager.models import PackageExport
+from apps.package_manager.services.download_links import TOKEN_PARAM, download_token, is_signed_download
 from apps.package_manager.services.package_formats import (
     PackageFormatService,
     available_formats,
@@ -282,7 +285,9 @@ def _download_url(request: Request, result: ResolvedPackage, exports: Exports) -
         f"{request.resolver_match.namespace}:download_package_file",
         kwargs={"asset_version_id": version.pk, "filename": filename},
     )
-    return request.build_absolute_uri(path + (f"?format={fmt}" if fmt else ""))
+    query = {"format": fmt} if fmt else {}
+    query[TOKEN_PARAM] = download_token(version.pk)
+    return request.build_absolute_uri(f"{path}?{urlencode(query)}")
 
 
 def _stored_exports(results: list[ResolvedPackage]) -> Exports:
@@ -314,6 +319,7 @@ def _resolve_package_to_schema(request: Request, result: ResolvedPackage, export
     "packages/",
     response={
         200: list[PackageCatalogOut],
+        401: NinjaErrorResponse[Literal["authentication_required"]] | NinjaErrorResponse[Literal["invalid_api_key"]],
         404: NinjaErrorResponse[Literal["shelf_not_found"]],
         410: NinjaErrorResponse[Literal["shelf_suspended"]],
     },
@@ -323,7 +329,7 @@ def _resolve_package_to_schema(request: Request, result: ResolvedPackage, export
 def list_packages(
     request: Request,
     open_access: bool | None = Query(
-        None, description="Only assets that need no API key (true) or only gated ones (false)."
+        None, description="Only assets that need no access request (true) or only gated ones (false)."
     ),
     category: CategoryFilter | None = Query(None, description="Only assets of this category."),
     tag: str | None = Query(None, description="Only text assets with this tag, such as `tafsir`."),
@@ -393,7 +399,7 @@ class PackageAccessRequestOut(Schema):
     "packages/{slug}/request-access/",
     response={
         200: PackageAccessRequestOut,
-        401: NinjaErrorResponse[Literal["authentication_required"]],
+        401: NinjaErrorResponse[Literal["authentication_required"]] | NinjaErrorResponse[Literal["invalid_api_key"]],
         404: NinjaErrorResponse[Literal["asset_not_found"]],
         400: NinjaErrorResponse[Literal["validation_error"]],
         409: NinjaErrorResponse[Literal["access_not_required"]],
@@ -443,7 +449,7 @@ def request_package_access(request: Request, slug: str, data: PackageAccessReque
     "packages/resolve/manifest/",
     response={
         200: PackageManifestOut,
-        401: NinjaErrorResponse[Literal["authentication_required"]],
+        401: NinjaErrorResponse[Literal["authentication_required"]] | NinjaErrorResponse[Literal["invalid_api_key"]],
         403: NinjaErrorResponse[Literal["access_denied"]],
         404: NinjaErrorResponse[Literal["asset_not_found"]]
         | NinjaErrorResponse[Literal["shelf_not_found"]]
@@ -490,7 +496,7 @@ def resolve_package_manifest(request: Request, body: PackageManifestEntryIn):
     "packages/resolve/{slug}/",
     response={
         200: PackageSingleOut,
-        401: NinjaErrorResponse[Literal["authentication_required"]],
+        401: NinjaErrorResponse[Literal["authentication_required"]] | NinjaErrorResponse[Literal["invalid_api_key"]],
         403: NinjaErrorResponse[Literal["access_denied"]],
         404: NinjaErrorResponse[Literal["asset_not_found"]]
         | NinjaErrorResponse[Literal["shelf_not_found"]]
@@ -531,10 +537,11 @@ def resolve_package_single(
 
 @router.get(
     "packages/download/{asset_version_id}/{filename}/",
+    auth=PublicAuth(keyless_allowed=is_signed_download),
     url_name="download_package_file",
     response={
         302: None,
-        401: NinjaErrorResponse[Literal["authentication_required"]],
+        401: NinjaErrorResponse[Literal["authentication_required"]] | NinjaErrorResponse[Literal["invalid_api_key"]],
         403: NinjaErrorResponse[Literal["access_denied"]],
         404: NinjaErrorResponse[Literal["version_not_found"]]
         | NinjaErrorResponse[Literal["package_content_unavailable"]],
@@ -556,6 +563,7 @@ def download_package_file(
     a plain redirect. ``format`` serves the version in another format (JSON,
     SQLite), converted on the first download in that format and stored, so it
     too runs once per version. ``filename`` only names the download for the client.
+    The link from `/packages/resolve/…` works without the `X-API-Key` header for one hour.
     """
     service = PackageRegistryService()
     version = service.get_downloadable_version(asset_version_id)
@@ -635,7 +643,7 @@ def _changelog_to_schema(name: str, changelog: PackageChangelog) -> PackageChang
     "packages/changelog/",
     response={
         200: PackageChangelogOut,
-        401: NinjaErrorResponse[Literal["authentication_required"]],
+        401: NinjaErrorResponse[Literal["authentication_required"]] | NinjaErrorResponse[Literal["invalid_api_key"]],
         403: NinjaErrorResponse[Literal["access_denied"]],
         404: NinjaErrorResponse[Literal["asset_not_found"]]
         | NinjaErrorResponse[Literal["shelf_not_found"]]

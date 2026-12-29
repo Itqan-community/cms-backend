@@ -41,7 +41,7 @@ class RecitationAyahAudioOut(Schema):
     response={
         400: NinjaErrorResponse[Literal["folder_param_renamed"]],
         200: RecitationAyahAudioOut,
-        401: NinjaErrorResponse[Literal["authentication_required"]],
+        401: NinjaErrorResponse[Literal["authentication_required"]] | NinjaErrorResponse[Literal["invalid_api_key"]],
         403: NinjaErrorResponse[Literal["access_denied"]],
         404: NinjaErrorResponse[Literal["asset_not_found"]]
         | NinjaErrorResponse[Literal["quality_not_found"]]

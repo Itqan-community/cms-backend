@@ -4,7 +4,9 @@ sidebar_position: 2
 
 # Authentication
 
-Fanar APIs use an **API key** to identify your application. Public read endpoints currently work without one, but we recommend creating a key now — it unlocks account-aware features, higher rate limits, and keeps your integration ready as authentication rolls out more widely.
+Every request to the Fanar API needs an **API key**, which identifies your application. A request without one gets `401 authentication_required`.
+
+> **Already calling without a key?** A few applications that did so before keys became mandatory may continue until **28 February 2027** (UTC). From 1 March 2027 every request needs a key, so create one and update your application before then.
 
 ## Get an API key
 
@@ -91,11 +93,13 @@ Key errors use the [standard error format](/docs/guides/errors):
 
 | Status | `error_name` | Meaning | Fix |
 |--------|--------------|---------|-----|
-| `401 Unauthorized` | `invalid_api_key` | The `X-API-Key` header is set, but the key does not exist, was revoked or has expired | Create a new key in the Asset Library, or drop the header to call as an anonymous client |
-| `401 Unauthorized` | `authentication_required` | The resource needs a key and none was sent | Add a valid `X-API-Key` header |
+| `401 Unauthorized` | `invalid_api_key` | The `X-API-Key` header is set, but the key does not exist, was revoked or has expired | Create a new key in the Asset Library |
+| `401 Unauthorized` | `authentication_required` | No key was sent | Add a valid `X-API-Key` header |
 | `403 Forbidden` | `access_denied` | The key is valid but its account has no access to this resource | Request access to the asset in the Asset Library |
 
-Public read endpoints still work without a key. A key that is sent is always checked: an invalid one is rejected with `401 invalid_api_key` and is never treated as an anonymous call.
+A key that is sent is always checked, also for the applications that may still call without one.
+
+The one exception is the `download_url` returned by `/packages/resolve/…`: it works without the header, for one hour. Resolve the package again for a new link.
 
 ---
 

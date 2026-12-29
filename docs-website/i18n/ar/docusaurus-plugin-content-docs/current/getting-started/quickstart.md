@@ -8,7 +8,7 @@ sidebar_position: 1
 
 ## طلبك الأول
 
-> **الوقت:** ~30 ثانية. انسخ، الصق، نفّذ — المحتوى العام قابل للقراءة دون مفتاح اليوم. للميزات المعتمدة على الحساب وحدود أعلى، [احصل على مفتاح API](/docs/getting-started/authentication) وأرسله في هيدر `X-API-Key`.
+> **الوقت:** ~30 ثانية. [احصل على مفتاح API](/docs/getting-started/authentication)، وضعه مكان `YOUR_API_KEY`، ثم نفّذ. كل طلب يحتاج مفتاحاً يُرسل في هيدر `X-API-Key`.
 
 عنوان URL الأساسي: `{{API_BASE}}`
 
@@ -21,7 +21,7 @@ import TabItem from '@theme/TabItem';
 <TabItem value="curl" label="curl">
 
 ```bash
-curl {{API_BASE}}/reciters/
+curl -H "X-API-Key: YOUR_API_KEY" {{API_BASE}}/reciters/
 ```
 
 </TabItem>
@@ -31,7 +31,7 @@ curl {{API_BASE}}/reciters/
 import urllib.request
 import json
 
-with urllib.request.urlopen("{{API_BASE}}/reciters/") as resp:
+with urllib.request.urlopen(urllib.request.Request("{{API_BASE}}/reciters/", headers={"X-API-Key": "YOUR_API_KEY"})) as resp:
     data = json.load(resp)
 
 print(f"إجمالي القراء: {data['count']}")
@@ -43,7 +43,7 @@ for reciter in data["results"]:
 <TabItem value="js" label="JavaScript">
 
 ```js
-const resp = await fetch("{{API_BASE}}/reciters/");
+const resp = await fetch("{{API_BASE}}/reciters/", { headers: { "X-API-Key": "YOUR_API_KEY" } });
 const { count, results } = await resp.json();
 
 console.log(`إجمالي القراء: ${count}`);

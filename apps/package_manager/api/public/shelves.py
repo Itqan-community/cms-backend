@@ -37,7 +37,13 @@ class ShelfPublicOut(Schema):
         return getattr(obj, "package_count", None)
 
 
-@router.get("packages/shelves/", response=list[ShelfPublicOut])
+@router.get(
+    "packages/shelves/",
+    response={
+        200: list[ShelfPublicOut],
+        401: NinjaErrorResponse[Literal["authentication_required"]] | NinjaErrorResponse[Literal["invalid_api_key"]],
+    },
+)
 @paginate
 @searching(search_fields=["owner", "slug", "name", "description", "publisher__name"])
 def list_shelves(request: Request):
@@ -54,6 +60,7 @@ def list_shelves(request: Request):
     "packages/shelves/{owner}/{shelf}/",
     response={
         200: ShelfPublicOut,
+        401: NinjaErrorResponse[Literal["authentication_required"]] | NinjaErrorResponse[Literal["invalid_api_key"]],
         404: NinjaErrorResponse[Literal["shelf_not_found"]],
         410: NinjaErrorResponse[Literal["shelf_suspended"]],
     },

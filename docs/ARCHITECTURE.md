@@ -830,7 +830,8 @@ them as `request.client_name` / `request.client_version`, tags the Sentry scope
 `X-Client-Name` header on traffic events.
 
 The values are **unverified and purely diagnostic** — they never influence identity,
-authorization, or throttling. A malformed value is dropped rather than rejected, and the
+authorization, or throttling, except that `X-Client-Name` may identify an application in the API key
+grace period (until 2027-02-28, see [AUTHENTICATION.md](./AUTHENTICATION.md)). A malformed value is dropped rather than rejected, and the
 response carries an advisory `X-Fanar-Warning` header (and the same text in the deprecated
 `X-Itqan-Warning`, still sent for existing clients); a missing header is silent.
 

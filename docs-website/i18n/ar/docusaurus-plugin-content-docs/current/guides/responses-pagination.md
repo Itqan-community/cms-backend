@@ -48,10 +48,10 @@ import TabItem from '@theme/TabItem';
 
 ```bash
 # الصفحة الأولى
-curl "{{API_BASE}}/reciters/?page=1&page_size=10"
+curl -H "X-API-Key: YOUR_API_KEY" "{{API_BASE}}/reciters/?page=1&page_size=10"
 
 # الصفحة الثانية
-curl "{{API_BASE}}/reciters/?page=2&page_size=10"
+curl -H "X-API-Key: YOUR_API_KEY" "{{API_BASE}}/reciters/?page=2&page_size=10"
 ```
 
 </TabItem>
@@ -69,7 +69,7 @@ def fetch_all_reciters():
     while True:
         params = urllib.parse.urlencode({"page": page, "page_size": PAGE_SIZE})
         url = f"{BASE}/reciters/?{params}"
-        with urllib.request.urlopen(url) as resp:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"X-API-Key": "YOUR_API_KEY"})) as resp:
             body = json.load(resp)
         results.extend(body["results"])
         if len(results) >= body["count"]:
@@ -89,7 +89,7 @@ async function fetchAllReciters() {
   const results = [];
   let page = 1;
   while (true) {
-    const resp = await fetch(`${BASE}/reciters/?page=${page}&page_size=${PAGE_SIZE}`);
+    const resp = await fetch(`${BASE}/reciters/?page=${page}&page_size=${PAGE_SIZE}`, { headers: { "X-API-Key": "YOUR_API_KEY" } });
     const { count, results: items } = await resp.json();
     results.push(...items);
     if (results.length >= count) break;
