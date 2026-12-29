@@ -1180,6 +1180,9 @@ msgstr "مفتاح API غير صالح أو أُلغي."
 msgid "The API key has expired."
 msgstr "انتهت صلاحية مفتاح API."
 
+msgid "An API key is required. Create one in your Fanar account and send it in the X-API-Key header."
+msgstr "مفتاح API مطلوب. أنشئ مفتاحًا من حسابك في فنار وأرسله في ترويسة X-API-Key."
+
 msgid "Invalid Input"
 msgstr "إدخال غير صالح"
 

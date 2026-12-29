@@ -37,8 +37,9 @@ Every non-2xx response from the Fanar API uses the same envelope. Build your err
 | 400 | `canonical_version_collision` | Package registry: two of the asset's version names mean the same version | `null` |
 | 400 | `category_not_installable` | Package registry: the asset's category is not served by the package manager (recitations) | `null` |
 | 400 | `format_not_available` | Package registry (`/packages/resolve/…`, `/packages/download/…`): the requested `format` is not one of the asset's catalog `formats` | `null` |
-| 401 | `authentication_error` | Missing or invalid credentials | `null` |
-| 401 | `invalid_api_key` | The `X-API-Key` header holds a key that does not exist, was revoked or has expired. Calls without the header are not affected | `null` |
+| 401 | `authentication_required` | No API key was sent | `null` |
+| 401 | `authentication_error` | Invalid credentials other than an API key | `null` |
+| 401 | `invalid_api_key` | The `X-API-Key` header holds a key that does not exist, was revoked or has expired | `null` |
 | 401 | `token_not_valid` | Expired or revoked JWT token | `null` |
 | 403 | `permission_denied` | Authenticated but not authorized | `null` |
 | 404 | `asset_not_found` | The asset in the path does not exist or is not offered through the API | `null` |
@@ -110,6 +111,10 @@ async function apiFetch(url, options = {}) {
     case "validation_error":
       // Always show message; extra is a list of field errors or null
       throw new ValidationError(error.message, Array.isArray(error.extra) ? error.extra : []);
+    case "authentication_required":
+    case "invalid_api_key":
+      // Your integration needs a valid X-API-Key
+      throw new Error(error.message);
     case "authentication_error":
     case "token_not_valid":
       // Redirect to login or refresh token
@@ -133,7 +138,7 @@ import urllib.request, urllib.error, json
 
 def api_fetch(url):
     try:
-        with urllib.request.urlopen(url) as resp:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"X-API-Key": "YOUR_API_KEY"})) as resp:
             return json.load(resp)
     except urllib.error.HTTPError as e:
         error = json.load(e)
@@ -145,7 +150,7 @@ def api_fetch(url):
             # Always keep message; extra is a list of field errors or null
             fields = error["extra"] if isinstance(error.get("extra"), list) else []
             raise ValueError(f"Validation failed: {error['message']}", fields)
-        elif name in ("authentication_error", "token_not_valid"):
+        elif name in ("authentication_required", "invalid_api_key", "authentication_error", "token_not_valid"):
             raise PermissionError("Authentication required")
         elif name == "internal_error":
             raise RuntimeError("Server error — retry with backoff")
@@ -168,7 +173,7 @@ def api_fetch(url):
 Each client has one request budget shared by all public endpoints:
 
 - **With an API key**, the budget belongs to the key's account.
-- **Without one**, it belongs to your IP address, and it is much smaller. Send an API key for production traffic.
+- **Without one** (only the applications still in the [grace period](/docs/getting-started/authentication)), it belongs to the caller's IP address, and it is much smaller.
 
 Going over the budget returns `429` with `error_name: "throttled"` and a `Retry-After` header that gives the number of seconds to wait:
 

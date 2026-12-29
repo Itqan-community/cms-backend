@@ -331,7 +331,7 @@ Each OAuth application represents your usage of Itqan APIs. We monitor applicati
 
 | User Type | Limit |
 |-----------|-------|
-| Anonymous | 100 requests/hour |
+| No API key (grace period only) | 100 requests/hour |
 | Authenticated (OAuth) | 1000 requests/hour |
 
 > 📧 **Need Higher Limits?** Contact us to discuss your use case and request a rate limit increase.
@@ -516,7 +516,8 @@ Fanar uses the existing **API Key system** (`X-API-Key` header) as the standard 
 > **Not a contradiction:** the public API also accepts optional `X-Client-Name` and
 > `X-Client-Version` headers (see [ARCHITECTURE.md](./ARCHITECTURE.md#client-release-identification)).
 > Those are **diagnostic only** — self-reported, unverified, and never consulted for
-> identity, authorization, or rate limiting. The API key remains the sole application
+> identity, authorization, or rate limiting. The one temporary exception is the API key grace
+> period (see below), which reads `X-Client-Name`. The API key remains the sole application
 > identity.
 
 ---
@@ -533,7 +534,12 @@ retained indefinitely.
 * **Ownership Binding:** Every key is bound to a logged-in developer via `APIKey.user`. This ensures any application using the system can be mapped directly to a developer for contact and governance.
 * **Multiple Applications Support:** A single developer can hold multiple keys (one per application). This is supported directly by the `unique_together = ("user", "name")` constraint on the `APIKey` model.
 * **Schema Impact:** No database schema changes or new models are required. The existing `APIKey` model satisfies all requirements.
-* **Invalid keys are rejected:** a request whose `X-API-Key` names no usable key (unknown prefix, wrong secret, revoked or expired) gets `401 invalid_api_key` from `ApiKeyAuth`, on every surface that tries API keys (public, tenant and `optional_auth` routes). It never falls back to the anonymous user. Only a request with no `X-API-Key` header is anonymous.
+* **Invalid keys are rejected:** a request whose `X-API-Key` names no usable key (unknown prefix, wrong secret, revoked or expired) gets `401 invalid_api_key` from `ApiKeyAuth`, on every surface that tries API keys (public, tenant and `optional_auth` routes). It never falls back to the anonymous user.
+* **A key is required on the public API** (`developers_api`): `PublicAuth` answers a request with no `X-API-Key` header with `401 authentication_required`. The tenant API and the web app's `/cms-api/` keep their own rules and still serve anonymous readers. Exceptions:
+  * **Grace period.** The applications listed in `apps/core/ninja_utils/api_key_grace.py`, recognised by `User-Agent` or `X-Client-Name`, may call without a key until the end of `API_KEY_GRACE_LAST_DAY` (UTC, default `2027-02-28`). They are anonymous callers with the per-IP rate limit, and shared caches may not store their responses. The headers can be copied by anyone, which is accepted because the exception ends on that day without a deploy. After it, delete the module and its use in `PublicAuth`.
+  * **Signed download links.** The `download_url` from `/packages/resolve/…` carries a one-hour token for that version, because `quran-pm` fetches it without the header.
+  * **OAuth2 access tokens** are still accepted when `ENABLE_OAUTH2` is on.
+  * `ENABLE_ANONYMOUS_TRAFFIC=True` (default `False`) opens the API to everyone. It is meant for local development.
 
 ## API Keys: Public Identifiers, Not Secrets
 

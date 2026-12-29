@@ -36,8 +36,9 @@ description: غلاف الخطأ الموحّد وكتالوج الأخطاء ا
 | 400 | `no_eligible_package_versions` | سجل الحزم: لا يوجد للأصل (أو للغة) إصدار قابل للتثبيت | `null` |
 | 400 | `canonical_version_collision` | سجل الحزم: اسمان من أسماء إصدارات الأصل يدلان على الإصدار نفسه | `null` |
 | 400 | `category_not_installable` | سجل الحزم: مدير الحزم لا يقدّم أصول هذه الفئة (التلاوات) | `null` |
-| 401 | `authentication_error` | بيانات اعتماد مفقودة أو غير صحيحة | `null` |
-| 401 | `invalid_api_key` | ترويسة `X-API-Key` تحمل مفتاحاً غير موجود أو مُلغى أو منتهي الصلاحية. الطلبات التي لا ترسل الترويسة لا تتأثر | `null` |
+| 401 | `authentication_required` | لم يُرسل أي مفتاح API | `null` |
+| 401 | `authentication_error` | بيانات اعتماد غير صحيحة غير مفتاح API | `null` |
+| 401 | `invalid_api_key` | ترويسة `X-API-Key` تحمل مفتاحاً غير موجود أو مُلغى أو منتهي الصلاحية | `null` |
 | 401 | `token_not_valid` | توكن JWT منتهي الصلاحية أو مُلغى | `null` |
 | 403 | `permission_denied` | مُصادَق عليه لكن غير مُخوَّل | `null` |
 | 404 | `asset_not_found` | الأصل المذكور في المسار غير موجود أو غير متاح عبر الواجهة | `null` |
@@ -107,6 +108,10 @@ async function apiFetch(url, options = {}) {
     case "validation_error":
       // اعرض message دائمًا؛ extra إما قائمة بأخطاء الحقول أو null
       throw new ValidationError(error.message, Array.isArray(error.extra) ? error.extra : []);
+    case "authentication_required":
+    case "invalid_api_key":
+      // تكاملك يحتاج ترويسة X-API-Key صالحة
+      throw new Error(error.message);
     case "authentication_error":
     case "token_not_valid":
       redirectToLogin();
@@ -127,7 +132,7 @@ import urllib.request, urllib.error, json
 
 def api_fetch(url):
     try:
-        with urllib.request.urlopen(url) as resp:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"X-API-Key": "YOUR_API_KEY"})) as resp:
             return json.load(resp)
     except urllib.error.HTTPError as e:
         error = json.load(e)
@@ -139,7 +144,7 @@ def api_fetch(url):
             # احتفظ بـ message دائمًا؛ extra إما قائمة بأخطاء الحقول أو null
             fields = error["extra"] if isinstance(error.get("extra"), list) else []
             raise ValueError(f"فشل التحقق: {error['message']}", fields)
-        elif name in ("authentication_error", "token_not_valid"):
+        elif name in ("authentication_required", "invalid_api_key", "authentication_error", "token_not_valid"):
             raise PermissionError("المصادقة مطلوبة")
         elif name == "internal_error":
             raise RuntimeError("خطأ في الخادم — أعد المحاولة مع تأخير")

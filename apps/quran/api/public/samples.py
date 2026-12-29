@@ -74,6 +74,7 @@ def serialize_ayah(ayah: Ayah) -> dict:
     "sample-data/surah/",
     response={
         200: SurahSampleOut,
+        401: NinjaErrorResponse[Literal["authentication_required"]] | NinjaErrorResponse[Literal["invalid_api_key"]],
         404: NinjaErrorResponse[Literal["surah_not_found"]],
     },
     tags=[NinjaTag.SAMPLE_DATA],
@@ -88,6 +89,7 @@ def get_surah_sample(request: Request, surah: int = Query(DEFAULT_SAMPLE_SURAH, 
     "sample-data/ayah/",
     response={
         200: AyahSampleOut,
+        401: NinjaErrorResponse[Literal["authentication_required"]] | NinjaErrorResponse[Literal["invalid_api_key"]],
         404: NinjaErrorResponse[Literal["surah_not_found"]] | NinjaErrorResponse[Literal["ayah_not_found"]],
     },
     tags=[NinjaTag.SAMPLE_DATA],

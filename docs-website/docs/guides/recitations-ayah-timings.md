@@ -11,7 +11,7 @@ Every recitation comes with **timings**: for each surah, when each ayah starts a
 :::tip In one request
 ```bash
 # Al-Mulk (surah 67) of recitation 7: audio, ayah timings and word timings
-curl "{{API_BASE}}/recitations/7/?surah=67&include_words=true"
+curl -H "X-API-Key: YOUR_API_KEY" "{{API_BASE}}/recitations/7/?surah=67&include_words=true"
 ```
 Every timing is in **milliseconds from the start of the track's `audio_url`**, and every list is in **play order**.
 :::
@@ -49,7 +49,7 @@ Not every recitation has every level. `timing_level` on the [recitation list](#l
 `GET /recitations/` returns metadata for all available recitations.
 
 ```bash
-curl {{API_BASE}}/recitations/
+curl -H "X-API-Key: YOUR_API_KEY" {{API_BASE}}/recitations/
 ```
 
 ```json
@@ -88,7 +88,7 @@ See [Related Object Embeds](/docs/guides/related-resources) for how the embedded
 `GET /recitations/{id}/` returns the surah tracks of one recitation: each surah's audio and its timings.
 
 ```bash
-curl {{API_BASE}}/recitations/7/
+curl -H "X-API-Key: YOUR_API_KEY" {{API_BASE}}/recitations/7/
 ```
 
 ```json
@@ -180,7 +180,7 @@ Ayah timings are in play order (by `start_ms`).
 Ask for them with `include_words=true` and/or `include_sentences=true`. Word timings are large (Al-Baqarah has over 6,000 words), so **combine them with `surah=`** and fetch the surah your app is about to play:
 
 ```bash
-curl "{{API_BASE}}/recitations/7/?surah=67&include_words=true&include_sentences=true"
+curl -H "X-API-Key: YOUR_API_KEY" "{{API_BASE}}/recitations/7/?surah=67&include_words=true&include_sentences=true"
 ```
 
 ```json
@@ -299,7 +299,7 @@ const BASE = "{{API_BASE}}";
 // `ayahTexts` maps each "surah:ayah" of the surah to its Uthmani text (your own copy).
 async function playWithWords(recitationId, surahNumber, ayahTexts, container) {
   const url = `${BASE}/recitations/${recitationId}/?surah=${surahNumber}&include_words=true`;
-  const { results } = await (await fetch(url)).json();
+  const { results } = await (await fetch(url, { headers: { "X-API-Key": "YOUR_API_KEY" } })).json();
   const track = results[0];
   if (!track) throw new Error("This recitation doesn't have that surah");
   if (!track.timing_levels.includes("word")) throw new Error("No word timings for this surah");
@@ -353,7 +353,7 @@ async function playWithWords(recitationId, surahNumber, ayahTexts, container) {
 
 ```js
 async function playWithAyahs(recitationId, surahNumber) {
-  const { results } = await (await fetch(`${BASE}/recitations/${recitationId}/?surah=${surahNumber}`)).json();
+  const { results } = await (await fetch(`${BASE}/recitations/${recitationId}/?surah=${surahNumber}`, { headers: { "X-API-Key": "YOUR_API_KEY" } })).json();
   const track = results[0];
   const audio = new Audio(track.audio_url);
 
@@ -396,13 +396,13 @@ Pass `?quality=` to `GET /recitations/{id}/` to choose one. The value accepts ei
 
 ```bash
 # The recitation's default rendering
-curl {{API_BASE}}/recitations/7/
+curl -H "X-API-Key: YOUR_API_KEY" {{API_BASE}}/recitations/7/
 
 # By slug
-curl {{API_BASE}}/recitations/7/?quality=with-echo
+curl -H "X-API-Key: YOUR_API_KEY" {{API_BASE}}/recitations/7/?quality=with-echo
 
 # By name (URL-encoded); Arabic names work too
-curl {{API_BASE}}/recitations/7/?quality=With%20echo
+curl -H "X-API-Key: YOUR_API_KEY" {{API_BASE}}/recitations/7/?quality=With%20echo
 ```
 
 | Behaviour | Result |
@@ -451,7 +451,7 @@ A publisher can ask Fanar to make smaller copies of a quality's uploaded files, 
 Fetch one like any other quality:
 
 ```bash
-curl "{{API_BASE}}/recitations/7/?quality=64-kbps"
+curl -H "X-API-Key: YOUR_API_KEY" "{{API_BASE}}/recitations/7/?quality=64-kbps"
 ```
 
 - The copies are re-encoded from the same recording, so their `ayahs_timings` are the source's timings and line up with their audio.
@@ -465,16 +465,16 @@ Each quality of a recitation has numbered versions (`1.0`, `1.1`, `2.0`, …). A
 
 ```bash
 # The versions of the default quality, newest first
-curl {{API_BASE}}/recitations/7/versions/
+curl -H "X-API-Key: YOUR_API_KEY" {{API_BASE}}/recitations/7/versions/
 
 # The versions of another quality
-curl "{{API_BASE}}/recitations/7/versions/?quality=with-echo"
+curl -H "X-API-Key: YOUR_API_KEY" "{{API_BASE}}/recitations/7/versions/?quality=with-echo"
 
 # Tracks and ayah timings exactly as they were in version 1.2
-curl "{{API_BASE}}/recitations/7/?version=1.2"
+curl -H "X-API-Key: YOUR_API_KEY" "{{API_BASE}}/recitations/7/?version=1.2"
 
 # Al-Mulk's word timings as they were in version 1.2
-curl "{{API_BASE}}/recitations/7/?version=1.2&surah=67&include_words=true"
+curl -H "X-API-Key: YOUR_API_KEY" "{{API_BASE}}/recitations/7/?version=1.2&surah=67&include_words=true"
 ```
 
 `/versions/` lists the versions that were published. Each entry has `name` (the number to pass as `?version=`), `label`, `summary` (what changed, in the request language), `tracks_count` and `created_at`. With `?version=` the response has the same shape as without it, and its `audio_url`s point at files that stay the same for that version.
@@ -491,7 +491,7 @@ curl "{{API_BASE}}/recitations/7/?version=1.2&surah=67&include_words=true"
 |---|---|---|
 | 400 | `validation_error` | `surah` is not a number from 1 to 114, a boolean isn't `true`/`false`, or `page`/`page_size` is out of range |
 | 400 | `folder_param_renamed` | The old `?folder=` parameter was sent; use `?quality=` |
-| 401 | `authentication_required` | The recitation is restricted and no API key was sent |
+| 401 | `authentication_required` | No API key was sent |
 | 403 | `access_denied` | The API key's application has no approved access to this restricted recitation |
 | 404 | `asset_not_found` | No published recitation has this id |
 | 404 | `quality_not_found` | `quality` matches no visible quality |

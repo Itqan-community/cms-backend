@@ -130,6 +130,7 @@ def _content_section(asset: Asset, surah: int, ayah: int) -> dict | None:
     "sample-data/tafsir/",
     response={
         200: TafsirSampleOut,
+        401: NinjaErrorResponse[Literal["authentication_required"]] | NinjaErrorResponse[Literal["invalid_api_key"]],
         404: NinjaErrorResponse[Literal["tafsir_not_found"]]
         | NinjaErrorResponse[Literal["tafsir_sample_verse_unavailable"]],
     },
@@ -165,6 +166,7 @@ def get_tafsir_sample(
     "sample-data/translation/",
     response={
         200: TranslationSampleOut,
+        401: NinjaErrorResponse[Literal["authentication_required"]] | NinjaErrorResponse[Literal["invalid_api_key"]],
         404: NinjaErrorResponse[Literal["translation_not_found"]]
         | NinjaErrorResponse[Literal["translation_sample_verse_unavailable"]],
     },
@@ -200,6 +202,7 @@ def get_translation_sample(
     "sample-data/recitation/",
     response={
         200: RecitationSampleOut,
+        401: NinjaErrorResponse[Literal["authentication_required"]] | NinjaErrorResponse[Literal["invalid_api_key"]],
         404: NinjaErrorResponse[Literal["recitation_not_found"]],
     },
     tags=[NinjaTag.SAMPLE_DATA],
@@ -286,6 +289,7 @@ class JoinedAyahSampleOut(Schema):
     "sample-data/joined-ayah/",
     response={
         200: JoinedAyahSampleOut,
+        401: NinjaErrorResponse[Literal["authentication_required"]] | NinjaErrorResponse[Literal["invalid_api_key"]],
         404: NinjaErrorResponse[Literal["surah_not_found"]] | NinjaErrorResponse[Literal["ayah_not_found"]],
     },
     tags=[NinjaTag.SAMPLE_DATA],

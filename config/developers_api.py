@@ -15,10 +15,11 @@ from verified publishers.
 
 # Authentication
 
-Fanar APIs use an API key to identify your application. Public read endpoints \
-currently work without one, but we recommend creating a key now — it unlocks \
-account-aware features, higher rate limits, and keeps your integration ready as \
-authentication rolls out more widely.
+Every request needs an API key, which identifies your application. A request without one \
+gets `401 authentication_required`.
+
+A few applications that called without a key before keys became mandatory may continue until \
+**28 February 2027** (UTC). From 1 March 2027 every request needs a key.
 
 ## Get an API key
 
@@ -30,7 +31,7 @@ variable or secret manager, never commit it to source control or expose it in \
 client-side code.
 
 Send the key in the `X-API-Key` header on each request. A key that does not exist, was \
-revoked or has expired gets `401 invalid_api_key`; it is never treated as an anonymous call.
+revoked or has expired gets `401 invalid_api_key`; it is never treated as a call without a key.
 
 Responses to requests with an API key carry an `X-Fanar-App` header with your app's public \
 slug, and audio and file URLs get a `c=<slug>` query parameter. Keep that parameter when you \
@@ -68,8 +69,8 @@ developers_api = create_ninja_api(
     urls_namespace="",
     auth=public_auth,
     # Enforced global per-client throttling: authenticated clients and
-    # anonymous (per-IP) traffic each get their own budget across all public
-    # endpoints. Exceeding it returns HTTP 429.
+    # keyless (per-IP) traffic, allowed only in the grace period, each get their
+    # own budget across all public endpoints. Exceeding it returns HTTP 429.
     throttle=[PublicApiUserRateThrottle(), PublicApiAnonRateThrottle()],
     openapi_extra={"info": {"description": _DEVELOPERS_API_DESCRIPTION}},
 )

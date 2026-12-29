@@ -80,7 +80,7 @@ description: الاتفاقيات وقرارات التصميم خلف واجه�
 - الاستجابات لطلب يحمل مفتاح API تكون `private, max-age=60`: يحتفظ بها عميلك وحده، ولا تحفظها أي ذاكرة مؤقتة مشتركة.
 
 ```bash
-curl -i {{API_BASE}}/reciters/ -H 'If-None-Match: "3f2a…"'
+curl -H "X-API-Key: YOUR_API_KEY" -i {{API_BASE}}/reciters/ -H 'If-None-Match: "3f2a…"'
 # HTTP/1.1 304 Not Modified
 ```
 

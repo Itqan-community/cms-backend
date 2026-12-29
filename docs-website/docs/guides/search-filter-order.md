@@ -13,7 +13,7 @@ Three query primitives control what you get and in what order. All three can be 
 Free-text search across name, description, and related resource names (both Arabic and English). The match is case-insensitive and searches for records containing the term.
 
 ```bash
-curl "{{API_BASE}}/recitations/?search=mishary"
+curl -H "X-API-Key: YOUR_API_KEY" "{{API_BASE}}/recitations/?search=mishary"
 ```
 
 On `/recitations/`, the `search` parameter matches against:
@@ -43,7 +43,7 @@ Pass a parameter multiple times to match any of the values (OR logic):
 
 ```bash
 # Recitations by reciter 12 OR reciter 15
-curl "{{API_BASE}}/recitations/?reciter_id=12&reciter_id=15"
+curl -H "X-API-Key: YOUR_API_KEY" "{{API_BASE}}/recitations/?reciter_id=12&reciter_id=15"
 ```
 
 ### Surah Tracks (`/recitations/{id}/`)
@@ -62,10 +62,10 @@ Allowed fields: `name`, `created_at`, `updated_at`
 
 ```bash
 # Alphabetical by name (ascending)
-curl "{{API_BASE}}/recitations/?ordering=name"
+curl -H "X-API-Key: YOUR_API_KEY" "{{API_BASE}}/recitations/?ordering=name"
 
 # Most recently updated first
-curl "{{API_BASE}}/recitations/?ordering=-updated_at"
+curl -H "X-API-Key: YOUR_API_KEY" "{{API_BASE}}/recitations/?ordering=-updated_at"
 ```
 
 ### Reciters (`/reciters/`) and Riwayahs (`/riwayahs/`)
@@ -73,13 +73,13 @@ curl "{{API_BASE}}/recitations/?ordering=-updated_at"
 Allowed field: `name`
 
 ```bash
-curl "{{API_BASE}}/reciters/?ordering=-name"
+curl -H "X-API-Key: YOUR_API_KEY" "{{API_BASE}}/reciters/?ordering=-name"
 ```
 
 ## Combining All Three
 
 ```bash
-curl "{{API_BASE}}/recitations/\
+curl -H "X-API-Key: YOUR_API_KEY" "{{API_BASE}}/recitations/\
 ?search=hafs\
 &publisher_id=3\
 &reciter_id=12\
@@ -109,7 +109,7 @@ params = urllib.parse.urlencode({
 })
 url = f"{{API_BASE}}/recitations/?{params}"
 
-with urllib.request.urlopen(url) as resp:
+with urllib.request.urlopen(urllib.request.Request(url, headers={"X-API-Key": "YOUR_API_KEY"})) as resp:
     data = json.load(resp)
 
 print(f"{data['count']} matching recitations")
@@ -129,7 +129,7 @@ const params = new URLSearchParams({
   page: 1,
   page_size: 20,
 });
-const resp = await fetch(`{{API_BASE}}/recitations/?${params}`);
+const resp = await fetch(`{{API_BASE}}/recitations/?${params}`, { headers: { "X-API-Key": "YOUR_API_KEY" } });
 const { count, results } = await resp.json();
 
 console.log(`${count} matching recitations`);

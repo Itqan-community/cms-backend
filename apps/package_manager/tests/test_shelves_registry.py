@@ -322,4 +322,4 @@ class ShelfPackageFormatTests(PackageApiTestCase):
         self.assertEqual(200, response.status_code, response.content)
         result = response.json()["results"][0]
         self.assertEqual(("sqlite", "community/tafsirs"), (result["format"], result["shelf"]))
-        self.assertTrue(result["download_url"].endswith(f"/{self.version.pk}/tafsir-ar-1.0.sqlite/?format=sqlite"))
+        self.assertIn(f"/{self.version.pk}/tafsir-ar-1.0.sqlite/?format=sqlite&token=", result["download_url"])

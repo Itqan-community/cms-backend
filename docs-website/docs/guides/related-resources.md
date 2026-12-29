@@ -52,7 +52,7 @@ This shape is stable. Future related resource embeds follow the same pattern: `i
 If you need data beyond `id` and `name` — for example, the reciter's full biography or country — call the resource's own endpoint:
 
 ```bash
-curl {{API_BASE}}/reciters/12/
+curl -H "X-API-Key: YOUR_API_KEY" {{API_BASE}}/reciters/12/
 ```
 
 Embedding full records would make list responses unboundedly large. The `id` in the embed is the stable pointer to use when you need more.

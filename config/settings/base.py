@@ -1,3 +1,4 @@
+from datetime import date
 from pathlib import Path
 import sys
 from typing import Any
@@ -25,7 +26,11 @@ ALLOWED_HOSTS: list[str] = []
 # Feature flags
 ENABLE_OAUTH2 = config("ENABLE_OAUTH2", cast=bool, default=False)
 ENABLE_API_KEY_AUTH = config("ENABLE_API_KEY_AUTH", cast=bool, default=True)
-ENABLE_ANONYMOUS_TRAFFIC = config("ENABLE_ANONYMOUS_TRAFFIC", cast=bool, default=True)
+# Opens the public API to every caller without an API key. For local development; keep it off on servers.
+ENABLE_ANONYMOUS_TRAFFIC = config("ENABLE_ANONYMOUS_TRAFFIC", cast=bool, default=False)
+# Last day (UTC, included) on which the known applications in apps.core.ninja_utils.api_key_grace may call
+# the public API without an API key.
+API_KEY_GRACE_LAST_DAY = config("API_KEY_GRACE_LAST_DAY", cast=date.fromisoformat, default="2027-02-28")
 ENFORCE_ASSET_ACCESS_ON_PUBLIC_API = config("ENFORCE_ASSET_ACCESS_ON_PUBLIC_API", cast=bool, default=True)
 
 # Application definition

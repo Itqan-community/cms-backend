@@ -8,7 +8,7 @@ The **Fanar API** gives you authentic Quranic recitation data — reciters, reci
 
 ## Your first request
 
-> **Time:** ~30 seconds. Copy, paste, run — public content is readable without a key today. For account-aware features and higher limits, [get an API key](/docs/getting-started/authentication) and send it in the `X-API-Key` header.
+> **Time:** ~30 seconds. [Get an API key](/docs/getting-started/authentication), put it in place of `YOUR_API_KEY`, and run. Every request needs a key, sent in the `X-API-Key` header.
 
 Base URL: `{{API_BASE}}`
 
@@ -21,7 +21,7 @@ import TabItem from '@theme/TabItem';
 <TabItem value="curl" label="curl">
 
 ```bash
-curl {{API_BASE}}/reciters/
+curl -H "X-API-Key: YOUR_API_KEY" {{API_BASE}}/reciters/
 ```
 
 </TabItem>
@@ -31,7 +31,7 @@ curl {{API_BASE}}/reciters/
 import urllib.request
 import json
 
-with urllib.request.urlopen("{{API_BASE}}/reciters/") as resp:
+with urllib.request.urlopen(urllib.request.Request("{{API_BASE}}/reciters/", headers={"X-API-Key": "YOUR_API_KEY"})) as resp:
     data = json.load(resp)
 
 print(f"Total reciters: {data['count']}")
@@ -43,7 +43,7 @@ for reciter in data["results"]:
 <TabItem value="js" label="JavaScript">
 
 ```js
-const resp = await fetch("{{API_BASE}}/reciters/");
+const resp = await fetch("{{API_BASE}}/reciters/", { headers: { "X-API-Key": "YOUR_API_KEY" } });
 const { count, results } = await resp.json();
 
 console.log(`Total reciters: ${count}`);

@@ -80,7 +80,7 @@ The list endpoints (`/recitations/`, `/reciters/`, `/riwayahs/` and `/packages/`
 - Responses to a request with an API key are `private, max-age=60`: only your own client may keep them, never a shared cache.
 
 ```bash
-curl -i {{API_BASE}}/reciters/ -H 'If-None-Match: "3f2a…"'
+curl -H "X-API-Key: YOUR_API_KEY" -i {{API_BASE}}/reciters/ -H 'If-None-Match: "3f2a…"'
 # HTTP/1.1 304 Not Modified
 ```
 

@@ -43,10 +43,10 @@ import TabItem from '@theme/TabItem';
 
 ```bash
 # الإنجليزية (الافتراضي)
-curl -H "Accept-Language: en" {{API_BASE}}/reciters/
+curl -H "X-API-Key: YOUR_API_KEY" -H "Accept-Language: en" {{API_BASE}}/reciters/
 
 # العربية
-curl -H "Accept-Language: ar" {{API_BASE}}/reciters/
+curl -H "X-API-Key: YOUR_API_KEY" -H "Accept-Language: ar" {{API_BASE}}/reciters/
 ```
 
 </TabItem>
@@ -58,7 +58,7 @@ import urllib.request, json
 url = "{{API_BASE}}/reciters/"
 
 for lang in ("en", "ar"):
-    req = urllib.request.Request(url, headers={"Accept-Language": lang})
+    req = urllib.request.Request(url, headers={"X-API-Key": "YOUR_API_KEY", "Accept-Language": lang})
     with urllib.request.urlopen(req) as resp:
         data = json.load(resp)
     print(f"[{lang}] اسم أول قارئ: {data['results'][0]['name']}")
@@ -71,7 +71,7 @@ for lang in ("en", "ar"):
 const url = "{{API_BASE}}/reciters/";
 
 for (const lang of ["en", "ar"]) {
-  const resp = await fetch(url, { headers: { "Accept-Language": lang } });
+  const resp = await fetch(url, { headers: { "X-API-Key": "YOUR_API_KEY", "Accept-Language": lang } });
   const { results } = await resp.json();
   console.log(`[${lang}] اسم أول قارئ: ${results[0].name}`);
 }

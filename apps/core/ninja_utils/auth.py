@@ -1,13 +1,16 @@
+from collections.abc import Callable
 import re
 
 from allauth.headless.contrib.ninja.security import XSessionTokenAuth
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
+from django.http import HttpRequest
 from django.utils.translation import gettext_lazy as _
 from ninja.errors import AuthenticationError
 from ninja_keys.auth import ApiKeyAuth as BaseApiKeyAuth
 from oauth2_provider.contrib.rest_framework import OAuth2Authentication
 
+from apps.core.ninja_utils.api_key_grace import grace_application
 from apps.core.ninja_utils.errors import ItqanError
 from apps.mcp.constants import INPROCESS_USER_ENVIRON_KEY
 from apps.mcp.oauth import is_mcp_token
@@ -130,7 +133,35 @@ class ApiKeyAuth(BaseApiKeyAuth):
         return api_key
 
 
+def _authenticate_public_credentials(request):
+    """The API key or OAuth2 token on the request, or None when it carries neither."""
+    _validate_external_user_id(request)
+
+    methods = []
+    if settings.ENABLE_API_KEY_AUTH:
+        methods.append(ApiKeyAuth())
+    if settings.ENABLE_OAUTH2:
+        methods.append(OAuth2Auth())
+    for auth_method in methods:
+        result = auth_method(request)
+        if result is not None:
+            return result
+    return None
+
+
+def _anonymous(request) -> AnonymousUser:
+    request.user = AnonymousUser()
+    return request.user
+
+
 class PublicAuth:
+    """Requires an API key on the public API.
+
+    Without one, only the applications of `api_key_grace` get through, as anonymous callers and until
+    the grace period ends. `ENABLE_ANONYMOUS_TRAFFIC` lets everyone through (local development).
+    `keyless_allowed` is an endpoint's own proof that a key was already checked, such as a signed link.
+    """
+
     openapi_security_schema: dict = {
         "type": "apiKey",
         "in": "header",
@@ -138,23 +169,24 @@ class PublicAuth:
         "description": "API key issued for your Application, sent in the X-API-Key header.",
     }
 
-    def __call__(self, request):
-        _validate_external_user_id(request)
+    def __init__(self, keyless_allowed: Callable[[HttpRequest], bool] | None = None) -> None:
+        self.keyless_allowed = keyless_allowed
 
-        methods = []
-        if settings.ENABLE_API_KEY_AUTH:
-            methods.append(ApiKeyAuth())
-        if settings.ENABLE_OAUTH2:
-            methods.append(OAuth2Auth())
-        for auth_method in methods:
-            result = auth_method(request)
-            if result is not None:
-                return result
-        if settings.ENABLE_ANONYMOUS_TRAFFIC:
-            anonymous_user = AnonymousUser()
-            request.user = anonymous_user
-            return anonymous_user
-        return None
+    def __call__(self, request):
+        result = _authenticate_public_credentials(request)
+        if result is not None:
+            return result
+        if settings.ENABLE_ANONYMOUS_TRAFFIC or (self.keyless_allowed is not None and self.keyless_allowed(request)):
+            return _anonymous(request)
+        if grace_application(request) is not None:
+            # Read by PublicListCacheMiddleware: a shared cache must not hand this response to others.
+            request.api_key_grace = True
+            return _anonymous(request)
+        raise ItqanError(
+            "authentication_required",
+            _("An API key is required. Create one in your Fanar account and send it in the X-API-Key header."),
+            status_code=401,
+        )
 
 
 public_auth = [PublicAuth()]
@@ -164,13 +196,11 @@ class _OptionalAllAuth:
     """Tries every configured auth method; falls back to AnonymousUser."""
 
     def __call__(self, request):
-        for auth_method in internal_auth + public_auth:
+        for auth_method in [*internal_auth, _authenticate_public_credentials]:
             result = auth_method(request)
             if result is not None:
                 return result
-        anonymous_user = AnonymousUser()
-        request.user = anonymous_user
-        return anonymous_user
+        return _anonymous(request)
 
 
 optional_auth = _OptionalAllAuth()

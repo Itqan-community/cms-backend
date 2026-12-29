@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Literal
 
 from django.db.models import Q
 from ninja import FilterLookup, FilterSchema, Query, Schema
@@ -10,6 +10,7 @@ from apps.content.repositories.recitation import RecitationRepository
 from apps.content.services.recitation import RecitationService
 from apps.content.services.recitation_quality_resolution import visible_asset_qualities
 from apps.content.timing_level import TIMING_LEVEL_DESCRIPTION, TimingLevel, timing_level_annotations, timing_level_of
+from apps.core.ninja_utils.errors import NinjaErrorResponse
 from apps.core.ninja_utils.ordering_base import ordering
 from apps.core.ninja_utils.router import ItqanRouter
 from apps.core.ninja_utils.searching_base import searching
@@ -89,7 +90,13 @@ class RecitationFilter(FilterSchema):
     qiraah_id: Annotated[list[int] | None, FilterLookup(q="qiraah_id__in")] = None
 
 
-@router.get("recitations/", response=list[RecitationListOut])
+@router.get(
+    "recitations/",
+    response={
+        200: list[RecitationListOut],
+        401: NinjaErrorResponse[Literal["authentication_required"]] | NinjaErrorResponse[Literal["invalid_api_key"]],
+    },
+)
 @paginate
 @ordering(ordering_fields=["name", "created_at", "updated_at"])
 @searching(
