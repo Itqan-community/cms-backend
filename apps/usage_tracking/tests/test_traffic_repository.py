@@ -9,6 +9,7 @@ from unittest.mock import patch
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from model_bakery import baker
+from mutagen.mp3 import MP3
 import pytest
 
 from apps.content.models import Asset, CategoryChoice, Qiraah, RecitationQuality, RecitationSurahTrack, Reciter
@@ -950,28 +951,45 @@ class TestApplyAddedEvents(BaseTestCase):
         assert len(many_pairs) == len(few_pairs)
 
 
+# (sample rate, bitrate asked for, bitrate the encoder gives the clip)
+_ENCODED_KBPS = [
+    (11_025, 8, 8),
+    (11_025, 136, 64),
+    (16_000, 24, 24),
+    (24_000, 136, 128),
+    (24_000, 144, 144),
+    (32_000, 16, 32),
+    (44_100, 16, 32),
+    (44_100, 144, 128),
+]
+
+
 class TestRangeClipRate:
     """The assumption behind a clip's listening time. No database, so it runs wherever ffmpeg does."""
 
-    # Checked against ffmpeg's libmp3lame: the bitrate asked for, and the one the file got.
-    @pytest.mark.parametrize(
-        ("sample_rate_hz", "bitrate_kbps", "encoded_kbps"),
-        [
-            (11_025, 8, 8),
-            (11_025, 136, 64),
-            (16_000, 24, 24),
-            (24_000, 136, 128),
-            (24_000, 144, 144),
-            (32_000, 16, 32),
-            (44_100, 16, 32),
-            (44_100, 144, 128),
-            (None, 16, 32),
-        ],
-    )
+    @pytest.mark.parametrize(("sample_rate_hz", "bitrate_kbps", "encoded_kbps"), [*_ENCODED_KBPS, (None, 16, 32)])
     def test_clip_rate_where_sample_rate_varies_should_use_the_bitrate_the_encoder_picks(
         self, sample_rate_hz, bitrate_kbps, encoded_kbps
     ):
         assert TrafficRepository._clip_rate(bitrate_kbps, sample_rate_hz, 0, 0) == 8 / encoded_kbps
+
+    @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is not installed")
+    @pytest.mark.parametrize(("sample_rate_hz", "bitrate_kbps", "encoded_kbps"), _ENCODED_KBPS)
+    def test_encoder_where_sample_rate_varies_should_pick_the_expected_bitrate(
+        self, sample_rate_hz, bitrate_kbps, encoded_kbps
+    ):
+        # Arrange
+        with tempfile.TemporaryDirectory() as folder:
+            source, clip = Path(folder, "source.wav"), Path(folder, "clip.mp3")
+            _ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:duration=5", "-ar", str(sample_rate_hz), str(source))
+            params = {"bitrate": bitrate_kbps * 1000, "sample_rate": sample_rate_hz, "channels": 1}
+
+            # Act
+            RecitationRangeService()._run_ffmpeg_cut(source, clip, 1_000, 4_000, params)
+
+            # Assert
+            info = MP3(clip).info
+            assert (info.sample_rate, round(info.bitrate / 1000)) == (sample_rate_hz, encoded_kbps)
 
     @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg is not installed")
     @pytest.mark.parametrize("has_cover", [False, True], ids=["plain", "cover"])
