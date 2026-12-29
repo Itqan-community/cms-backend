@@ -1,3 +1,42 @@
+## v3.11.0 (2026-12-29)
+
+### Feat
+
+- **mcp**: report MCP calls to Sentry's MCP monitoring
+- **usage**: backfill requests the import used to drop
+- **usage**: update rollups for late events without losing listening time
+- **usage**: count listening time of ayah-range clips
+- **usage**: count publisher-site API calls as their own channel
+- **deploy**: serve the API on the fanar hosts next to the cms ones
+- **auth**: let cms.itqan.dev passkeys work on the Fanar hosts
+- **brand**: use fanar.itqan.dev as the Wikipedia user agent contact URL
+- **brand**: link API key sign-in to fanar.itqan.dev
+
+### Fix
+
+- **mcp**: tell clients a whole khatmah's timing files fit in one request
+- **core**: keep a repeated request's query out of the throttle log
+- **deploy**: slice two surahs at once on production
+- **deploy**: give the default worker three slots
+- **content**: run waveform and slicing jobs on their own media queue and worker
+- **deploy**: let the default worker reserve only tasks it can start
+- **core**: count a repeated request by its query string too
+- **usage**: upsert an hour's R2 reads so an overlapping run cannot collide
+- **content**: take a whole khatmah's timing files with their manifest
+- **usage**: use the MP3 bitrates of the clip's sample rate
+- **usage**: wait for pending rollups instead of stopping the backfill
+- **usage**: recount edge requests of recovered audio
+- **usage**: hold the backfill's locks inside its transaction
+- **usage**: make the backfill cheap to resume and retry reads
+- **usage**: guard apply_added_events against misuse
+- **usage**: take a clip's listening time from its track's bitrate
+- **usage**: count API calls served without a trailing slash
+- **usage**: count audio files stored per quality and content-addressed ayahs
+
+### Perf
+
+- **content**: look up an asset's timing level through its tracks
+
 ## v3.10.0 (2026-12-29)
 
 ### Feat
