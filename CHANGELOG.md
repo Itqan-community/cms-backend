@@ -1,3 +1,73 @@
+## v3.10.0 (2026-12-29)
+
+### Feat
+
+- **developers**: give each access row its quran-pm install name
+- **developers**: tell developers about new versions of open assets their apps used
+- **issues**: email a report's reporter replies at most once per 10 minutes
+- **developers**: add the developer dashboard endpoint
+- **api-keys**: return when each key was last used
+- **issues**: let reporters reply and email the publisher
+- **issues**: let reporters list and read their issue reports
+- **access**: list the signed-in developer's access requests and grants
+- **recitations**: report stored tracks with no MP3 length header
+- **recitations**: refuse MP3 uploads with no Xing/Info length header
+- **gallery**: list every recitation bitrate and filter by any of them
+- **gallery**: list the riwayahs and qiraahs gallery recitations use
+- **gallery**: filter recitations by timing level, riwayah, qiraah and bitrate
+- **gallery**: list every timing level a recitation has
+
+### Fix
+
+- **content**: skip app owners when the asset went back to draft during the send
+- **content**: check again that the version is still served before emailing app owners
+- **developers**: recheck open access before emailing app owners about a new version
+- **developers**: email new versions to live grant holders and send each group on its own
+- **developers**: leave tag-attributed file requests out of an app's failed requests
+- **developers**: judge a recitation update by its own quality before emailing app owners
+- **developers**: count only key-made requests as an app using an open asset
+- **issues**: check a reply email's recipient again at send time and never fall back to the reporter
+- **developers**: give no install name to an asset without a SemVer version
+- **developers**: count an open asset's first use from the end of its first hour
+- **issues**: give the reply-email window back when the email could not be queued
+- **developers**: email app owners about a new version only while it is served
+- **issues**: check a reporter's reply against the report under a row lock
+- **issues**: send and retry a reporter's reply per recipient
+- **issues**: email a reporter's reply to members who can reply by any grant
+- **issues**: call the status email's link "View your report" like the comment email
+- **issues**: translate the Fanar label on a reporter's thread
+- **issues**: label only non-member staff as Fanar on a reporter's thread
+- **developers**: date served versions by what consumers actually get
+- **issues**: link reporters to their report page in issue emails
+- **celery**: keep the default worker consuming behind long tasks
+- **content**: cut ayah slices that keep their sound
+- **content**: bound the stuck-upload cleanup's storage calls
+- **content**: report an unfinished stuck-upload cleanup and continue it
+- **content**: end the stuck-upload cleanup inside its time limit
+- **content**: skip slicing a track deleted before the task ran
+- **content**: slice an ayah that ends just past the track length
+- **recitations**: judge a one-frame MP3 followed by a trailing tag
+- **recitations**: leave published generated copies out of the length-header report
+- **recitations**: count only MP3 length headers that hold a frame count
+- **recitations**: find the length header of CRC-protected MP3s at either offset
+- **content**: read more Uthmani spellings in the last word-matching pass
+- **content**: keep a v2 timing word's word_index as its fallback position
+- **content**: place words a timing file writes in standard spelling on the Uthmani text
+- **users**: keep the Site-name fallback for the passkey prompt name
+- **users**: name the 2FA authenticator entry and passkey site Fanar
+
+### Refactor
+
+- **content**: share the localized surah-name helper
+
+### Perf
+
+- **developers**: cache the dashboard's failed requests per user for 5 minutes
+- **api-keys**: read last use with one index probe per app
+- **content**: cut a batch of ayahs per ffmpeg run
+- **recitations**: read each shared file once in the length-header report
+- **recitations**: read an MP3's start again only when a large tag hides its audio
+
 ## v3.9.1 (2026-12-22)
 
 ### Perf
